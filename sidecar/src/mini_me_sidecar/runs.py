@@ -194,8 +194,6 @@ class Run:
         try:
             with recording(self.debug, self.send_debug, "Summary", None):
                 await summarize(ctx, str(self.input.get("text", "")), earlier)
-        except TraitError as error:
-            log(f"the summary failed: {error}")
         finally:
             self._close(ctx)
         return bool(ctx.output.strip())
