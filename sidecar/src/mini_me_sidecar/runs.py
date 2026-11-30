@@ -91,7 +91,7 @@ class Run:
         definition = self.traits[str(step.trait)]
         adapter = self._adapters[str(definition["adapter"])]
         call_id = str(uuid.uuid4())
-        self.send({"type": "step.started", "step_id": step.id, "call_id": call_id})
+        step_name = self._start(step, call_id)
         names = self.trait_names()
         later = [names[t] for t in later_traits(self.steps, step.id) if t in names]
         start = {
@@ -100,7 +100,6 @@ class Run:
             "context": {"steps": earlier, "later_traits": later},
         }
         ctx = self._call(call_id, start, stream)
-        step_name = step.name(names)
         try:
             with recording(self.debug, self.send_debug, step_name, str(definition.get("name"))):
                 await adapter.run(ctx, dict(self.input))
@@ -111,8 +110,7 @@ class Run:
 
     async def decide(self, step: Step, choices: list[str], earlier: list[dict[str, Any]]) -> str:
         call_id = str(uuid.uuid4())
-        self.send({"type": "step.started", "step_id": step.id, "call_id": call_id})
-        name = step.name(self.trait_names())
+        name = self._start(step, call_id)
         start = {"trait": {"name": name}, "model": self.model, "context": {"steps": earlier}}
         ctx = self._call(call_id, start, stream=False)
         try:
@@ -126,8 +124,7 @@ class Run:
 
     async def questions(self, step: Step, earlier: list[dict[str, Any]]) -> str:
         call_id = str(uuid.uuid4())
-        self.send({"type": "step.started", "step_id": step.id, "call_id": call_id})
-        name = step.name(self.trait_names())
+        name = self._start(step, call_id)
         start = {"trait": {"name": name}, "model": self.model, "context": {"steps": earlier}}
         ctx = self._call(call_id, start, stream=False)
         try:
@@ -138,7 +135,12 @@ class Run:
             self._close(ctx)
 
     def started(self, step: Step) -> None:
-        self.send({"type": "step.started", "step_id": step.id, "call_id": None})
+        self._start(step, None)
+
+    def _start(self, step: Step, call_id: str | None) -> str:
+        name = step.name(self.trait_names())
+        self.send({"type": "step.started", "step_id": step.id, "call_id": call_id, "name": name})
+        return name
 
     def completed(self, step: Step, output: str | None) -> None:
         self.send({"type": "step.completed", "step_id": step.id, "output": output})

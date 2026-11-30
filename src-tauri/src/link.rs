@@ -12,7 +12,7 @@ use crate::library::Workflow;
 use crate::protocol::{ErrorInfo, Message};
 
 /// The link protocol version. Both sides must report the same number.
-pub const SIDECAR_PROTOCOL: u32 = 21;
+pub const SIDECAR_PROTOCOL: u32 = 22;
 
 pub const REDACTED: &str = "[redacted]";
 
@@ -243,6 +243,7 @@ pub enum CoreFrame {
         /// The question IDs to ask: `mini_me`, `reaction`, `needs_context`, `file`,
         /// `component`, `tools`.
         ask: Vec<String>,
+        jev_timeout_ms: u64,
     },
     /// Asks for a short text of `kind` written from `material`.
     #[serde(rename = "summary.start")]
@@ -308,6 +309,7 @@ pub enum SidecarFrame {
         run_id: Uuid,
         step_id: String,
         call_id: Option<Uuid>,
+        name: String,
     },
     #[serde(rename = "run.summary")]
     RunSummary { run_id: Uuid, call_id: Uuid },

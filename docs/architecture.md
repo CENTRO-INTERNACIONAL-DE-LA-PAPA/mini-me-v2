@@ -109,6 +109,8 @@ the Workflow and the Traits it uses, so the sidecar needs no library of its own.
 sidecar's `workflow/` package compiles the Workflow into a LangGraph `StateGraph`
 (`graph.py`); LangGraph types appear nowhere else.
 
+- **Every Step's** `step.started` carries its `name`: its Trait's name, else its `label`,
+  else its type. The sidecar alone works the name out (`Step.name`); the core stores it.
 - **Trait Steps** send `step.started` with a fresh `call_id`, run the adapter as any call,
   and send `step.completed` with the text the call wrote. Each sees the outputs of earlier
   Steps (`ctx.steps`), except those in other parallel branches, newest kept within 50,000
@@ -400,7 +402,7 @@ summary.
 API keys, the Typesafe key and the Ai2 tokens live in the OS keychain (`secrets.rs`: Windows
 Credential Manager, macOS Keychain, or the Secret Service on Linux), never
 in Project folders, logs or events. The sidecar gets a secret per request with `secret.get`,
-and only for a provider its adapter declares; routing may only get the Typesafe key. The core
+and only for a provider its adapter declares; routing names no provider and gets the Typesafe key, the only one it may get. The core
 refreshes the Ai2 access token before it expires (`ai2.rs`), so adapters always get a
 current one.
 
@@ -414,8 +416,11 @@ core writes to `sidecar.log`.
   `link.py`, `SIDECAR_PROTOCOL` in `link.rs`). A different version on either side shows the
   sidecar as incompatible, naming both; in development the message also says which side is
   stale.
-- `src-tauri/fixtures/sidecar-frames.json` holds an example of every frame, and
-  `src-tauri/fixtures/events.json` one of every event; tests on both sides parse them.
+- `src-tauri/fixtures/sidecar-frames.json` holds an example of every frame. The core's tests
+  parse it; the sidecar's tests check that it handles every frame type the core sends, and
+  that each frame a test sends has an example there and no field the example lacks
+  (`sidecar/tests/conftest.py`). `src-tauri/fixtures/events.json` holds one of every event,
+  which the core's and the UI's tests parse.
 
 Bump the protocol version on both sides whenever either side starts relying on a frame,
 field or request method the other may not have.

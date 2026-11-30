@@ -59,7 +59,6 @@ const MODEL_TEST_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(6
 const DRAFT_IDLE: std::time::Duration = std::time::Duration::from_secs(90);
 
 /// The key account Jev's routing uses.
-const TYPESAFE: &str = "typesafe";
 
 pub struct AppState {
     config_dir: PathBuf,
@@ -136,7 +135,7 @@ impl AppState {
         runs.set_debug(settings.reply_debug(is_canary));
         let routing = Routing::new(
             Arc::clone(&library),
-            KeychainSecrets::saved().iter().any(|k| k == TYPESAFE),
+            KeychainSecrets::saved().iter().any(|k| k == secrets::TYPESAFE),
         );
         let (router, calls) = (Arc::clone(&routing), Arc::downgrade(&runs));
         runs.set_hand_off_router(Arc::new(move |handed| router.hand_off(calls.clone(), handed)));
@@ -721,7 +720,7 @@ pub async fn save_api_key(
         return Err(AppError::invalid_input("The Ai2 account is managed by signing in and out."));
     }
     KeychainSecrets::save(&provider, &key)?;
-    if provider == TYPESAFE {
+    if provider == secrets::TYPESAFE {
         state.routing.key_saved(true);
     }
     Ok(())
@@ -733,7 +732,7 @@ pub async fn remove_api_key(state: State<'_, AppState>, provider: String) -> App
         return Err(AppError::invalid_input("The Ai2 account is managed by signing in and out."));
     }
     KeychainSecrets::remove(&provider)?;
-    if provider == TYPESAFE {
+    if provider == secrets::TYPESAFE {
         state.routing.key_saved(false);
     }
     Ok(())

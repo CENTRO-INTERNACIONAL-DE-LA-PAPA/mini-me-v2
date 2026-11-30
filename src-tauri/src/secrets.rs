@@ -16,6 +16,8 @@ pub const PROVIDERS: [(&str, &str); 5] = [
     ("custom", "Custom"),
 ];
 
+pub const TYPESAFE: &str = "typesafe";
+
 /// Every key the keychain holds: the AI providers, Typesafe for routing, and the Ai2
 /// account's tokens for Asta.
 const KEY_ACCOUNTS: [(&str, &str); 8] = [
@@ -24,7 +26,7 @@ const KEY_ACCOUNTS: [(&str, &str); 8] = [
     PROVIDERS[2],
     PROVIDERS[3],
     PROVIDERS[4],
-    ("typesafe", "Typesafe"),
+    (TYPESAFE, "Typesafe"),
     ("ai2", "Ai2"),
     ("dataverse", "CIP Dataverse"),
 ];
