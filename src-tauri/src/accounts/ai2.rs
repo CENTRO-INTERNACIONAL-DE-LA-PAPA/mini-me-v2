@@ -8,9 +8,9 @@ use std::time::Duration;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
+use crate::accounts::secrets::{KeychainSecrets, Secret, SecretSource};
 use crate::error::{AppError, AppResult};
 use crate::protocol::now_ms;
-use crate::secrets::{KeychainSecrets, Secret, SecretSource};
 use crate::sync::{Sink, Watched, locked};
 
 /// The key account the tokens are stored under, and the provider adapters ask for.

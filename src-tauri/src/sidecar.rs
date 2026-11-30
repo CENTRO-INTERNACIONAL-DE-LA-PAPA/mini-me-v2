@@ -1,5 +1,9 @@
 //! The sidecar process: launch, version handshake, liveness check, restarts, status and log.
 
+pub mod link;
+pub mod routing;
+pub mod runs;
+
 use std::io::{BufRead, BufReader, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdin, Command, Stdio};
@@ -9,9 +13,9 @@ use std::time::{Duration, Instant, SystemTime};
 
 use serde::Serialize;
 
-use crate::link::{self, AdapterInfo, CoreFrame, SIDECAR_PROTOCOL, SidecarFrame};
 use crate::protocol::now_ms;
-use crate::runs::{FrameSink, Runs};
+use crate::sidecar::link::{AdapterInfo, CoreFrame, SIDECAR_PROTOCOL, SidecarFrame};
+use crate::sidecar::runs::{FrameSink, Runs};
 use crate::sync::{Sink, Watched, locked};
 
 /// Restart delays by consecutive failure; the 5th consecutive failure stops retrying.
@@ -768,7 +772,7 @@ fn exit(child: &Arc<Mutex<Child>>) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::runs::test_support::Recorder;
+    use crate::sidecar::runs::test_support::Recorder;
     use serde_json::json;
 
     #[test]

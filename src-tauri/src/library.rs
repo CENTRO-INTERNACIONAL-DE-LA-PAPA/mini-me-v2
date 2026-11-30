@@ -2,6 +2,8 @@
 //! built-in ones are embedded from `library/builtin.json`, and user-made ones are added by
 //! `user_library`.
 
+pub mod user_library;
+
 use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};

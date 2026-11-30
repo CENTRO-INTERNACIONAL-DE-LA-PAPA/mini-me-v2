@@ -8,8 +8,8 @@ use std::time::Duration;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
+use crate::accounts::secrets::{KeychainSecrets, SecretSource};
 use crate::error::{AppError, AppResult};
-use crate::secrets::{KeychainSecrets, SecretSource};
 
 const BASE_URL: &str = "https://data.cipotato.org";
 /// The key account of the user's CIP Dataverse API token.

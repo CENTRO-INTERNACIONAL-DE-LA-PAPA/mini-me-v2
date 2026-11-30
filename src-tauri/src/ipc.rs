@@ -13,37 +13,37 @@ use tauri_plugin_dialog::DialogExt;
 use tauri_plugin_opener::OpenerExt;
 use uuid::Uuid;
 
-use crate::ai2::{Ai2, Ai2Status, AppSecrets};
-use crate::approvals::{self, PausedApproval};
-use crate::assets::{self, AssetOrigin};
-use crate::comments;
+use crate::accounts::ai2::{Ai2, Ai2Status, AppSecrets};
+use crate::accounts::dataverse::{self, Dataset, DataverseFile, Search, SearchPage};
+use crate::accounts::secrets::{self, KeychainSecrets};
+use crate::accounts::settings::{AiSettings, CustomEndpoint, DebugSettings, HomeSettings, Settings};
+use crate::accounts::user_profile::{ProfileStore, UserProfile};
+use crate::app::features::{self, FEATURES, FeatureFlag};
+use crate::app::updates::{UpdateStatus, Updates};
+use crate::conversations::history::HISTORY_BUDGET_CHARS;
 use crate::conversations::{self, ConversationSummary, SendMessageInput};
-use crate::dataverse::{self, Dataset, DataverseFile, Search, SearchPage};
+use crate::documents::comments;
+use crate::documents::quarto;
+use crate::documents::suggestions;
 use crate::documents;
 use crate::error::{AppError, AppResult};
-use crate::features::{self, FEATURES, FeatureFlag};
+use crate::library::user_library::{LibraryStore, Skipped, TraitDraft};
+use crate::library::{MiniMe, MiniMeSummary, TraitSummary};
+use crate::projects::approvals::{self, PausedApproval};
+use crate::projects::assets::{self, AssetOrigin};
+use crate::projects::overview;
+use crate::projects::project_activity::{self, ProjectActivity};
+use crate::projects::store::{EventSink, Project};
 use crate::projects::{self, ProjectSummary};
-use crate::project_activity::{self, ProjectActivity};
 use crate::protocol::{
     AssetRef, Author, AuthorKind, Event, Message, MessageStatus, OpenedConversation, new_id,
     now_ms,
 };
-use crate::history::HISTORY_BUDGET_CHARS;
-use crate::library::{MiniMe, MiniMeSummary, TraitSummary};
-use crate::user_library::{LibraryStore, Skipped, TraitDraft};
-use crate::user_profile::{ProfileStore, UserProfile};
-use crate::overview;
-use crate::quarto;
-use crate::routing::{REACTION_CHANCE, ROUTE_TIMEOUT, RouteSettings, Routing};
-use crate::runs::{self, CANCEL_TIMEOUT, DraftEvent, RunningReply, Runs};
-use crate::secrets::{self, KeychainSecrets};
-use crate::settings::{AiSettings, CustomEndpoint, DebugSettings, HomeSettings, Settings};
-use crate::link::{ApiFormat, SummaryKind};
+use crate::sidecar::link::{ApiFormat, SummaryKind};
+use crate::sidecar::routing::{REACTION_CHANCE, ROUTE_TIMEOUT, RouteSettings, Routing};
+use crate::sidecar::runs::{self, CANCEL_TIMEOUT, DraftEvent, RunningReply, Runs};
 use crate::sidecar::{LOG_FILE, Launch, SidecarLog, SidecarState, SidecarStatus, Supervisor, Timing};
-use crate::store::{EventSink, Project};
-use crate::suggestions;
 use crate::sync::locked;
-use crate::updates::{UpdateStatus, Updates};
 
 /// Whole Conversations, newest first, up to four times one call's history.
 const SUMMARY_BUDGET_CHARS: usize = HISTORY_BUDGET_CHARS * 4;
@@ -716,7 +716,7 @@ pub async fn save_api_key(
     provider: String,
     key: String,
 ) -> AppResult<()> {
-    if provider == crate::ai2::AI2_ACCOUNT {
+    if provider == crate::accounts::ai2::AI2_ACCOUNT {
         return Err(AppError::invalid_input("The Ai2 account is managed by signing in and out."));
     }
     KeychainSecrets::save(&provider, &key)?;
@@ -728,7 +728,7 @@ pub async fn save_api_key(
 
 #[tauri::command(rename_all = "snake_case")]
 pub async fn remove_api_key(state: State<'_, AppState>, provider: String) -> AppResult<()> {
-    if provider == crate::ai2::AI2_ACCOUNT {
+    if provider == crate::accounts::ai2::AI2_ACCOUNT {
         return Err(AppError::invalid_input("The Ai2 account is managed by signing in and out."));
     }
     KeychainSecrets::remove(&provider)?;

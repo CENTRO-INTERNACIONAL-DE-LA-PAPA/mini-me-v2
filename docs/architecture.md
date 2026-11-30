@@ -34,7 +34,7 @@ in `openspec/specs/`.
 Every change in a Conversation is an event in `project.sqlite`, with a per-Conversation
 sequence number. `src-tauri/fixtures/events.json` holds an example of every event type.
 
-- The core **stores an event before delivering it** (`store.rs`, `ProjectState::persist`)
+- The core **stores an event before delivering it** (`projects/store.rs`, `ProjectState::persist`)
   and updates the tables derived from it (`messages`, `components`, `reactions`,
   `message_steps`) in the same transaction.
 - `paused_runs` is the exception: it holds the saved state of runs waiting for an approval.
@@ -48,14 +48,14 @@ sequence number. `src-tauri/fixtures/events.json` holds an example of every even
   kept in step by one fixture, `src-tauri/fixtures/events.json`, which tests on both sides
   parse.
 
-The database schema is versioned with `PRAGMA user_version`; `db.rs` holds the migrations,
+The database schema is versioned with `PRAGMA user_version`; `projects/db.rs` holds the migrations,
 and a Project from a newer app version is refused instead of being changed.
 
 ## Traits and Mini-Mes are data
 
 The built-in ones are defined in `src-tauri/library/builtin.json`, embedded in the core and
 read-only (`library.rs`). User-made ones are stored app-wide in `library.json` in the Mini-Me
-Data folder and merged with the built-in library (`user_library.rs`).
+Data folder and merged with the built-in library (`library/user_library.rs`).
 
 ```json
 { "id": "…7a04", "name": "Find Papers", "description": "…", "color": "oklch(0.55 0.1 230)",
@@ -234,11 +234,11 @@ For "@Researcher drought in Andean landraces":
    earlier context, whether the Mini-Me reacts with an emoji, which file and which table or
    chart the message means, which four tools are likely to help, and which other Mini-Me should
    handle what the answering one doesn't cover; the model's request marks these picks as hints
-   (`routing.rs` in the core, `routing.py` in the sidecar). A comment in a thread is routed the
+   (`sidecar/routing.rs` in the core, `routing.py` in the sidecar). A comment in a thread is routed the
    same way, without the file, table or chart and tools questions.
 3. **Start.** The core creates an empty streaming reply and sends `run.start` with the
    Mini-Me's Workflow, the Traits it uses, the model, the message and its context
-   (`runs.rs`). A run needs a model if any of its adapters declares providers or if it has
+   (`sidecar/runs.rs`). A run needs a model if any of its adapters declares providers or if it has
    a condition or loop; without one it fails with `model_not_set` before anything is sent.
 4. **Run.** The sidecar compiles the Workflow and runs it in its own error boundary
    (`app.py`, `runs.py`, `workflow/`). Researcher's one Step is *Find Papers*, which gets the
@@ -370,7 +370,7 @@ theme tokens only. Links open with `openUrl` from `@tauri-apps/plugin-opener`, a
 
 An Asset is a file in a Project, stored in `assets/<asset id>/<name>` and registered in the
 `assets` table with its source: `upload` (attached by the user) or `generated` (written by a
-Trait). Every path goes through `ProjectPaths::resolve` (`paths.rs`), which refuses anything
+Trait). Every path goes through `ProjectPaths::resolve` (`projects/paths.rs`), which refuses anything
 outside the Project folder, including through symbolic links.
 
 - **Reading:** `asset.read` returns base64 chunks of up to 1 MiB, only for Assets of the
@@ -382,7 +382,7 @@ outside the Project folder, including through symbolic links.
 
 ## The Project Overview
 
-The Overview (`overview.rs`) is built from what `project.sqlite` already holds:
+The Overview (`projects/overview.rs`) is built from what `project.sqlite` already holds:
 Conversations for the header, components other than approvals and `generated` Assets for the
 outputs (a file belongs to the first message that attaches it, as on the Files screen). Its
 own state is the one-row `overview` table: the summary with `summary_at`, and
@@ -399,21 +399,21 @@ summary.
 
 ## Secrets and accounts
 
-API keys, the Typesafe key and the Ai2 tokens live in the OS keychain (`secrets.rs`: Windows
+API keys, the Typesafe key and the Ai2 tokens live in the OS keychain (`accounts/secrets.rs`: Windows
 Credential Manager, macOS Keychain, or the Secret Service on Linux), never
 in Project folders, logs or events. The sidecar gets a secret per request with `secret.get`,
 and only for a provider its adapter declares; routing names no provider and gets the Typesafe key, the only one it may get. The core
-refreshes the Ai2 access token before it expires (`ai2.rs`), so adapters always get a
+refreshes the Ai2 access token before it expires (`accounts/ai2.rs`), so adapters always get a
 current one.
 
 ## The link protocol
 
-The core and the sidecar speak newline-delimited JSON frames (`link.rs`, `link.py`). The
+The core and the sidecar speak newline-delimited JSON frames (`sidecar/link.rs`, `link.py`). The
 sidecar keeps the original stdout for frames and sends all other output to stderr, which the
 core writes to `sidecar.log`.
 
 - **Handshake:** the sidecar sends `hello` with its protocol version (`PROTOCOL` in
-  `link.py`, `SIDECAR_PROTOCOL` in `link.rs`). A different version on either side shows the
+  `link.py`, `SIDECAR_PROTOCOL` in `sidecar/link.rs`). A different version on either side shows the
   sidecar as incompatible, naming both; in development the message also says which side is
   stale.
 - `src-tauri/fixtures/sidecar-frames.json` holds an example of every frame. The core's tests

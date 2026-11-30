@@ -11,7 +11,7 @@ use uuid::Uuid;
 
 use crate::error::{AppError, AppResult};
 use crate::library::{Library, MiniMe, PROMPT_ADAPTER, TraitDef};
-use crate::paths::write_atomic;
+use crate::projects::paths::write_atomic;
 
 pub const FILE_NAME: &str = "library.json";
 

@@ -5,12 +5,12 @@ use rusqlite::{Connection, params};
 use serde::Serialize;
 use uuid::Uuid;
 
-use crate::assets;
-use crate::comments::{self, CommentThread};
+use crate::documents::comments::{self, CommentThread};
 use crate::documents::{self, Anchor, Anchors, passage};
 use crate::error::{AppError, AppResult};
+use crate::projects::assets;
+use crate::projects::store::{Project, ProjectState, parse_id, unreadable};
 use crate::protocol::{Author, AuthorKind, new_id, now_ms};
-use crate::store::{Project, ProjectState, parse_id, unreadable};
 
 /// In bytes.
 const MAX_TEXT_BYTES: usize = 64 * 1024;

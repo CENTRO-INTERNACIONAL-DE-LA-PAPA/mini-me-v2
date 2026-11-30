@@ -13,25 +13,25 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use uuid::Uuid;
 
-use crate::assets;
-use crate::comments;
-use crate::components;
+use crate::accounts::dataverse;
+use crate::accounts::secrets::{self, SecretSource, is_provider, provider_name};
+use crate::conversations::components;
+use crate::conversations::history::{HISTORY_BUDGET_CHARS, ResultAsset, history, results};
 use crate::conversations::{self, ConversationStatus, NewComponent, PausedRun};
-use crate::dataverse;
+use crate::documents::comments;
+use crate::documents::suggestions;
 use crate::error::{AppError, AppResult};
-use crate::history::{HISTORY_BUDGET_CHARS, ResultAsset, history, results};
+use crate::library::user_library::LibraryStore;
 use crate::library::{Library, PROMPT_ADAPTER, StepKind, TraitDef, Workflow};
-use crate::routing::{JEV_MARGIN, RouteSettings, route_mini_mes};
-use crate::user_library::LibraryStore;
-use crate::link::{
+use crate::projects::assets;
+use crate::projects::store::Project;
+use crate::protocol::{Author, ErrorInfo, Message, new_id};
+use crate::sidecar::link::{
     AdapterInfo, CallModel, ChoiceAnswer, CoreFrame, DebugParts, RouteComponentOption, RouteFile,
     RouteMiniMe, RunComponent, RunContext, RunFile, RunHandOff, RunMiniMe, RunPlan, RunResume, RunTrait, SidecarFrame, SummaryKind,
 };
-use crate::protocol::{Author, ErrorInfo, Message, new_id};
-use crate::secrets::{self, SecretSource, is_provider, provider_name};
+use crate::sidecar::routing::{JEV_MARGIN, RouteSettings, route_mini_mes};
 use crate::sidecar::SidecarLog;
-use crate::store::Project;
-use crate::suggestions;
 use crate::sync::locked;
 
 pub const ASSET_CHUNK_BYTES: u64 = 1024 * 1024;
@@ -1619,15 +1619,15 @@ pub mod test_support {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::accounts::secrets::test_support::MemorySecrets;
+    use crate::accounts::secrets::test_support::NoSecrets;
     use crate::conversations::{
         SendMessageInput, append_delta, complete_reply, create, send_message, stop_reply,
     };
     use crate::library::Step;
+    use crate::projects::store::test_support::stored_events;
     use crate::projects::test_support::{temp_project, user};
     use crate::protocol::{EventKind, MessageStatus};
-    use crate::secrets::test_support::NoSecrets;
-    use crate::store::test_support::stored_events;
-    use crate::secrets::test_support::MemorySecrets;
     use super::test_support::{Recorder, STEP, dummy_model, spec};
 
     fn info(id: &str, providers: &[&str]) -> AdapterInfo {

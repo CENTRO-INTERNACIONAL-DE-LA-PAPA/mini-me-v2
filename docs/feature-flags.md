@@ -9,7 +9,7 @@ access control.
 
 ## Adding a flag
 
-1. Add the flag to `FEATURES` in `src-tauri/src/features.rs`, with any key you like:
+1. Add the flag to `FEATURES` in `src-tauri/src/app/features.rs`, with any key you like:
 
    ```rust
    pub const FEATURES: &[Feature] = &[Feature {

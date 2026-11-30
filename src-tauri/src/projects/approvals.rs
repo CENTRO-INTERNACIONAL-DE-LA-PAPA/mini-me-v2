@@ -9,10 +9,10 @@ use serde::Serialize;
 use serde_json::Value;
 use uuid::Uuid;
 
-use crate::comments;
+use crate::documents::comments;
 use crate::error::AppResult;
-use crate::link::RunMiniMe;
 use crate::projects::{self, ProjectSummary};
+use crate::sidecar::link::RunMiniMe;
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct PausedApproval {
