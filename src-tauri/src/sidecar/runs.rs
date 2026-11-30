@@ -1,42 +1,39 @@
-//! Mini-Me runs in flight: start, resume, pause, cancel, and the core requests their calls make.
+//! Mini-Me runs in flight: start, resume, pause and cancel. `runs/` holds the requests their
+//! calls make, the one-off asks to the sidecar, hand-offs and which API key a call may get.
 
-use std::collections::{BTreeMap, HashMap, HashSet};
-use std::fs::File;
-use std::io::{Read, Seek, SeekFrom};
-use std::sync::mpsc::{self, RecvTimeoutError};
+use std::collections::{HashMap, HashSet};
+use std::sync::mpsc;
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Duration;
 
-use base64::Engine;
-use base64::engine::general_purpose::STANDARD as BASE64;
 use serde::{Deserialize, Serialize};
-use serde_json::{Value, json};
+use serde_json::Value;
 use uuid::Uuid;
 
-use crate::accounts::dataverse;
-use crate::accounts::secrets::{self, SecretSource, is_provider, provider_name};
-use crate::conversations::components;
-use crate::conversations::history::{HISTORY_BUDGET_CHARS, ResultAsset, history, results};
-use crate::conversations::{self, ConversationStatus, NewComponent, PausedRun};
+use crate::accounts::secrets::{SecretSource, is_provider};
+use crate::conversations::{self, ConversationStatus, PausedRun};
 use crate::documents::comments;
-use crate::documents::suggestions;
 use crate::error::{AppError, AppResult};
 use crate::library::user_library::LibraryStore;
-use crate::library::{Library, PROMPT_ADAPTER, StepKind, TraitDef, Workflow};
-use crate::projects::assets;
+use crate::library::{Library, StepKind, TraitDef, Workflow};
 use crate::projects::store::Project;
 use crate::protocol::{Author, ErrorInfo, Message, new_id};
 use crate::sidecar::link::{
-    AdapterInfo, CallModel, ChoiceAnswer, CoreFrame, DebugParts, RouteComponentOption, RouteFile,
-    RouteMiniMe, RunComponent, RunContext, RunFile, RunHandOff, RunMiniMe, RunPlan, RunResume, RunTrait, SidecarFrame, SummaryKind,
+    AdapterInfo, CallModel, CoreFrame, DebugParts, RunComponent, RunContext, RunFile, RunHandOff,
+    RunMiniMe, RunPlan, RunResume, RunTrait, SidecarFrame,
 };
-use crate::sidecar::routing::{JEV_MARGIN, RouteSettings, route_mini_mes};
+use crate::sidecar::routing::{RouteSettings, route_mini_mes};
 use crate::sidecar::SidecarLog;
 use crate::sync::locked;
 
-pub const ASSET_CHUNK_BYTES: u64 = 1024 * 1024;
-/// The largest file a Trait may write with `asset.write`.
-const MAX_WRITE_BYTES: usize = 32 * 1024 * 1024;
+pub mod asks;
+pub mod hand_offs;
+mod keys;
+mod requests;
+
+use asks::{DraftEvent, Pending, RouteAnswers};
+use hand_offs::{HandOff, HandOffRouter};
+
 /// The largest resume state the core stores for a paused run.
 const MAX_STATE_BYTES: usize = 16 * 1024 * 1024;
 
@@ -45,40 +42,8 @@ pub const CANCEL_TIMEOUT: Duration = Duration::from_secs(5);
 
 const SIDECAR_STOPPED: &str = "sidecar_stopped";
 
-/// The only key a routing request may get.
-const ROUTING_KEY: &str = secrets::TYPESAFE;
-
-/// Jev's answers to a routing request, by question ID.
-pub type RouteAnswers = BTreeMap<String, ChoiceAnswer>;
-
-/// Jev's answers or why there are none, and what was sent (`null` when nothing was).
-pub struct Routed {
-    pub answers: AppResult<RouteAnswers>,
-    pub asked: Value,
-}
-
-/// What the sidecar sends about a draft: some text, or its end.
-#[derive(Debug, Clone, PartialEq, Serialize)]
-#[serde(tag = "type", rename_all = "snake_case")]
-pub enum DraftEvent {
-    Delta { text: String },
-    Done,
-    Error { error: ErrorInfo },
-}
-
-/// Requests waiting for the sidecar's answer, by ID.
-type Pending<T> = HashMap<Uuid, mpsc::Sender<Result<T, ErrorInfo>>>;
-
 /// Set by the app once it knows where Quarto is.
 pub type DocumentGate = Arc<dyn Fn() -> AppResult<()> + Send + Sync>;
-
-/// What a request to the sidecar fails with when no answer comes.
-struct NoAnswer {
-    when_not_ready: &'static str,
-    /// Code and message.
-    when_timed_out: (&'static str, &'static str),
-    when_stopped: &'static str,
-}
 
 /// Returns `false` when the sidecar can no longer be reached.
 pub trait FrameSink: Send + Sync {
@@ -206,29 +171,6 @@ struct Run {
     hand_off: Option<HandOff>,
 }
 
-/// An accepted hand-off: the Mini-Me, what to ask it, and the file to pass it.
-#[derive(Debug, Clone, PartialEq)]
-struct HandOff {
-    mini_me_id: Uuid,
-    request: String,
-    file: Option<RunFile>,
-}
-
-/// A completed reply's hand-off, which routing turns into the other Mini-Me's reply.
-pub struct HandedOff {
-    pub project: Arc<Project>,
-    pub conversation_id: Uuid,
-    /// The reply that handed off, which the next reply answers.
-    pub reply: Message,
-    pub mini_me_id: Uuid,
-    pub request: String,
-    pub file: Option<RunFile>,
-    pub model: Option<CallModel>,
-    pub route: Option<RouteSettings>,
-}
-
-pub type HandOffRouter = Arc<dyn Fn(HandedOff) + Send + Sync>;
-
 #[derive(Default)]
 struct Inner {
     sink: Option<Arc<dyn FrameSink>>,
@@ -271,75 +213,6 @@ pub struct Runs {
     features: Mutex<Vec<String>>,
     /// What new runs collect for reply debug records.
     debug: Mutex<DebugParts>,
-}
-
-#[derive(Deserialize)]
-struct ComponentAddParams {
-    kind: String,
-    version: u32,
-    preview: Value,
-    text: String,
-    #[serde(default)]
-    source_asset_id: Option<Uuid>,
-}
-
-#[derive(Deserialize)]
-struct DocumentSuggestParams {
-    asset_id: Uuid,
-    find: String,
-    text: String,
-}
-
-#[derive(Deserialize)]
-struct ComponentReadParams {
-    component_id: Uuid,
-}
-
-#[derive(Deserialize)]
-struct AssetWriteParams {
-    name: String,
-    media_type: String,
-    data: String,
-    #[serde(default)]
-    hidden: bool,
-}
-
-#[derive(Deserialize)]
-struct AssetReadParams {
-    asset_id: Uuid,
-    offset: u64,
-    length: u64,
-}
-
-#[derive(Deserialize)]
-struct SecretGetParams {
-    provider: String,
-}
-
-#[derive(Deserialize)]
-struct RoutingKeyParams {
-    provider: Option<String>,
-}
-
-/// What answering a call's request needs, read under the lock.
-struct Place {
-    project: Arc<Project>,
-    conversation_id: Uuid,
-    answers: Uuid,
-    reply: Uuid,
-    /// The Mini-Me that adds what the call saves.
-    author: Author,
-    provider: Option<String>,
-    /// The Step the call runs.
-    step_id: String,
-    call: CallKind,
-}
-
-#[derive(Deserialize)]
-struct HandOffParams {
-    mini_me_id: Uuid,
-    request: String,
-    asset_id: Option<Uuid>,
 }
 
 impl Runs {
@@ -385,7 +258,6 @@ impl Runs {
         let gate = locked(&self.document_gate).clone();
         gate.map_or(Ok(()), |check| check())
     }
-
 
     fn lock(&self) -> MutexGuard<'_, Inner> {
         locked(&self.inner)
@@ -595,208 +467,6 @@ impl Runs {
                 SIDECAR_STOPPED,
                 "Mini-Me's runtime could not be reached. Send your message again.",
             );
-        }
-    }
-
-    /// Fails with the sidecar's error, `jev_timeout` or `sidecar_stopped`.
-    pub fn route(
-        &self,
-        state: Value,
-        mini_mes: Vec<RouteMiniMe>,
-        files: Vec<RouteFile>,
-        components: Vec<RouteComponentOption>,
-        ask: Vec<String>,
-        timeout: Duration,
-    ) -> Routed {
-        let route_id = new_id();
-        let jev_timeout_ms = timeout.saturating_sub(JEV_MARGIN).as_millis() as u64;
-        let frame = CoreFrame::RouteStart {
-            route_id,
-            state,
-            mini_mes,
-            files,
-            components,
-            ask,
-            jev_timeout_ms,
-        };
-        let no_answer = NoAnswer {
-            when_not_ready: "Mini-Me's runtime is not ready.",
-            when_timed_out: ("jev_timeout", "Typesafe did not answer in time."),
-            when_stopped: "Mini-Me's runtime stopped before choosing a Mini-Me.",
-        };
-        match self.request(|inner| &mut inner.routes, route_id, frame, timeout, no_answer) {
-            Ok((answers, asked)) => Routed {
-                answers: answers.map_err(|error| AppError::new(&error.code, error.message)),
-                asked,
-            },
-            Err(err) => Routed { answers: Err(err), asked: Value::Null },
-        }
-    }
-
-    /// Fails with the sidecar's error, `summary_timeout` or `sidecar_stopped`.
-    pub fn summarize(
-        &self,
-        model: CallModel,
-        material: String,
-        kind: SummaryKind,
-        timeout: Duration,
-    ) -> AppResult<String> {
-        let summary_id = new_id();
-        self.lock().key_providers.insert(summary_id, model.provider.clone());
-        let frame = CoreFrame::SummaryStart { summary_id, model, material, kind };
-        let no_answer = NoAnswer {
-            when_not_ready: "Mini-Me's runtime is not ready.",
-            when_timed_out: ("summary_timeout", "The AI model did not answer in time. Try again."),
-            when_stopped: "Mini-Me's runtime stopped before the AI model answered.",
-        };
-        let summary = self.request(|inner| &mut inner.summaries, summary_id, frame, timeout, no_answer);
-        self.lock().key_providers.remove(&summary_id);
-        summary
-    }
-
-    /// Ends when done, on `cancel_draft` or after `idle` without text; returns text and any error.
-    pub fn draft(
-        &self,
-        draft_id: Uuid,
-        model: CallModel,
-        title: String,
-        material: String,
-        idle: Duration,
-        mut on_event: impl FnMut(&DraftEvent),
-    ) -> (String, Option<AppError>) {
-        let (tx, rx) = mpsc::channel();
-        let sink = {
-            let mut inner = self.lock();
-            if inner.stopped_drafts.remove(&draft_id) {
-                return (String::new(), None);
-            }
-            let Some(sink) = inner.sink.clone() else {
-                let error = AppError::new(SIDECAR_STOPPED, "Mini-Me's runtime is not ready.");
-                return (String::new(), Some(error));
-            };
-            inner.drafts.insert(draft_id, tx);
-            inner.key_providers.insert(draft_id, model.provider.clone());
-            sink
-        };
-        let mut text = String::new();
-        let mut ending = None;
-        if sink.send(&CoreFrame::DraftStart { draft_id, model, title, material }) {
-            loop {
-                match rx.recv_timeout(idle) {
-                    Ok(event) => {
-                        on_event(&event);
-                        match event {
-                            DraftEvent::Delta { text: piece } => text.push_str(&piece),
-                            DraftEvent::Done => break,
-                            DraftEvent::Error { error } => {
-                                ending = Some(AppError::new(&error.code, error.message));
-                                break;
-                            }
-                        }
-                    }
-                    Err(RecvTimeoutError::Timeout) => {
-                        sink.send(&CoreFrame::DraftCancel { draft_id });
-                        ending = Some(AppError::new(
-                            "draft_timeout",
-                            "The AI model stopped sending the draft. Try again.",
-                        ));
-                        break;
-                    }
-                    Err(RecvTimeoutError::Disconnected) => {
-                        ending = Some(AppError::new(
-                            SIDECAR_STOPPED,
-                            "Mini-Me's runtime stopped while writing the draft.",
-                        ));
-                        break;
-                    }
-                }
-            }
-        } else {
-            ending = Some(AppError::new(SIDECAR_STOPPED, "Mini-Me's runtime could not be reached."));
-        }
-        let mut inner = self.lock();
-        inner.drafts.remove(&draft_id);
-        inner.key_providers.remove(&draft_id);
-        drop(inner);
-        (text, ending)
-    }
-
-    /// It then ends as `Done`; a draft not yet sent to the sidecar ends empty when it would start.
-    pub fn cancel_draft(&self, draft_id: Uuid) {
-        let sink = {
-            let mut inner = self.lock();
-            if !inner.drafts.contains_key(&draft_id) {
-                inner.stopped_drafts.insert(draft_id);
-                return;
-            }
-            inner.sink.clone()
-        };
-        if let Some(sink) = sink {
-            sink.send(&CoreFrame::DraftCancel { draft_id });
-        }
-    }
-
-    fn draft_event(&self, draft_id: Uuid, event: DraftEvent) {
-        let tx = self.lock().drafts.get(&draft_id).cloned();
-        match tx {
-            Some(tx) => {
-                let _ = tx.send(event);
-            }
-            None => self
-                .log
-                .line(&format!("ignoring a frame for draft {draft_id}, which is not open")),
-        }
-    }
-
-    /// Lists `id` in `pending` until it ends; `answered` passes the answer on.
-    fn request<T>(
-        &self,
-        pending: fn(&mut Inner) -> &mut Pending<T>,
-        id: Uuid,
-        frame: CoreFrame,
-        timeout: Duration,
-        no_answer: NoAnswer,
-    ) -> AppResult<T> {
-        let (tx, rx) = mpsc::channel();
-        let sink = {
-            let mut inner = self.lock();
-            let Some(sink) = inner.sink.clone() else {
-                return Err(AppError::new(SIDECAR_STOPPED, no_answer.when_not_ready));
-            };
-            pending(&mut inner).insert(id, tx);
-            sink
-        };
-        let outcome = if sink.send(&frame) {
-            rx.recv_timeout(timeout)
-        } else {
-            Err(RecvTimeoutError::Disconnected)
-        };
-        pending(&mut self.lock()).remove(&id);
-        match outcome {
-            Ok(Ok(answer)) => Ok(answer),
-            Ok(Err(error)) => Err(AppError::new(&error.code, error.message)),
-            Err(RecvTimeoutError::Timeout) => {
-                Err(AppError::new(no_answer.when_timed_out.0, no_answer.when_timed_out.1))
-            }
-            Err(RecvTimeoutError::Disconnected) => {
-                Err(AppError::new(SIDECAR_STOPPED, no_answer.when_stopped))
-            }
-        }
-    }
-
-    /// `what` names the request in the log.
-    fn answered<T>(
-        &self,
-        pending: fn(&mut Inner) -> &mut Pending<T>,
-        what: &str,
-        id: Uuid,
-        outcome: Result<T, ErrorInfo>,
-    ) {
-        match pending(&mut self.lock()).remove(&id) {
-            Some(tx) => {
-                let _ = tx.send(outcome);
-            }
-            None => self.log.line(&format!("ignoring the end of {what} {id}, which is not open")),
         }
     }
 
@@ -1109,439 +779,22 @@ impl Runs {
         }
     }
 
-    /// The `core.response` to a request from a call or a routing request.
-    pub fn respond(&self, request_id: String, call_id: Uuid, method: &str, params: Value) -> CoreFrame {
-        let outcome = self.answer(call_id, method, params);
-        match outcome {
-            Ok(result) => CoreFrame::CoreResponse {
-                request_id,
-                result: Some(result),
-                error: None,
-            },
-            Err(err) => CoreFrame::CoreResponse {
-                request_id,
-                result: None,
-                error: Some(ErrorInfo {
-                    code: err.code,
-                    message: err.message,
-                }),
-            },
-        }
-    }
-
-    fn answer(&self, call_id: Uuid, method: &str, params: Value) -> AppResult<Value> {
-        let (place, is_route, summary_provider) = {
-            let inner = self.lock();
-            let place = inner.run_of_call(call_id).map(|(run, step_id, kind)| Place {
-                project: Arc::clone(&run.project),
-                conversation_id: run.conversation_id,
-                answers: run.answers,
-                reply: run.message_id,
-                author: run.spec.author.clone(),
-                provider: run.provider.clone(),
-                step_id: step_id.to_string(),
-                call: kind.clone(),
-            });
-            // A summary or a draft may only get its own model's key.
-            let summary_provider = inner.key_providers.get(&call_id).cloned();
-            (place, inner.routes.contains_key(&call_id), summary_provider)
-        };
-        let Some(place) = place else {
-            if is_route {
-                return self.routing_key(method, params);
-            }
-            if let Some(provider) = summary_provider {
-                return self.answer_key("summary request", Some(&provider), method, params);
-            }
-            return Err(AppError::new("call_not_active", "This Trait call has ended."));
-        };
-        let CallKind::Trait { adapter } = &place.call else {
-            return self.answer_key("Workflow decision", place.provider.as_deref(), method, params);
-        };
-        match method {
-            "asset.read" => read_asset(&place.project, parse_params(params)?),
-            "conversation.history" => self.conversation_history(&place),
-            "features.active" => self.active_features(),
-            "dataverse.search" => search_dataverse(parse_params(params)?),
-            "secret.get" => self.secret(adapter, place.provider.as_deref(), parse_params(params)?),
-            "asset.write" => self.write_asset(&place, parse_params(params)?),
-            "conversation.results" => self.conversation_results(&place),
-            "component.read" => read_component(&place, parse_params(params)?),
-            "component.add" => add_component(&place, parse_params(params)?),
-            "document.suggest" => self.suggest(&place, parse_params(params)?),
-            "reply.hand_off" => self.accept_hand_off(call_id, &place, parse_params(params)?),
-            other => Err(AppError::new(
-                "unknown_method",
-                format!("The core has no request method called '{other}'."),
-            )),
-        }
-    }
-
-    fn conversation_history(&self, place: &Place) -> AppResult<Value> {
-        let (messages, labels) = {
-            let state = place.project.lock();
-            let messages = state.conversation_messages(place.conversation_id)?;
-            (messages, state.component_labels(place.conversation_id)?)
-        };
-        let library = self.library.current();
-        let history = history(
-            &messages,
-            place.answers,
-            (&library, &labels),
-            HISTORY_BUDGET_CHARS,
-        );
-        Ok(serde_json::to_value(history)?)
-    }
-
-    fn active_features(&self) -> AppResult<Value> {
-        let features = locked(&self.features).clone();
-        Ok(json!({ "features": features }))
-    }
-
-    fn write_asset(&self, place: &Place, p: AssetWriteParams) -> AppResult<Value> {
-        if crate::documents::is_document(&p.name) {
-            self.document_allowed()?;
-        }
-        let bytes = decode_asset(&p.data)?;
-        let file = (p.name.as_str(), p.media_type.as_str(), bytes.as_slice());
-        let asset = conversations::attach_generated(
-            &place.project,
-            place.reply,
-            &place.author,
-            file,
-            p.hidden,
-        )
-        .map_err(reply_ended)?;
-        Ok(json!({ "asset": asset }))
-    }
-
-    fn conversation_results(&self, place: &Place) -> AppResult<Value> {
-        let state = place.project.lock();
-        let messages = state.conversation_messages(place.conversation_id)?;
-        let library = self.library.current();
-        let mut found = results(&messages, place.answers, place.reply, &library, |id| {
-            assets::find_with_hidden(&state, id).ok()
-        });
-        // A thread's document is part of what its comment is about.
-        if let Some(document) = comments::document_of(&state, place.conversation_id)? {
-            found.assets.retain(|a| a.asset.id != document.id);
-            let message_id = place.answers;
-            let listed = ResultAsset {
-                asset: document,
-                message_id,
-                current: true,
-                hidden: false,
-            };
-            found.assets.insert(0, listed);
-        }
-        Ok(serde_json::to_value(found)?)
-    }
-
-    fn suggest(&self, place: &Place, p: DocumentSuggestParams) -> AppResult<Value> {
-        self.document_allowed()?;
-        let id = suggestions::add(&place.project, p.asset_id, &place.author, &p.find, &p.text)?;
-        if !comments::is_thread(&place.project.lock(), place.conversation_id)? {
-            show_document(place, p.asset_id).map_err(reply_ended)?;
-        }
-        Ok(json!({ "suggestion_id": id }))
-    }
-
-    fn accept_hand_off(&self, call_id: Uuid, place: &Place, p: HandOffParams) -> AppResult<Value> {
-        let hand_off = self.hand_off_allowed(place, p)?;
-        let card = self.hand_off_card(&hand_off);
-        self.hold_hand_off(call_id, hand_off)?;
-        let step_id = Some(place.step_id.as_str());
-        let added = conversations::add_core_component(&place.project, place.reply, step_id, card);
-        if let Err(err) = added {
-            self.drop_hand_off(call_id);
-            return Err(reply_ended(err));
-        }
-        Ok(json!({ "ok": true }))
-    }
-
-    fn hand_off_card(&self, hand_off: &HandOff) -> NewComponent {
-        let library = self.library.current();
-        let name = library.mini_me(hand_off.mini_me_id).map_or("", |m| m.name.as_str());
-        NewComponent {
-            kind: "hand-off".into(),
-            version: 1,
-            preview: json!({
-                "mini_me_id": hand_off.mini_me_id,
-                "request": hand_off.request,
-                "file": hand_off.file,
-            }),
-            text: format!("Handed to {name}: {}", hand_off.request),
-            source_asset_id: None,
-        }
-    }
-
-    /// Routing's recommended hand-off for a Mini-Me without a prompt Trait, shown on its reply.
-    fn hand_off_for(&self, run: &Run) -> Option<HandOff> {
-        let mini_me_id = run.spec.hand_off.as_ref()?.mini_me_id;
-        if run.spec.traits.iter().any(|t| t.adapter == PROMPT_ADAPTER) {
-            return None;
-        }
-        let message = run.project.lock().load_message_with(run.answers, false).ok()??.1;
-        let file = conversations::message_files(&message).into_iter().next();
-        let request = run.spec.input["text"].as_str().unwrap_or_default().to_string();
-        let hand_off = HandOff { mini_me_id, request, file: file.or(run.spec.file.clone()) };
-        let card = self.hand_off_card(&hand_off);
-        conversations::add_core_component(&run.project, run.message_id, None, card).ok()?;
-        Some(hand_off)
-    }
-
-    /// Not to its own or an unknown Mini-Me, and only with a file of the Conversation.
-    fn hand_off_allowed(&self, place: &Place, params: HandOffParams) -> AppResult<HandOff> {
-        let library = self.library.current();
-        if library.mini_me(params.mini_me_id).is_none() {
-            return Err(hand_off_refused("There is no such Mini-Me."));
-        }
-        if place.author.id == params.mini_me_id.to_string() {
-            return Err(hand_off_refused("A Mini-Me can't hand off to itself."));
-        }
-        let state = place.project.lock();
-        let file = match params.asset_id {
-            None => None,
-            Some(id) => {
-                let messages = state.conversation_messages(place.conversation_id)?;
-                let found = results(&messages, place.answers, place.reply, &library, |id| {
-                    assets::find_with_hidden(&state, id).ok()
-                });
-                let asset = found
-                    .assets
-                    .into_iter()
-                    .find(|a| a.asset.id == id)
-                    .ok_or_else(|| hand_off_refused("That file is not one of this Conversation's."))?;
-                Some(RunFile { asset_id: asset.asset.id, name: asset.asset.name })
-            }
-        };
-        let request = params.request.split_whitespace().collect::<Vec<_>>().join(" ");
-        Ok(HandOff { mini_me_id: params.mini_me_id, request, file })
-    }
-
-    /// A run may hand off once.
-    fn hold_hand_off(&self, call_id: Uuid, hand_off: HandOff) -> AppResult<()> {
-        let mut inner = self.lock();
-        let run = inner
-            .runs
-            .values_mut()
-            .find(|run| run.calls.contains_key(&call_id))
-            .ok_or_else(|| AppError::new("call_not_active", "This Trait call has ended."))?;
-        if run.hand_off.is_some() {
-            return Err(hand_off_refused("This reply already hands off."));
-        }
-        run.hand_off = Some(hand_off);
-        Ok(())
-    }
-
-    fn drop_hand_off(&self, call_id: Uuid) {
-        let mut inner = self.lock();
-        if let Some(run) = inner.runs.values_mut().find(|run| run.calls.contains_key(&call_id)) {
-            run.hand_off = None;
-        }
-    }
-
-    fn hand_off(&self, run: &Run, reply: Message, hand_off: HandOff) {
-        let Some(router) = locked(&self.hand_off_router).clone() else {
-            return;
-        };
-        router(HandedOff {
-            project: Arc::clone(&run.project),
-            conversation_id: run.conversation_id,
-            reply,
-            mini_me_id: hand_off.mini_me_id,
-            request: hand_off.request,
-            file: hand_off.file,
-            model: run.model.clone(),
-            route: run.spec.route.clone(),
-        });
-    }
-
-    /// Answers a routing, summary or decision request: only `secret.get` for `allowed`.
-    fn answer_key(
-        &self,
-        what: &str,
-        allowed: Option<&str>,
-        method: &str,
-        params: Value,
-    ) -> AppResult<Value> {
-        require_secret_get(what, method)?;
-        let params: SecretGetParams = parse_params(params)?;
-        if allowed != Some(params.provider.as_str()) {
-            return Err(not_allowed(what, &params.provider));
-        }
-        self.secret_value(&params.provider)
-    }
-
-    fn routing_key(&self, method: &str, params: Value) -> AppResult<Value> {
-        let what = "routing request";
-        require_secret_get(what, method)?;
-        let params: RoutingKeyParams = parse_params(params)?;
-        if let Some(provider) = params.provider {
-            return Err(not_allowed(what, &provider));
-        }
-        self.secret_value(ROUTING_KEY)
-    }
-
-    /// Only declared secrets; for an AI provider, only the run model's.
-    fn secret(
-        &self,
-        adapter: &str,
-        provider: Option<&str>,
-        params: SecretGetParams,
-    ) -> AppResult<Value> {
-        let declared = self
-            .lock()
-            .adapters
-            .get(adapter)
-            .is_some_and(|info| info.providers.iter().any(|p| *p == params.provider));
-        // The CIP Dataverse token is the core's own, for its requests to Dataverse.
-        let allowed = params.provider != dataverse::ACCOUNT
-            && (!is_provider(&params.provider) || provider == Some(params.provider.as_str()));
-        if !declared || !allowed {
-            return Err(not_allowed("Trait", &params.provider));
-        }
-        self.secret_value(&params.provider)
-    }
-
-    /// A `custom` endpoint may need no key, so a missing one is answered as empty.
-    fn secret_value(&self, provider: &str) -> AppResult<Value> {
-        match self.secrets.get(provider) {
-            Some(secret) => Ok(json!({ "value": secret.expose() })),
-            None if provider == "custom" => Ok(json!({ "value": "" })),
-            None => Err(AppError::new(
-                "secret_unavailable",
-                format!(
-                    "There is no saved {} API key. Add one in Settings.",
-                    provider_name(provider)
-                ),
-            )),
-        }
-    }
-}
-
-/// The bytes of a written Asset, refused with `invalid_input` past `MAX_WRITE_BYTES`.
-fn decode_asset(data: &str) -> AppResult<Vec<u8>> {
-    let too_large = || AppError::invalid_input("A file a Trait writes may be at most 32 MiB.");
-    if data.len() / 4 * 3 > MAX_WRITE_BYTES + 3 {
-        return Err(too_large());
-    }
-    let bytes = BASE64
-        .decode(data)
-        .map_err(|_| AppError::invalid_input("The file's data is not valid base64."))?;
-    if bytes.len() > MAX_WRITE_BYTES {
-        return Err(too_large());
-    }
-    Ok(bytes)
-}
-
-fn hand_off_refused(message: &str) -> AppError {
-    AppError::new("hand_off_not_allowed", message)
-}
-
-/// A reply stopped while its call winds down takes no more output, as if the call had ended.
-fn reply_ended(err: AppError) -> AppError {
-    if err.code == "reply_finished" {
-        AppError::new("call_not_active", "This Trait call has ended.")
-    } else {
-        err
-    }
-}
-
-fn require_secret_get(what: &str, method: &str) -> AppResult<()> {
-    if method == "secret.get" {
-        return Ok(());
-    }
-    Err(AppError::new("unknown_method", format!("A {what} cannot use '{method}'.")))
-}
-
-fn not_allowed(what: &str, provider: &str) -> AppError {
-    AppError::new(
-        "secret_not_allowed",
-        format!("This {what} cannot use the {} API key.", provider_name(provider)),
-    )
-}
-
-fn parse_params<T: for<'de> Deserialize<'de>>(params: Value) -> AppResult<T> {
-    serde_json::from_value(params).map_err(|e| AppError::invalid_input(e.to_string()))
-}
-
-fn search_dataverse(search: dataverse::Search) -> AppResult<Value> {
-    Ok(serde_json::to_value(dataverse::search(&search)?)?)
-}
-
-fn read_component(place: &Place, p: ComponentReadParams) -> AppResult<Value> {
-    components::read(&place.project.lock(), place.conversation_id, p.component_id)
-}
-
-/// Adds the document's `document` card to the reply, unless the reply already shows it.
-fn show_document(place: &Place, asset_id: Uuid) -> AppResult<()> {
-    let name = {
-        let state = place.project.lock();
-        let (_, reply) = state
-            .load_message_with(place.reply, true)?
-            .ok_or_else(|| AppError::not_found("Message not found"))?;
-        let shown = reply
-            .components
-            .iter()
-            .any(|c| c.kind == "document" && c.preview["asset_id"] == json!(asset_id));
-        if shown {
-            return Ok(());
-        }
-        assets::find(&state, asset_id)?.name
-    };
-    let title = name.strip_suffix(crate::documents::EXTENSION).unwrap_or(&name).to_string();
-    let card = NewComponent {
-        kind: "document".into(),
-        version: 1,
-        text: format!("Document: {title}"),
-        preview: json!({ "asset_id": asset_id, "title": title }),
-        source_asset_id: None,
-    };
-    let step_id = Some(place.step_id.as_str());
-    conversations::add_core_component(&place.project, place.reply, step_id, card)?;
-    Ok(())
-}
-
-fn add_component(place: &Place, p: ComponentAddParams) -> AppResult<Value> {
-    let component = NewComponent {
-        kind: p.kind,
-        version: p.version,
-        preview: p.preview,
-        text: p.text,
-        source_asset_id: p.source_asset_id,
-    };
-    let step_id = Some(place.step_id.as_str());
-    let id = conversations::add_component(&place.project, place.reply, step_id, component)
-        .map_err(reply_ended)?;
-    Ok(json!({ "component_id": id }))
-}
-
-/// Up to one chunk; `assets::file_path` confines the read to this Project's folder.
-fn read_asset(project: &Project, params: AssetReadParams) -> AppResult<Value> {
-    let path = assets::file_path(project, params.asset_id)?;
-    let mut file = File::open(&path)?;
-    let size = file.metadata()?.len();
-    if params.offset == 0 {
-        assets::keep_size(&project.lock(), params.asset_id, size as i64)?;
-    }
-    let offset = params.offset.min(size);
-    file.seek(SeekFrom::Start(offset))?;
-    let mut data = Vec::new();
-    file.take(params.length.min(ASSET_CHUNK_BYTES))
-        .read_to_end(&mut data)?;
-    Ok(json!({
-        "data": BASE64.encode(&data),
-        "size_bytes": size,
-        "eof": offset + data.len() as u64 >= size,
-    }))
 }
 
 #[cfg(test)]
 pub mod test_support {
+    use base64::Engine;
+    use base64::engine::general_purpose::STANDARD as BASE64;
+    use serde_json::json;
+    use super::asks::Routed;
+    use crate::sidecar::link::SummaryKind;
     use super::*;
+    use crate::accounts::secrets::test_support::NoSecrets;
+    use crate::conversations::{SendMessageInput, create, send_message};
     use crate::library::Step;
-    use crate::protocol::AuthorKind;
+    use crate::projects::store::test_support::stored_events;
+    use crate::projects::test_support::temp_project;
+    use crate::protocol::{AuthorKind, EventKind, MessageStatus};
 
     /// The ID of the one Step of a `spec` run.
     pub const STEP: &str = "test";
@@ -1614,38 +867,23 @@ pub mod test_support {
             true
         }
     }
-}
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::accounts::secrets::test_support::MemorySecrets;
-    use crate::accounts::secrets::test_support::NoSecrets;
-    use crate::conversations::{
-        SendMessageInput, append_delta, complete_reply, create, send_message, stop_reply,
-    };
-    use crate::library::Step;
-    use crate::projects::store::test_support::stored_events;
-    use crate::projects::test_support::{temp_project, user};
-    use crate::protocol::{EventKind, MessageStatus};
-    use super::test_support::{Recorder, STEP, dummy_model, spec};
-
-    fn info(id: &str, providers: &[&str]) -> AdapterInfo {
+    pub fn info(id: &str, providers: &[&str]) -> AdapterInfo {
         AdapterInfo {
             id: id.to_string(),
             providers: providers.iter().map(|p| p.to_string()).collect(),
         }
     }
 
-    struct Fixture {
-        _dir: tempfile::TempDir,
-        project: Arc<Project>,
-        conversation: Uuid,
-        runs: Arc<Runs>,
-        sink: Arc<Recorder>,
+    pub struct Fixture {
+        pub _dir: tempfile::TempDir,
+        pub project: Arc<Project>,
+        pub conversation: Uuid,
+        pub runs: Arc<Runs>,
+        pub sink: Arc<Recorder>,
     }
 
-    fn fixture(secrets: Box<dyn SecretSource>, cancel_timeout: Duration) -> Fixture {
+    pub fn fixture(secrets: Box<dyn SecretSource>, cancel_timeout: Duration) -> Fixture {
         let (dir, project) = temp_project();
         let project = Arc::new(project);
         let conversation = create(&project).unwrap().id;
@@ -1675,11 +913,11 @@ mod tests {
 
     impl Fixture {
         /// Returns (run ID, reply ID).
-        fn start(&self, adapter: &str) -> (Uuid, Uuid) {
+        pub fn start(&self, adapter: &str) -> (Uuid, Uuid) {
             self.start_spec(spec(adapter, json!({ "text": "late blight spreads" })), dummy_model())
         }
 
-        fn start_spec(&self, spec: RunSpec, model: Option<CallModel>) -> (Uuid, Uuid) {
+        pub fn start_spec(&self, spec: RunSpec, model: Option<CallModel>) -> (Uuid, Uuid) {
             // A fresh Conversation per run, since a Conversation allows one reply at a time.
             let conversation = create(&self.project).unwrap().id;
             let message = self.send(conversation, "late blight spreads");
@@ -1690,7 +928,7 @@ mod tests {
             (self.sink.last_run(), reply)
         }
 
-        fn send(&self, conversation: Uuid, content: &str) -> Message {
+        pub fn send(&self, conversation: Uuid, content: &str) -> Message {
             let input = SendMessageInput {
                 content: content.to_string(),
                 attachments: Vec::new(),
@@ -1700,13 +938,13 @@ mod tests {
         }
 
         /// Starts the run and its one Trait call; returns (call ID, reply ID).
-        fn start_call(&self, adapter: &str) -> (Uuid, Uuid) {
+        pub fn start_call(&self, adapter: &str) -> (Uuid, Uuid) {
             let (run_id, reply) = self.start(adapter);
             (self.step(run_id, STEP), reply)
         }
 
         /// Starts `step_id` of `run_id` with a new call; returns the call ID.
-        fn step(&self, run_id: Uuid, step_id: &str) -> Uuid {
+        pub fn step(&self, run_id: Uuid, step_id: &str) -> Uuid {
             let call_id = new_id();
             self.runs.handle(SidecarFrame::StepStarted {
                 run_id,
@@ -1717,11 +955,11 @@ mod tests {
             call_id
         }
 
-        fn conversation_of(&self, reply: Uuid) -> Uuid {
+        pub fn conversation_of(&self, reply: Uuid) -> Uuid {
             self.project.lock().load_message_with(reply, true).unwrap().unwrap().0
         }
 
-        fn reply_events(&self, reply: Uuid) -> Vec<EventKind> {
+        pub fn reply_events(&self, reply: Uuid) -> Vec<EventKind> {
             let conversation = self.conversation_of(reply);
             stored_events(&self.project, conversation)
                 .into_iter()
@@ -1741,18 +979,123 @@ mod tests {
                 .collect()
         }
 
-        fn message(&self, reply: Uuid) -> Message {
+        pub fn message(&self, reply: Uuid) -> Message {
             self.project.lock().load_message_with(reply, true).unwrap().unwrap().1
         }
 
-        fn status(&self, reply: Uuid) -> MessageStatus {
+        pub fn status(&self, reply: Uuid) -> MessageStatus {
             self.message(reply).status
         }
     }
 
-    fn quick() -> Fixture {
+    pub fn quick() -> Fixture {
         fixture(Box::new(NoSecrets), CANCEL_TIMEOUT)
     }
+
+    pub fn error_code(frame: CoreFrame) -> Option<String> {
+        match frame {
+            CoreFrame::CoreResponse { error, .. } => error.map(|e| e.code),
+            _ => None,
+        }
+    }
+
+    pub fn result(frame: CoreFrame) -> Value {
+        match frame {
+            CoreFrame::CoreResponse { result: Some(result), error: None, .. } => result,
+            other => panic!("expected a result, got {other:?}"),
+        }
+    }
+
+    pub fn papers() -> Value {
+        json!({ "papers": [{ "title": "Late blight resistance in wild potato", "year": 2021 }] })
+    }
+
+    pub fn add_component(f: &Fixture, call_id: Uuid, params: Value) -> CoreFrame {
+        f.runs.respond("r".into(), call_id, "component.add", params)
+    }
+
+    pub fn write_asset(f: &Fixture, call_id: Uuid, name: &str, content: &[u8]) -> CoreFrame {
+        let data = BASE64.encode(content);
+        let params = json!({ "name": name, "media_type": "application/json", "data": data });
+        f.runs.respond("r".into(), call_id, "asset.write", params)
+    }
+
+    /// Starts a routing request on another thread; returns its route ID and the outcome.
+    pub fn start_route(
+        f: &Fixture,
+        timeout: Duration,
+    ) -> (Uuid, std::thread::JoinHandle<Routed>) {
+        let runs = Arc::clone(&f.runs);
+        let handle = std::thread::spawn(move || {
+            let ask = vec!["reaction".into()];
+            runs.route(json!({ "message": "hi" }), Vec::new(), Vec::new(), Vec::new(), ask, timeout)
+        });
+        let route_id = wait_for(f, |frame| match frame {
+            CoreFrame::RouteStart { route_id, .. } => Some(route_id),
+            _ => None,
+        });
+        (route_id, handle)
+    }
+
+    /// Starts a summary request on another thread; returns its summary ID and the outcome.
+    pub fn start_summary(
+        f: &Fixture,
+        timeout: Duration,
+    ) -> (Uuid, std::thread::JoinHandle<AppResult<String>>) {
+        let runs = Arc::clone(&f.runs);
+        let handle = std::thread::spawn(move || {
+            let model = CallModel { provider: "openai".into(), model: "gpt-x".into(), ..Default::default() };
+            runs.summarize(model, "## Trial\nYou: plot yield".into(), SummaryKind::Overview, timeout)
+        });
+        let summary_id = wait_for(f, |frame| match frame {
+            CoreFrame::SummaryStart { summary_id, .. } => Some(summary_id),
+            _ => None,
+        });
+        (summary_id, handle)
+    }
+
+    /// Waits until the sink has a frame `pick` accepts, and returns what it picked.
+    pub fn wait_for<T>(f: &Fixture, pick: impl Fn(CoreFrame) -> Option<T>) -> T {
+        loop {
+            if let Some(found) = f.sink.frames().into_iter().find_map(&pick) {
+                return found;
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    }
+
+    pub fn start_draft(f: &Fixture, idle: Duration) -> (Uuid, std::thread::JoinHandle<DraftOutcome>) {
+        let runs = Arc::clone(&f.runs);
+        let draft_id = new_id();
+        let handle = std::thread::spawn(move || {
+            let model = CallModel { provider: "openai".into(), model: "gpt-x".into(), ..Default::default() };
+            let mut events = Vec::new();
+            let outcome = runs.draft(draft_id, model, "Trial".into(), "You: hi".into(), idle, |e| {
+                events.push(e.clone())
+            });
+            (outcome, events)
+        });
+        wait_for(f, |frame| match frame {
+            CoreFrame::DraftStart { draft_id: id, .. } if id == draft_id => Some(()),
+            _ => None,
+        });
+        (draft_id, handle)
+    }
+
+    pub type DraftOutcome = ((String, Option<AppError>), Vec<DraftEvent>);
+}
+
+#[cfg(test)]
+mod tests {
+    use serde_json::json;
+    use super::test_support::{
+        STEP, add_component, error_code, fixture, papers, quick, spec, write_asset,
+    };
+    use super::*;
+    use crate::accounts::secrets::test_support::NoSecrets;
+    use crate::conversations::{append_delta, complete_reply, stop_reply};
+    use crate::projects::assets;
+    use crate::protocol::{EventKind, MessageStatus};
 
     #[test]
     fn frames_after_the_end_are_ignored() {
@@ -1834,320 +1177,6 @@ mod tests {
             .start(Arc::clone(&f.project), f.conversation, &message, spec("echo", json!({})), None)
             .unwrap_err();
         assert_eq!(err.code, "sidecar_unavailable");
-    }
-
-    fn error_code(frame: CoreFrame) -> Option<String> {
-        match frame {
-            CoreFrame::CoreResponse { error, .. } => error.map(|e| e.code),
-            _ => None,
-        }
-    }
-
-    fn result(frame: CoreFrame) -> Value {
-        match frame {
-            CoreFrame::CoreResponse { result: Some(result), error: None, .. } => result,
-            other => panic!("expected a result, got {other:?}"),
-        }
-    }
-
-    fn papers() -> Value {
-        json!({ "papers": [{ "title": "Late blight resistance in wild potato", "year": 2021 }] })
-    }
-
-    fn add_component(f: &Fixture, call_id: Uuid, params: Value) -> CoreFrame {
-        f.runs.respond("r".into(), call_id, "component.add", params)
-    }
-
-    fn write_asset(f: &Fixture, call_id: Uuid, name: &str, content: &[u8]) -> CoreFrame {
-        let data = BASE64.encode(content);
-        let params = json!({ "name": name, "media_type": "application/json", "data": data });
-        f.runs.respond("r".into(), call_id, "asset.write", params)
-    }
-
-    #[test]
-    fn assets_are_read_in_chunks_within_the_project() {
-        let f = quick();
-        let (call_id, _) = f.start_call("echo");
-        let source_dir = tempfile::tempdir().unwrap();
-        let source = source_dir.path().join("trial.bin");
-        let content: Vec<u8> = (0..(ASSET_CHUNK_BYTES * 5 / 2)).map(|i| (i % 251) as u8).collect();
-        std::fs::write(&source, &content).unwrap();
-        let asset = assets::import(&f.project, &source, &user()).unwrap();
-
-        let mut read = Vec::new();
-        let mut responses = 0;
-        loop {
-            let chunk = result(f.runs.respond(
-                "r".into(),
-                call_id,
-                "asset.read",
-                json!({ "asset_id": asset.id, "offset": read.len(), "length": ASSET_CHUNK_BYTES * 4 }),
-            ));
-            responses += 1;
-            read.extend(BASE64.decode(chunk["data"].as_str().unwrap()).unwrap());
-            if chunk["eof"].as_bool().unwrap() {
-                break;
-            }
-        }
-        assert_eq!(responses, 3);
-        assert_eq!(read, content);
-
-        let (_other_dir, other) = temp_project();
-        let foreign = assets::import(&other, &source, &user()).unwrap();
-        let response = f.runs.respond(
-            "r".into(),
-            call_id,
-            "asset.read",
-            json!({ "asset_id": foreign.id, "offset": 0, "length": 10 }),
-        );
-        assert_eq!(error_code(response).as_deref(), Some("not_found"));
-
-        let response = f.runs.respond("r".into(), call_id, "files.delete", json!({}));
-        assert_eq!(error_code(response).as_deref(), Some("unknown_method"));
-    }
-
-    /// A run of `adapter` whose Workflow is a condition with one Trait Step per branch.
-    fn deciding_spec(adapter: &str) -> RunSpec {
-        let mut run = spec(adapter, json!({ "text": "late blight" }));
-        let branch = |label: &str| crate::library::Branch {
-            label: label.into(),
-            steps: vec![Step {
-                id: label.into(),
-                label: None,
-                kind: StepKind::Trait { trait_id: Uuid::nil(), show_results: false },
-            }],
-        };
-        run.workflow.steps = vec![Step {
-            id: "pick".into(),
-            label: None,
-            kind: StepKind::Condition {
-                question: "Which?".into(),
-                branches: vec![branch("one"), branch("two")],
-            },
-        }];
-        run
-    }
-
-    #[test]
-    fn a_trait_call_gets_only_the_key_of_its_runs_provider() {
-        let secrets = MemorySecrets(HashMap::from([
-            ("dummy".to_string(), "sk-dummy-0123456789".to_string()),
-            ("dataverse".to_string(), "dv-token".to_string()),
-        ]));
-        let f = fixture(Box::new(secrets), CANCEL_TIMEOUT);
-        let ask = |call: Uuid, provider: &str| {
-            f.runs.respond("r".into(), call, "secret.get", json!({ "provider": provider }))
-        };
-        // An adapter that declares no provider gets no key.
-        let (echo_call, _) = f.start_call("echo");
-        assert_eq!(error_code(ask(echo_call, "dummy")).as_deref(), Some("secret_not_allowed"));
-        // One that declares several gets only the run's, and never the Dataverse token.
-        let (prompt_call, _) = f.start_call("prompt");
-        assert_eq!(error_code(ask(prompt_call, "openai")).as_deref(), Some("secret_not_allowed"));
-        let (run_id, reply) = f.start("test-use-secret");
-        let secret_call = f.step(run_id, STEP);
-        assert_eq!(error_code(ask(secret_call, "dataverse")).as_deref(), Some("secret_not_allowed"));
-        assert_eq!(result(ask(secret_call, "dummy"))["value"], json!("sk-dummy-0123456789"));
-        f.runs.handle(SidecarFrame::RunDone { run_id });
-        let persisted = format!("{:?}", f.reply_events(reply));
-        assert!(!persisted.contains("sk-dummy"));
-
-        let g = fixture(Box::new(NoSecrets), CANCEL_TIMEOUT);
-        let (call, _) = g.start_call("test-use-secret");
-        let response = g.runs.respond("r".into(), call, "secret.get", json!({ "provider": "dummy" }));
-        assert_eq!(error_code(response).as_deref(), Some("secret_unavailable"));
-        assert_eq!(g.runs.secret_value("custom").unwrap(), json!({ "value": "" }));
-
-        let f = fixture(Box::new(MemorySecrets::dummy()), CANCEL_TIMEOUT);
-        let (run_id, _) = f.start_spec(deciding_spec("echo"), dummy_model());
-        let summary = new_id();
-        let ask = |provider: &str| {
-            f.runs.respond("r".into(), summary, "secret.get", json!({ "provider": provider }))
-        };
-        assert_eq!(error_code(ask("dummy")).as_deref(), Some("call_not_active"));
-        f.runs.handle(SidecarFrame::RunSummary { run_id, call_id: summary });
-        assert_eq!(result(ask("dummy"))["value"], json!("sk-dummy-0123456789"));
-        assert_eq!(error_code(ask("openai")).as_deref(), Some("secret_not_allowed"));
-
-        let f = fixture(Box::new(MemorySecrets::dummy()), CANCEL_TIMEOUT);
-        let (run_id, _) = f.start_spec(deciding_spec("echo"), dummy_model());
-        let decision = f.step(run_id, "pick");
-        let ask = |method: &str, params: Value| f.runs.respond("r".into(), decision, method, params);
-        let read = json!({ "asset_id": Uuid::nil(), "offset": 0, "length": 1 });
-        assert_eq!(
-            error_code(ask("asset.read", read)).as_deref(),
-            Some("unknown_method")
-        );
-        let add =
-            json!({ "kind": "paper-sources", "version": 1, "preview": papers(), "text": "t" });
-        assert_eq!(
-            error_code(ask("component.add", add)).as_deref(),
-            Some("unknown_method")
-        );
-        assert_eq!(
-            error_code(ask("conversation.results", json!({}))).as_deref(),
-            Some("unknown_method")
-        );
-        let read_component = json!({ "component_id": Uuid::nil() });
-        assert_eq!(
-            error_code(ask("component.read", read_component)).as_deref(),
-            Some("unknown_method")
-        );
-        assert_eq!(
-            error_code(ask("secret.get", json!({ "provider": "openai" }))).as_deref(),
-            Some("secret_not_allowed")
-        );
-        let key = result(ask("secret.get", json!({ "provider": "dummy" })));
-        assert_eq!(key["value"], json!("sk-dummy-0123456789"));
-
-        let secrets = MemorySecrets(HashMap::from([
-            ("typesafe".to_string(), "ts-key".to_string()),
-            ("openai".to_string(), "sk-openai".to_string()),
-        ]));
-        let f = fixture(Box::new(secrets), CANCEL_TIMEOUT);
-        let key = |id: Uuid, provider: &str| {
-            f.runs.respond("r".into(), id, "secret.get", json!({ "provider": provider }))
-        };
-
-        // A summary or a draft gets only its model's key.
-        let (summary_id, summary) = start_summary(&f, CANCEL_TIMEOUT);
-        let (draft_id, draft) = start_draft(&f, CANCEL_TIMEOUT);
-        for id in [summary_id, draft_id] {
-            assert_eq!(error_code(key(id, "typesafe")).as_deref(), Some("secret_not_allowed"));
-            assert_eq!(error_code(key(id, "openai")), None);
-        }
-        f.runs.handle(SidecarFrame::SummaryDone { summary_id, text: String::new() });
-        f.runs.handle(SidecarFrame::DraftDone { draft_id });
-        summary.join().unwrap().unwrap();
-        draft.join().unwrap();
-
-        // A routing request gets only Typesafe's key, without naming it, and no other core request.
-        let (route_id, handle) = start_route(&f, CANCEL_TIMEOUT);
-        let ask =
-            |method: &str, params: Value| f.runs.respond("r".into(), route_id, method, params);
-        let read = json!({ "asset_id": Uuid::nil(), "offset": 0, "length": 1 });
-        assert_eq!(error_code(ask("asset.read", read)).as_deref(), Some("unknown_method"));
-        assert_eq!(error_code(key(route_id, "openai")).as_deref(), Some("secret_not_allowed"));
-        assert_eq!(error_code(key(route_id, "typesafe")).as_deref(), Some("secret_not_allowed"));
-        assert_eq!(result(ask("secret.get", json!({})))["value"], json!("ts-key"));
-        f.runs.handle(SidecarFrame::RouteError {
-            route_id,
-            error: ErrorInfo { code: "jev_unavailable".into(), message: String::new() },
-            asked: Value::Null,
-        });
-        assert_eq!(handle.join().unwrap().answers.unwrap_err().code, "jev_unavailable");
-    }
-
-    /// Starts a routing request on another thread; returns its route ID and the outcome.
-    fn start_route(
-        f: &Fixture,
-        timeout: Duration,
-    ) -> (Uuid, std::thread::JoinHandle<Routed>) {
-        let runs = Arc::clone(&f.runs);
-        let handle = std::thread::spawn(move || {
-            let ask = vec!["reaction".into()];
-            runs.route(json!({ "message": "hi" }), Vec::new(), Vec::new(), Vec::new(), ask, timeout)
-        });
-        let route_id = wait_for(f, |frame| match frame {
-            CoreFrame::RouteStart { route_id, .. } => Some(route_id),
-            _ => None,
-        });
-        (route_id, handle)
-    }
-
-    #[test]
-    fn routing_and_summary_requests_time_out_or_end_with_the_sidecar() {
-        let f = quick();
-        let (_, handle) = start_route(&f, Duration::from_millis(50));
-        assert_eq!(handle.join().unwrap().answers.unwrap_err().code, "jev_timeout");
-        let (_, handle) = start_summary(&f, Duration::from_millis(50));
-        assert_eq!(handle.join().unwrap().unwrap_err().code, "summary_timeout");
-
-        let g = quick();
-        let (_, route) = start_route(&g, CANCEL_TIMEOUT);
-        let (_, summary) = start_summary(&g, CANCEL_TIMEOUT);
-        g.runs.disconnect();
-        assert_eq!(route.join().unwrap().answers.unwrap_err().code, SIDECAR_STOPPED);
-        assert_eq!(summary.join().unwrap().unwrap_err().code, SIDECAR_STOPPED);
-    }
-
-    /// Starts a summary request on another thread; returns its summary ID and the outcome.
-    fn start_summary(
-        f: &Fixture,
-        timeout: Duration,
-    ) -> (Uuid, std::thread::JoinHandle<AppResult<String>>) {
-        let runs = Arc::clone(&f.runs);
-        let handle = std::thread::spawn(move || {
-            let model = CallModel { provider: "openai".into(), model: "gpt-x".into(), ..Default::default() };
-            runs.summarize(model, "## Trial\nYou: plot yield".into(), SummaryKind::Overview, timeout)
-        });
-        let summary_id = wait_for(f, |frame| match frame {
-            CoreFrame::SummaryStart { summary_id, .. } => Some(summary_id),
-            _ => None,
-        });
-        (summary_id, handle)
-    }
-
-    /// Waits until the sink has a frame `pick` accepts, and returns what it picked.
-    fn wait_for<T>(f: &Fixture, pick: impl Fn(CoreFrame) -> Option<T>) -> T {
-        loop {
-            if let Some(found) = f.sink.frames().into_iter().find_map(&pick) {
-                return found;
-            }
-            std::thread::sleep(Duration::from_millis(5));
-        }
-    }
-
-    type DraftOutcome = ((String, Option<AppError>), Vec<DraftEvent>);
-
-    fn start_draft(f: &Fixture, idle: Duration) -> (Uuid, std::thread::JoinHandle<DraftOutcome>) {
-        let runs = Arc::clone(&f.runs);
-        let draft_id = new_id();
-        let handle = std::thread::spawn(move || {
-            let model = CallModel { provider: "openai".into(), model: "gpt-x".into(), ..Default::default() };
-            let mut events = Vec::new();
-            let outcome = runs.draft(draft_id, model, "Trial".into(), "You: hi".into(), idle, |e| {
-                events.push(e.clone())
-            });
-            (outcome, events)
-        });
-        wait_for(f, |frame| match frame {
-            CoreFrame::DraftStart { draft_id: id, .. } if id == draft_id => Some(()),
-            _ => None,
-        });
-        (draft_id, handle)
-    }
-
-    #[test]
-    fn a_failed_or_silent_draft_keeps_its_text_and_says_why() {
-        let f = quick();
-        let (draft_id, handle) = start_draft(&f, CANCEL_TIMEOUT);
-        f.runs.handle(SidecarFrame::DraftDelta { draft_id, text: "Partial".into() });
-        let error = ErrorInfo { code: "provider_refused".into(), message: "Refused.".into() };
-        f.runs.handle(SidecarFrame::DraftError { draft_id, error });
-        let ((text, ending), _) = handle.join().unwrap();
-        assert_eq!((text.as_str(), ending.unwrap().code.as_str()), ("Partial", "provider_refused"));
-
-        let g = quick();
-        let (_, handle) = start_draft(&g, Duration::from_millis(50));
-        let ((_, ending), _) = handle.join().unwrap();
-        assert_eq!(ending.unwrap().code, "draft_timeout");
-
-        let h = quick();
-        let (draft_id, handle) = start_draft(&h, CANCEL_TIMEOUT);
-        h.runs.handle(SidecarFrame::DraftDelta { draft_id, text: "# Summary\n".into() });
-        h.runs.handle(SidecarFrame::DraftDelta { draft_id, text: "Yield fell.".into() });
-        h.runs.cancel_draft(draft_id);
-        wait_for(&h, |frame| match frame {
-            CoreFrame::DraftCancel { draft_id: id } if id == draft_id => Some(()),
-            _ => None,
-        });
-        h.runs.handle(SidecarFrame::DraftDone { draft_id });
-        let ((text, ending), events) = handle.join().unwrap();
-        assert_eq!(text, "# Summary\nYield fell.");
-        assert!(ending.is_none());
-        assert_eq!(events.len(), 3);
-        assert_eq!(events[2], DraftEvent::Done);
     }
 
 }
