@@ -31,8 +31,8 @@ does. AI speeds up the coding; it does not decide for the user.
 - Run `openspec list` first. If a change is active, continue it.
 - If none is active, ask the user what the next change is, and confirm its scope before
   writing any artifacts.
-- Work one change at a time: propose (`/opsx:propose`), let the user review, apply
-  (`/opsx:apply`), have the user verify, then finish (below).
+- Work one change at a time: propose (`/openspec-propose`), let the user review, apply
+  (`/openspec-apply-change`), have the user verify, then finish (below).
 - During planning, ask instead of assuming; the user prefers questions to guesses.
 
 ## Builds and tests
@@ -48,7 +48,7 @@ does. AI speeds up the coding; it does not decide for the user.
 
 1. If users will notice the change, add its line to `CHANGELOG.md` under "New", "Improved" or
    "Fixed", in plain language. The first change after a release replaces that release's notes.
-2. Archive the change (`/opsx:archive`), syncing its delta specs into `openspec/specs/`.
+2. Archive the change (`/openspec-archive-change`), syncing its delta specs into `openspec/specs/`.
 3. Ask the user, then open the change's pull request into `dev` (see below).
 
 ## Commits

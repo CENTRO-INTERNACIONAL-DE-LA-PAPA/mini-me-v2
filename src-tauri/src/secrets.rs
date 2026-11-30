@@ -90,17 +90,6 @@ pub trait SecretSource: Send + Sync {
     fn get(&self, provider: &str) -> Option<Secret>;
 }
 
-/// A source with no secrets: every lookup finds nothing.
-#[cfg(test)]
-pub struct NoSecrets;
-
-#[cfg(test)]
-impl SecretSource for NoSecrets {
-    fn get(&self, _provider: &str) -> Option<Secret> {
-        None
-    }
-}
-
 /// API keys in the OS keychain, read on every request and never cached, so a key removed in
 /// Settings stops working at once.
 pub struct KeychainSecrets;
@@ -155,6 +144,15 @@ pub mod test_support {
     use std::collections::HashMap;
 
     use super::*;
+
+    /// A source with no secrets: every lookup finds nothing.
+    pub struct NoSecrets;
+
+    impl SecretSource for NoSecrets {
+        fn get(&self, _provider: &str) -> Option<Secret> {
+            None
+        }
+    }
 
     pub struct MemorySecrets(pub HashMap<String, String>);
 

@@ -8,7 +8,7 @@ import sys
 from collections.abc import Awaitable, Callable
 from typing import Any, TypeVar
 
-from mini_me_sidecar.adapters.base import TEXT_INPUT, Adapter, AdapterInfo, component_or_text
+from mini_me_sidecar.adapters.base import Adapter, AdapterInfo, component_or_text
 from mini_me_sidecar.context import CallContext, CoreRequestError, TraitError
 from mini_me_sidecar.tools.components import show_results
 
@@ -38,8 +38,6 @@ STATE_LABELS = {"submitted": "Queued at Ai2", "working": "Working"}
 class FindPapers(Adapter):
     info = AdapterInfo(
         id="asta-paper-finder",
-        description="Finds papers on a topic with Ai2's Paper Finder.",
-        input_schema=TEXT_INPUT,
         providers=(AI2,),
     )
 
@@ -88,8 +86,6 @@ class FindPapers(Adapter):
 class Theorize(Adapter):
     info = AdapterInfo(
         id="asta-theorizer",
-        description="Builds theories from the literature with Ai2's Theorizer.",
-        input_schema=TEXT_INPUT,
         providers=(AI2,),
     )
 

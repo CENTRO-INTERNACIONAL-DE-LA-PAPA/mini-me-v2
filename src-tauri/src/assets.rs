@@ -703,7 +703,7 @@ mod tests {
     }
 
     fn assets_folder_entries(project: &Project) -> usize {
-        let folder = project.paths.root().join("assets");
+        let folder = project.paths.resolve("assets").unwrap();
         std::fs::read_dir(folder).map(|entries| entries.count()).unwrap_or(0)
     }
 

@@ -1614,15 +1614,14 @@ mod tests {
     use crate::library::Step;
     use crate::projects::test_support::{temp_project, user};
     use crate::protocol::{EventKind, MessageStatus};
-    use crate::secrets::NoSecrets;
+    use crate::secrets::test_support::NoSecrets;
+    use crate::store::test_support::stored_events;
     use crate::secrets::test_support::MemorySecrets;
     use super::test_support::{Recorder, STEP, dummy_model, spec};
 
     fn info(id: &str, providers: &[&str]) -> AdapterInfo {
         AdapterInfo {
             id: id.to_string(),
-            description: String::new(),
-            input_schema: json!({ "type": "object" }),
             providers: providers.iter().map(|p| p.to_string()).collect(),
         }
     }
@@ -1641,9 +1640,9 @@ mod tests {
         let conversation = create(&project).unwrap().id;
         let runs = Arc::new(Runs::new(
             secrets,
-            Arc::new(SidecarLog::disabled()),
+            Arc::new(SidecarLog::new(dir.path())),
             cancel_timeout,
-            LibraryStore::builtin(),
+            Arc::new(LibraryStore::open(dir.path())),
         ));
         let sink = Arc::new(Recorder::default());
         runs.connect(
@@ -1707,15 +1706,12 @@ mod tests {
         }
 
         fn conversation_of(&self, reply: Uuid) -> Uuid {
-            self.project.lock().load_message(reply).unwrap().unwrap().0
+            self.project.lock().load_message_with(reply, true).unwrap().unwrap().0
         }
 
         fn reply_events(&self, reply: Uuid) -> Vec<EventKind> {
             let conversation = self.conversation_of(reply);
-            self.project
-                .lock()
-                .events_after(conversation, 0)
-                .unwrap()
+            stored_events(&self.project, conversation)
                 .into_iter()
                 .map(|e| e.kind)
                 .filter(|kind| match kind {
@@ -1734,7 +1730,7 @@ mod tests {
         }
 
         fn message(&self, reply: Uuid) -> Message {
-            self.project.lock().load_message(reply).unwrap().unwrap().1
+            self.project.lock().load_message_with(reply, true).unwrap().unwrap().1
         }
 
         fn status(&self, reply: Uuid) -> MessageStatus {
@@ -1820,7 +1816,7 @@ mod tests {
                 other => panic!("expected message.failed, got {other:?}"),
             }
         }
-        let message = f.project.lock().load_message(first).unwrap().unwrap().1;
+        let message = f.project.lock().load_message_with(first, true).unwrap().unwrap().1;
         let err = f
             .runs
             .start(Arc::clone(&f.project), f.conversation, &message, spec("echo", json!({})), None)

@@ -3,7 +3,7 @@ import re
 from typing import Any
 
 from mini_me_sidecar.context import CallContext
-from mini_me_sidecar.adapters.base import TEXT_INPUT, Adapter, AdapterInfo
+from mini_me_sidecar.adapters.base import Adapter, AdapterInfo
 
 CHUNK_DELAY_S = 0.06
 
@@ -12,11 +12,7 @@ CHUNKS = re.compile(r"\S*\s+|\S+")
 
 
 class Echo(Adapter):
-    info = AdapterInfo(
-        id="echo",
-        description="Streams your message back to you, one word at a time.",
-        input_schema=TEXT_INPUT,
-    )
+    info = AdapterInfo(id="echo")
 
     async def run(self, ctx: CallContext, input: dict[str, Any]) -> None:
         for chunk in CHUNKS.findall(str(input.get("text", ""))):
