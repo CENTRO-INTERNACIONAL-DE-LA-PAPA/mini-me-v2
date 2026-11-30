@@ -21,14 +21,14 @@ use crate::dataverse;
 use crate::error::{AppError, AppResult};
 use crate::history::{HISTORY_BUDGET_CHARS, ResultAsset, history, results};
 use crate::library::{Library, PROMPT_ADAPTER, StepKind, TraitDef, Workflow};
-use crate::routing::{RouteSettings, route_mini_mes};
+use crate::routing::{JEV_MARGIN, RouteSettings, route_mini_mes};
 use crate::user_library::LibraryStore;
 use crate::link::{
     AdapterInfo, CallModel, ChoiceAnswer, CoreFrame, DebugParts, RouteComponentOption, RouteFile,
     RouteMiniMe, RunComponent, RunContext, RunFile, RunHandOff, RunMiniMe, RunPlan, RunResume, RunTrait, SidecarFrame, SummaryKind,
 };
 use crate::protocol::{Author, ErrorInfo, Message, new_id};
-use crate::secrets::{SecretSource, is_provider, provider_name};
+use crate::secrets::{self, SecretSource, is_provider, provider_name};
 use crate::sidecar::SidecarLog;
 use crate::store::Project;
 use crate::suggestions;
@@ -46,7 +46,7 @@ pub const CANCEL_TIMEOUT: Duration = Duration::from_secs(5);
 const SIDECAR_STOPPED: &str = "sidecar_stopped";
 
 /// The only key a routing request may get.
-const ROUTING_KEY: &str = "typesafe";
+const ROUTING_KEY: &str = secrets::TYPESAFE;
 
 /// Jev's answers to a routing request, by question ID.
 pub type RouteAnswers = BTreeMap<String, ChoiceAnswer>;
@@ -145,20 +145,6 @@ impl RunSpec {
             StepKind::Trait { trait_id, .. } => self.traits.iter().find(|t| t.id == trait_id),
             _ => None,
         }
-    }
-
-    /// Its Trait's name, else its label, else its type.
-    fn step_name(&self, step_id: &str) -> Option<String> {
-        let step = self.workflow.step(step_id)?;
-        let name = match (self.trait_of(step_id), &step.label) {
-            (Some(t), _) => t.name.clone(),
-            (None, Some(label)) => label.clone(),
-            (None, None) => {
-                let type_name = step.type_name();
-                type_name[..1].to_uppercase() + &type_name[1..]
-            }
-        };
-        Some(name)
     }
 }
 
@@ -328,6 +314,11 @@ struct AssetReadParams {
 #[derive(Deserialize)]
 struct SecretGetParams {
     provider: String,
+}
+
+#[derive(Deserialize)]
+struct RoutingKeyParams {
+    provider: Option<String>,
 }
 
 /// What answering a call's request needs, read under the lock.
@@ -618,7 +609,16 @@ impl Runs {
         timeout: Duration,
     ) -> Routed {
         let route_id = new_id();
-        let frame = CoreFrame::RouteStart { route_id, state, mini_mes, files, components, ask };
+        let jev_timeout_ms = timeout.saturating_sub(JEV_MARGIN).as_millis() as u64;
+        let frame = CoreFrame::RouteStart {
+            route_id,
+            state,
+            mini_mes,
+            files,
+            components,
+            ask,
+            jev_timeout_ms,
+        };
         let no_answer = NoAnswer {
             when_not_ready: "Mini-Me's runtime is not ready.",
             when_timed_out: ("jev_timeout", "Typesafe did not answer in time."),
@@ -912,7 +912,7 @@ impl Runs {
         run
     }
 
-    fn step_started(&self, run_id: Uuid, step_id: String, call_id: Option<Uuid>) {
+    fn step_started(&self, run_id: Uuid, step_id: String, call_id: Option<Uuid>, name: String) {
         let started = {
             let mut inner = self.lock();
             let Some(run) = inner.runs.get_mut(&run_id) else {
@@ -920,9 +920,7 @@ impl Runs {
                 self.log.line(&format!("ignoring a frame for run {run_id}, which is not open"));
                 return;
             };
-            let (Some(step), Some(name)) =
-                (run.spec.workflow.step(&step_id).cloned(), run.spec.step_name(&step_id))
-            else {
+            let Some(step) = run.spec.workflow.step(&step_id).cloned() else {
                 drop(inner);
                 self.log.line(&format!("ignoring the unknown Step {step_id:?} of run {run_id}"));
                 return;
@@ -1033,8 +1031,8 @@ impl Runs {
                     let _ = state.append_debug_record(conversation_id, message_id, "reply", &entry);
                 }
             }
-            SidecarFrame::StepStarted { run_id, step_id, call_id } => {
-                self.step_started(run_id, step_id, call_id);
+            SidecarFrame::StepStarted { run_id, step_id, call_id, name } => {
+                self.step_started(run_id, step_id, call_id, name);
             }
             SidecarFrame::RunSummary { run_id, call_id } => {
                 if let Some(run) = self.lock().runs.get_mut(&run_id) {
@@ -1150,7 +1148,7 @@ impl Runs {
         };
         let Some(place) = place else {
             if is_route {
-                return self.answer_key("routing request", Some(ROUTING_KEY), method, params);
+                return self.routing_key(method, params);
             }
             if let Some(provider) = summary_provider {
                 return self.answer_key("summary request", Some(&provider), method, params);
@@ -1367,20 +1365,22 @@ impl Runs {
         method: &str,
         params: Value,
     ) -> AppResult<Value> {
-        if method != "secret.get" {
-            return Err(AppError::new(
-                "unknown_method",
-                format!("A {what} cannot use '{method}'."),
-            ));
-        }
+        require_secret_get(what, method)?;
         let params: SecretGetParams = parse_params(params)?;
         if allowed != Some(params.provider.as_str()) {
-            return Err(AppError::new(
-                "secret_not_allowed",
-                format!("This {what} cannot use the {} API key.", provider_name(&params.provider)),
-            ));
+            return Err(not_allowed(what, &params.provider));
         }
         self.secret_value(&params.provider)
+    }
+
+    fn routing_key(&self, method: &str, params: Value) -> AppResult<Value> {
+        let what = "routing request";
+        require_secret_get(what, method)?;
+        let params: RoutingKeyParams = parse_params(params)?;
+        if let Some(provider) = params.provider {
+            return Err(not_allowed(what, &provider));
+        }
+        self.secret_value(ROUTING_KEY)
     }
 
     /// Only declared secrets; for an AI provider, only the run model's.
@@ -1399,10 +1399,7 @@ impl Runs {
         let allowed = params.provider != dataverse::ACCOUNT
             && (!is_provider(&params.provider) || provider == Some(params.provider.as_str()));
         if !declared || !allowed {
-            return Err(AppError::new(
-                "secret_not_allowed",
-                format!("This Trait cannot use the {} API key.", provider_name(&params.provider)),
-            ));
+            return Err(not_allowed("Trait", &params.provider));
         }
         self.secret_value(&params.provider)
     }
@@ -1449,6 +1446,20 @@ fn reply_ended(err: AppError) -> AppError {
     } else {
         err
     }
+}
+
+fn require_secret_get(what: &str, method: &str) -> AppResult<()> {
+    if method == "secret.get" {
+        return Ok(());
+    }
+    Err(AppError::new("unknown_method", format!("A {what} cannot use '{method}'.")))
+}
+
+fn not_allowed(what: &str, provider: &str) -> AppError {
+    AppError::new(
+        "secret_not_allowed",
+        format!("This {what} cannot use the {} API key.", provider_name(provider)),
+    )
 }
 
 fn parse_params<T: for<'de> Deserialize<'de>>(params: Value) -> AppResult<T> {
@@ -1701,6 +1712,7 @@ mod tests {
                 run_id,
                 step_id: step_id.into(),
                 call_id: Some(call_id),
+                name: step_id.into(),
             });
             call_id
         }
@@ -2009,14 +2021,15 @@ mod tests {
         summary.join().unwrap().unwrap();
         draft.join().unwrap();
 
-        // A routing request gets only Typesafe's key, and no other core request.
+        // A routing request gets only Typesafe's key, without naming it, and no other core request.
         let (route_id, handle) = start_route(&f, CANCEL_TIMEOUT);
         let ask =
             |method: &str, params: Value| f.runs.respond("r".into(), route_id, method, params);
         let read = json!({ "asset_id": Uuid::nil(), "offset": 0, "length": 1 });
         assert_eq!(error_code(ask("asset.read", read)).as_deref(), Some("unknown_method"));
         assert_eq!(error_code(key(route_id, "openai")).as_deref(), Some("secret_not_allowed"));
-        assert_eq!(result(key(route_id, "typesafe"))["value"], json!("ts-key"));
+        assert_eq!(error_code(key(route_id, "typesafe")).as_deref(), Some("secret_not_allowed"));
+        assert_eq!(result(ask("secret.get", json!({})))["value"], json!("ts-key"));
         f.runs.handle(SidecarFrame::RouteError {
             route_id,
             error: ErrorInfo { code: "jev_unavailable".into(), message: String::new() },

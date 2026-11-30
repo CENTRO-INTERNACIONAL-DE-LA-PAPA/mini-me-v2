@@ -28,10 +28,8 @@ use crate::sync::{Watched, locked};
 /// How long a message waits for Jev before the fallback Mini-Me answers it.
 pub const ROUTE_TIMEOUT: Duration = Duration::from_secs(10);
 
-/// The reactions Jev may choose besides `none`.
-const REACTIONS: [&str; 16] = [
-    "👍", "🎉", "💛", "😄", "😡", "😢", "🥔", "🤔", "😮", "💪", "🌱", "😅", "🙏", "☕", "🧪", "🌧️",
-];
+/// The sidecar stops waiting for Jev this much sooner, so a slow answer still arrives in time.
+pub const JEV_MARGIN: Duration = Duration::from_secs(2);
 
 /// Below 1 so a one-topic Conversation does not get the same reaction on every message.
 pub const REACTION_CHANCE: f64 = 0.5;
@@ -556,7 +554,7 @@ fn decide(
     let answerer = mentioned.or(chosen).unwrap_or(FALLBACK_MINI_ME);
 
     let reaction = answer("reaction")
-        .filter(|r| r.confidence >= threshold && REACTIONS.contains(&r.choice.as_str()))
+        .filter(|r| r.confidence >= threshold && r.choice != "none")
         .filter(|_| reacts)
         .map(|r| r.choice.clone());
     let needs_context = answer("needs_context").and_then(|c| match c.choice.as_str() {

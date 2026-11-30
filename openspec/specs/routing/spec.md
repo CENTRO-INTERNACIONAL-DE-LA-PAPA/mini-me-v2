@@ -189,7 +189,7 @@ available. Adapters MAY ignore it.
 
 ### Requirement: Routing request on the link
 The core SHALL ask for a decision with `route.start`, payload
-`{ route_id, state, mini_mes, files, components, ask }`:
+`{ route_id, state, mini_mes, files, components, ask, jev_timeout_ms }`:
 - `route_id` is a new UUIDv7;
 - `mini_mes` is `[{ id, name, description, traits }]`, `traits` being the names of the
   Mini-Me's Traits, each once, in the order of their first Step;
@@ -200,7 +200,9 @@ The core SHALL ask for a decision with `route.start`, payload
 - `components` is `[{ id, kind, title, file }]`, the options of the `component` question,
   newest first, `file` being the source file's name, and empty when `ask` does not hold
   `component`; it holds no rows or other component data;
-- `ask` is the list of question IDs.
+- `ask` is the list of question IDs;
+- `jev_timeout_ms` is how long the sidecar may wait for Jev, in milliseconds, 2 seconds less
+  than the core waits for the decision.
 
 The sidecar SHALL answer with exactly one of:
 - `route.done { route_id, answers, asked }`, where each answer is `{ choice, confidence,
@@ -231,9 +233,14 @@ Typesafe key is missing.
 - **WHEN** the core sends `route.start` and no Typesafe key is saved
 - **THEN** the sidecar answers `route.error` with `asked` `null`
 
+#### Scenario: Jev is slow
+- **WHEN** the core sends `route.start` with `jev_timeout_ms` 8000 and Jev has not answered
+  after 8 seconds
+- **THEN** the sidecar answers `route.error` before the core stops waiting
+
 ### Requirement: Routing requests get the Typesafe key
-The sidecar SHALL get the Typesafe key with `secret.get` for provider `typesafe`, using
-`route_id` as the `call_id`, once per routing request.
+The sidecar SHALL get the Typesafe key with `secret.get` with no provider, using `route_id` as
+the `call_id`, once per routing request; the core answers it with the Typesafe key.
 
 #### Scenario: No key
 - **WHEN** the core has no Typesafe key
@@ -410,6 +417,7 @@ answer, `context.tools` SHALL be empty.
 #### Scenario: No decision
 - **WHEN** Typesafe cannot be reached
 - **THEN** the reply's `run.start` carries an empty `context.tools`
+
 ### Requirement: Jev recommends a hand-off above the threshold
 When the probabilities of Jev's `next_mini_me` answer for the Mini-Mes of the library other than
 the reply's own add up to at least the confidence threshold, the most probable of those Mini-Mes

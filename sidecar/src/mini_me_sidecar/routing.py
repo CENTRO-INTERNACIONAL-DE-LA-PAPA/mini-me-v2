@@ -13,8 +13,6 @@ from mini_me_sidecar.link import Link, RequestTasks
 
 JEV_MODEL = "jev-latest"
 
-# Shorter than the core's wait for a decision, so a slow answer still arrives in time.
-JEV_TIMEOUT_S = 8.0
 
 REACTIONS = {
     "none": "Most messages: the user is asking for something or stating facts",
@@ -56,7 +54,7 @@ class Router:
         # For the core's debug record; None when failing before sending, as without a key.
         asked: dict[str, Any] | None = None
         try:
-            key = await self._requests.send(route_id, "secret.get", {"provider": "typesafe"})
+            key = await self._requests.send(route_id, "secret.get", {})
             state = frame.get("state") or {}
             questions = _questions(
                 frame.get("ask") or [],
@@ -65,7 +63,9 @@ class Router:
                 frame.get("components") or [],
             )
             asked = _asked(state, questions)
-            answers = await self._ask(key["value"], state, questions)
+            answers = await self._ask(
+                key["value"], state, questions, frame["jev_timeout_ms"] / 1000
+            )
         except CoreRequestError as error:
             self._tasks.error(route_id, error.code, str(error), asked=asked)
         except Exception:
@@ -78,12 +78,12 @@ class Router:
             self._link.send({**done, "asked": asked})
 
     async def _ask(
-        self, api_key: str, state: dict[str, Any], questions: dict[str, Any]
+        self, api_key: str, state: dict[str, Any], questions: dict[str, Any], timeout_s: float
     ) -> dict[str, Any]:
         async with AsyncTypeSafeClient(
             api_key=api_key,
             model=JEV_MODEL,
-            timeout=JEV_TIMEOUT_S,
+            timeout=timeout_s,
             retry=RetryPolicy(max_retries=0),
         ) as client:
             response = await client.system_one(state=state, questions=questions)
