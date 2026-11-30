@@ -213,7 +213,8 @@ directly.
 | `await ctx.write_asset(name, media_type, data, hidden)` | saves a file in the Project and attaches it to the reply, unless hidden | `core.request` `asset.write` |
 
 Frames are one-way. Requests are answered with a result or an error code, which reaches the
-adapter as `CoreRequestError`, so an adapter can react to a refusal.
+adapter as `CoreRequestError`, so an adapter can react to a refusal. The core answers them in
+`sidecar/runs/requests.rs`, and `secret.get` in `sidecar/runs/keys.rs`.
 
 `ctx` also carries the call's Trait (`ctx.trait.instructions`), the message being answered
 (`ctx.message`, with its attachments and Text Components), the answering Mini-Me's name,
