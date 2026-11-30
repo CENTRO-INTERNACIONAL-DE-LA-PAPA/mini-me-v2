@@ -13,9 +13,11 @@ use crate::protocol::{ErrorInfo, new_id};
 use crate::sidecar::link::{
     CallModel, ChoiceAnswer, CoreFrame, RouteComponentOption, RouteFile, RouteMiniMe, SummaryKind,
 };
-use crate::sidecar::routing::JEV_MARGIN;
 
 use super::{Inner, Runs, SIDECAR_STOPPED};
+
+/// The sidecar stops waiting for Jev this much sooner, so a slow answer still arrives in time.
+const JEV_MARGIN: Duration = Duration::from_secs(2);
 
 /// Jev's answers to a routing request, by question ID.
 pub type RouteAnswers = BTreeMap<String, ChoiceAnswer>;

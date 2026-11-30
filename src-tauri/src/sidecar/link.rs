@@ -8,7 +8,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use uuid::Uuid;
 
-use crate::library::Workflow;
+use crate::library::{Library, Workflow};
 use crate::protocol::{ErrorInfo, Message};
 
 /// The link protocol version. Both sides must report the same number.
@@ -162,6 +162,25 @@ pub struct RouteMiniMe {
     pub description: String,
     /// Its Traits' names, each once, in Workflow order.
     pub traits: Vec<String>,
+}
+
+impl RouteMiniMe {
+    pub fn all(library: &Library) -> Vec<Self> {
+        library
+            .mini_mes
+            .iter()
+            .map(|m| Self {
+                id: m.id,
+                name: m.name.clone(),
+                description: m.description.clone(),
+                traits: library
+                    .workflow_traits(&m.workflow)
+                    .iter()
+                    .map(|t| t.name.clone())
+                    .collect(),
+            })
+            .collect()
+    }
 }
 
 /// An option of Jev's `file` question: an Asset of the Conversation, with the tables and

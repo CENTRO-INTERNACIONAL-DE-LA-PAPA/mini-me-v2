@@ -3,7 +3,7 @@
 //! asked, the fallback Mini-Me answers.
 
 use std::collections::HashSet;
-use std::sync::{Arc, Mutex, Weak};
+use std::sync::{Arc, Mutex, Weak, mpsc};
 use std::time::Duration;
 
 use serde_json::{Value, json};
@@ -24,14 +24,11 @@ use crate::sidecar::link::{
 };
 use crate::sidecar::runs::asks::{RouteAnswers, Routed};
 use crate::sidecar::runs::hand_offs::HandedOff;
-use crate::sidecar::runs::{RunSpec, Runs};
+use crate::sidecar::runs::{RouteSettings, RunSpec, Runs};
 use crate::sync::{Watched, locked};
 
 /// How long a message waits for Jev before the fallback Mini-Me answers it.
 pub const ROUTE_TIMEOUT: Duration = Duration::from_secs(10);
-
-/// The sidecar stops waiting for Jev this much sooner, so a slow answer still arrives in time.
-pub const JEV_MARGIN: Duration = Duration::from_secs(2);
 
 /// Below 1 so a one-topic Conversation does not get the same reaction on every message.
 pub const REACTION_CHANCE: f64 = 0.5;
@@ -39,20 +36,6 @@ pub const REACTION_CHANCE: f64 = 0.5;
 /// Earlier messages Jev sees, and characters of each.
 const RECENT_TURNS: usize = 4;
 const RECENT_CHARS: usize = 200;
-
-/// What a routing decision depends on besides the message.
-#[derive(Debug, Clone, PartialEq)]
-pub struct RouteSettings {
-    pub model: Option<CallModel>,
-    pub threshold: f64,
-    pub timeout: Duration,
-    /// Store Jev's answers in the message's debug record (a developer setting).
-    pub show_answers: bool,
-    /// Store what was sent to Jev in the message's debug record (a developer setting).
-    pub show_asked: bool,
-    /// Share of confident reactions added, from 0 to 1.
-    pub reaction_chance: f64,
-}
 
 /// A table or chart of a Conversation and its source file.
 #[derive(Debug, Clone, PartialEq)]
@@ -136,13 +119,25 @@ pub struct Routing {
 }
 
 impl Routing {
-    /// `has_key` is whether a Typesafe key is saved.
-    pub fn new(library: Arc<LibraryStore>, has_key: bool) -> Arc<Self> {
-        Arc::new(Self {
+    /// `has_key` is whether a Typesafe key is saved. Starts each hand-off `runs` sends.
+    pub fn new(
+        library: Arc<LibraryStore>,
+        has_key: bool,
+        hand_offs: mpsc::Receiver<HandedOff>,
+        runs: Weak<Runs>,
+    ) -> Arc<Self> {
+        let routing = Arc::new(Self {
             library,
             pending: Mutex::new(HashSet::new()),
             warning: Watched::new((!has_key).then_some(NO_KEY)),
-        })
+        });
+        let this = Arc::clone(&routing);
+        std::thread::spawn(move || {
+            for handed in hand_offs {
+                this.hand_off(runs.clone(), handed);
+            }
+        });
+        routing
     }
 
     /// Sends the current warning, then every change, until `sink` returns `false`.
@@ -212,7 +207,7 @@ impl Routing {
     }
 
     /// On its own thread, since Jev's answer arrives on the thread that reported the run's end.
-    pub fn hand_off(self: &Arc<Self>, calls: Weak<Runs>, handed: HandedOff) {
+    fn hand_off(self: &Arc<Self>, calls: Weak<Runs>, handed: HandedOff) {
         let this = Arc::clone(self);
         std::thread::spawn(move || {
             if let Some(calls) = calls.upgrade() {
@@ -274,7 +269,7 @@ impl Routing {
             tools: !in_thread,
         });
         let state = state(request, recent(seen_before(&messages, request), library));
-        let mini_mes = route_mini_mes(library);
+        let mini_mes = RouteMiniMe::all(library);
         let Routed { answers: routed, asked } =
             calls.route(state, mini_mes, files.clone(), components.clone(), ask, settings.timeout);
         if let Some(record) = jev_record(&routed, asked, settings) {
@@ -355,19 +350,6 @@ fn questions(asks: Asks) -> Vec<String> {
     .into_iter()
     .flatten()
     .collect()
-}
-
-pub fn route_mini_mes(library: &Library) -> Vec<RouteMiniMe> {
-    library
-        .mini_mes
-        .iter()
-        .map(|m| RouteMiniMe {
-            id: m.id,
-            name: m.name.clone(),
-            description: m.description.clone(),
-            traits: library.workflow_traits(&m.workflow).iter().map(|t| t.name.clone()).collect(),
-        })
-        .collect()
 }
 
 fn react(project: &Project, message_id: Uuid, reaction: Option<String>, author: Author) {
@@ -757,11 +739,14 @@ mod tests {
         let library = Arc::new(LibraryStore::open(dir.path()));
         let project = Arc::new(project);
         let conversation = conversations::create(&project).unwrap().id;
+        let (hand_offs, handed_off) = mpsc::channel();
         let calls = Arc::new(Runs::new(
             Box::new(NoSecrets),
             Arc::new(SidecarLog::new(dir.path())),
             crate::sidecar::runs::CANCEL_TIMEOUT,
             Arc::clone(&library),
+            Arc::new(|| Ok(())),
+            hand_offs,
         ));
         let sink = Arc::new(Recorder::default());
         let adapter = |id: &str| AdapterInfo {
@@ -772,12 +757,13 @@ mod tests {
             Arc::clone(&sink) as Arc<dyn FrameSink>,
             vec![adapter("prompt"), adapter("assist")],
         );
+        let routing = Routing::new(library, true, handed_off, Arc::downgrade(&calls));
         Fixture {
             _dir: dir,
             project,
             conversation,
             calls,
-            routing: Routing::new(library, true),
+            routing,
         }
     }
 
