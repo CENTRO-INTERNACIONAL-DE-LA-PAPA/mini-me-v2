@@ -1,5 +1,10 @@
 # Mini-Me 0.8.2
 
+## Improved
+
+- The Traits and Workflow tabs now show a short hint on hover, explaining what they contain.
+- The Trait editor now shows the adapter that runs a Trait.
+
 ## Fixed
 
 - Mini-Me now reports when a Workflow's final summary is blocked by the model's content filter or comes back empty, instead of ending the reply with nothing.

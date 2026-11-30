@@ -21,7 +21,7 @@ context: |
     Traits from that library, so editing a Trait affects every Mini-Me that uses it. "Skill"
     is reserved for LLM/Asta skill files and must not be used for Traits.
   - Adapter: the sidecar engine that runs a Trait, which every Trait names; what the Trait
-    always does. A developer concept, never shown to users.
+    always does. A developer concept, shown only in the Trait editor.
   - Tool: one action a Trait takes while it runs, such as reading a file, saving a file or
     showing an Interactive Component. An adapter's code takes them, or the adapter offers them
     to its AI model to choose. Adapters save files and show components only through tools;
