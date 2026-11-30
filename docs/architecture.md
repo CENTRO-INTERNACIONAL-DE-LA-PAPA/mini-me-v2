@@ -32,15 +32,7 @@ in `openspec/specs/`.
 ## Everything is an event
 
 Every change in a Conversation is an event in `project.sqlite`, with a per-Conversation
-sequence number:
-
-| Events | About |
-|---|---|
-| `message.created`, `message.delta`, `message.progress`, `message.completed`, `message.failed`, `message.cancelled` | a message and its reply's text and status |
-| `message.paused`, `message.resumed` | a reply waiting for, then past, an approval |
-| `step.started`, `step.completed` | a Workflow Step inside a reply, with its output |
-| `attachment.added`, `component.added`, `component.answered` | files and Interactive Components on a message |
-| `reaction.added`, `reaction.removed`, `routing.answered` | emoji reactions and Jev's routing answer |
+sequence number. `src-tauri/fixtures/events.json` holds an example of every event type.
 
 - The core **stores an event before delivering it** (`store.rs`, `ProjectState::persist`)
   and updates the tables derived from it (`messages`, `components`, `reactions`,
@@ -61,12 +53,13 @@ and a Project from a newer app version is refused instead of being changed.
 
 ## Traits and Mini-Mes are data
 
-Both are defined in `src-tauri/library/builtin.json`, embedded in the core and read-only for
-now (`library.rs`).
+The built-in ones are defined in `src-tauri/library/builtin.json`, embedded in the core and
+read-only (`library.rs`). User-made ones are stored app-wide in `library.json` in the Mini-Me
+Data folder and merged with the built-in library (`user_library.rs`).
 
 ```json
 { "id": "…7a04", "name": "Find Papers", "description": "…", "color": "oklch(0.55 0.1 230)",
-  "adapter": "asta-paper-finder", "instructions": null, "tools": ["save_file"] }
+  "adapter": "asta-paper-finder", "instructions": null }
 
 { "id": "…7b04", "name": "Researcher", "description": "Finds research papers on a topic…",
   "colors": { "tint": "#FFE1D8", "solid": "#FF5A36", "ink": "#B3300F" }, "group": "literature",
@@ -91,8 +84,8 @@ now (`library.rs`).
   10, and empty questions, prompts or labels. A library test
   (`builtin_library_is_consistent`) runs these checks on `builtin.json`.
 
-**Adding a prompt-based Trait needs no code:** add a Trait with `"adapter": "prompt"`, its
-instructions and its `tools`, and a Mini-Me whose Step uses it. Code is only needed for a capability
+**Adding a prompt-based Trait needs no code:** add a Trait with `"adapter": "prompt"` and its
+instructions, and a Mini-Me whose Step uses it. Code is only needed for a capability
 that no adapter has yet.
 
 ## Workflows
@@ -419,15 +412,10 @@ The core and the sidecar speak newline-delimited JSON frames (`link.rs`, `link.p
 sidecar keeps the original stdout for frames and sends all other output to stderr, which the
 core writes to `sidecar.log`.
 
-- **Handshake:** the sidecar sends `hello` with its protocol version, currently **15**. A
-  different version on either side shows the sidecar as incompatible, naming both; in
-  development the message also says which side is stale.
-- **Core → sidecar:** `adapters.list`, `run.start`, `run.cancel`, `route.start`,
-  `summary.start`, `draft.start`, `draft.cancel`, `core.response`.
-- **Sidecar → core:** `hello`, `adapters`, `run.delta`, `run.progress`, `step.started`,
-  `step.completed`, `run.paused`, `run.done`, `run.error`, `run.cancelled`, `route.done`,
-  `route.error`, `summary.done`, `summary.error`, `draft.delta`, `draft.done`, `draft.error`,
-  `core.request`.
+- **Handshake:** the sidecar sends `hello` with its protocol version (`PROTOCOL` in
+  `link.py`, `SIDECAR_PROTOCOL` in `link.rs`). A different version on either side shows the
+  sidecar as incompatible, naming both; in development the message also says which side is
+  stale.
 - `src-tauri/fixtures/sidecar-frames.json` holds an example of every frame, and
   `src-tauri/fixtures/events.json` one of every event; tests on both sides parse them.
 
@@ -445,8 +433,9 @@ one job:
 | Decided by | Its own code | Whoever calls it: adapter code, or a model the adapter offers it to | — |
 | Lives in | `adapters/` | `tools/` | `context.py` |
 
-An adapter reads, saves and shows only through tools; no adapter calls `ctx.read_asset`,
-`ctx.component` or `ctx.write_asset` itself.
+An adapter saves and shows only through tools; no adapter calls `ctx.read_asset`,
+`ctx.component` or `ctx.write_asset` itself. Other reads, such as `ctx.read_component` or
+`ctx.results`, an adapter may make directly.
 Every tool acts through `ctx`, so the core's checks and Project-folder confinement apply.
 
 | Tool | Does | Offered to models |
