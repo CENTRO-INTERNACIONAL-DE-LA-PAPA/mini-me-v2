@@ -19,10 +19,9 @@ use crate::library::{Library, StepKind, TraitDef, Workflow};
 use crate::projects::store::Project;
 use crate::protocol::{Author, ErrorInfo, Message, new_id};
 use crate::sidecar::link::{
-    AdapterInfo, CallModel, CoreFrame, DebugParts, RunComponent, RunContext, RunFile, RunHandOff,
-    RunMiniMe, RunPlan, RunResume, RunTrait, SidecarFrame,
+    AdapterInfo, CallModel, CoreFrame, DebugParts, RouteMiniMe, RunComponent, RunContext, RunFile,
+    RunHandOff, RunMiniMe, RunPlan, RunResume, RunTrait, SidecarFrame,
 };
-use crate::sidecar::routing::{RouteSettings, route_mini_mes};
 use crate::sidecar::SidecarLog;
 use crate::sync::locked;
 
@@ -32,7 +31,7 @@ mod keys;
 mod requests;
 
 use asks::{DraftEvent, Pending, RouteAnswers};
-use hand_offs::{HandOff, HandOffRouter};
+use hand_offs::{HandOff, HandedOff};
 
 /// The largest resume state the core stores for a paused run.
 const MAX_STATE_BYTES: usize = 16 * 1024 * 1024;
@@ -54,6 +53,20 @@ struct Paused {
     output: Option<String>,
     state: String,
     prompt: Option<String>,
+}
+
+/// What a routing decision depends on besides the message.
+#[derive(Debug, Clone, PartialEq)]
+pub struct RouteSettings {
+    pub model: Option<CallModel>,
+    pub threshold: f64,
+    pub timeout: Duration,
+    /// Store Jev's answers in the message's debug record (a developer setting).
+    pub show_answers: bool,
+    /// Store what was sent to Jev in the message's debug record (a developer setting).
+    pub show_asked: bool,
+    /// Share of confident reactions added, from 0 to 1.
+    pub reaction_chance: f64,
 }
 
 /// Stored with a paused run, so it resumes with the definitions it started with.
@@ -205,10 +218,10 @@ pub struct Runs {
     secrets: Box<dyn SecretSource>,
     log: Arc<SidecarLog>,
     cancel_timeout: Duration,
-    /// Asked before a Mini-Me writes or edits a document; none until the app sets one.
-    document_gate: Mutex<Option<DocumentGate>>,
-    /// Starts the reply a hand-off asks for; none until the app sets one.
-    hand_off_router: Mutex<Option<HandOffRouter>>,
+    /// Asked before a Mini-Me writes or edits a document.
+    document_gate: DocumentGate,
+    /// Where a reply's hand-off goes when the reply ends; routing receives it.
+    hand_offs: mpsc::Sender<HandedOff>,
     /// Feature flags that are on.
     features: Mutex<Vec<String>>,
     /// What new runs collect for reply debug records.
@@ -221,6 +234,8 @@ impl Runs {
         log: Arc<SidecarLog>,
         cancel_timeout: Duration,
         library: Arc<LibraryStore>,
+        document_gate: DocumentGate,
+        hand_offs: mpsc::Sender<HandedOff>,
     ) -> Self {
         Self {
             inner: Mutex::new(Inner::default()),
@@ -229,8 +244,8 @@ impl Runs {
             secrets,
             log,
             cancel_timeout,
-            document_gate: Mutex::new(None),
-            hand_off_router: Mutex::new(None),
+            document_gate,
+            hand_offs,
             features: Mutex::new(Vec::new()),
             debug: Mutex::new(DebugParts::default()),
         }
@@ -245,18 +260,9 @@ impl Runs {
         *locked(&self.features) = ids;
     }
 
-    pub fn set_document_gate(&self, gate: DocumentGate) {
-        *locked(&self.document_gate) = Some(gate);
-    }
-
-    pub fn set_hand_off_router(&self, router: HandOffRouter) {
-        *locked(&self.hand_off_router) = Some(router);
-    }
-
     /// Fails with the gate's error when document work is not possible.
     fn document_allowed(&self) -> AppResult<()> {
-        let gate = locked(&self.document_gate).clone();
-        gate.map_or(Ok(()), |check| check())
+        (self.document_gate)()
     }
 
     fn lock(&self) -> MutexGuard<'_, Inner> {
@@ -437,7 +443,7 @@ impl Runs {
                 component: spec.component.clone(),
                 tools: spec.tools.clone(),
                 hand_off: spec.hand_off.clone(),
-                mini_mes: route_mini_mes(&self.library.current()),
+                mini_mes: RouteMiniMe::all(&self.library.current()),
                 document: comments::run_document(&project, conversation_id).ok().flatten(),
                 debug: *locked(&self.debug),
             },
@@ -892,6 +898,8 @@ pub mod test_support {
             Arc::new(SidecarLog::new(dir.path())),
             cancel_timeout,
             Arc::new(LibraryStore::open(dir.path())),
+            Arc::new(|| Ok(())),
+            mpsc::channel().0,
         ));
         let sink = Arc::new(Recorder::default());
         runs.connect(

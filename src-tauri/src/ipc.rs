@@ -2,7 +2,7 @@
 
 use std::collections::HashMap;
 use std::path::PathBuf;
-use std::sync::{Arc, Mutex, MutexGuard};
+use std::sync::{Arc, Mutex, MutexGuard, mpsc};
 use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
@@ -40,9 +40,9 @@ use crate::protocol::{
     now_ms,
 };
 use crate::sidecar::link::{ApiFormat, SummaryKind};
-use crate::sidecar::routing::{REACTION_CHANCE, ROUTE_TIMEOUT, RouteSettings, Routing};
+use crate::sidecar::routing::{REACTION_CHANCE, ROUTE_TIMEOUT, Routing};
 use crate::sidecar::runs::asks::DraftEvent;
-use crate::sidecar::runs::{self, CANCEL_TIMEOUT, RunningReply, Runs};
+use crate::sidecar::runs::{self, CANCEL_TIMEOUT, RouteSettings, RunningReply, Runs};
 use crate::sidecar::{LOG_FILE, Launch, SidecarLog, SidecarState, SidecarStatus, Supervisor, Timing};
 use crate::sync::locked;
 
@@ -122,6 +122,8 @@ impl AppState {
             warm.status();
         });
         let is_canary = projects::is_canary(&identifier);
+        let gate = Arc::clone(&quarto);
+        let (hand_offs, handed_off) = mpsc::channel();
         let runs = Arc::new(Runs::new(
             Box::new(AppSecrets {
                 ai2: Arc::clone(&ai2),
@@ -129,17 +131,17 @@ impl AppState {
             Arc::clone(&log),
             CANCEL_TIMEOUT,
             Arc::clone(&library),
+            Arc::new(move || gate.require().map(|_| ())),
+            hand_offs,
         ));
-        let gate = Arc::clone(&quarto);
-        runs.set_document_gate(Arc::new(move || gate.require().map(|_| ())));
         runs.set_active_features(active_feature_ids(&settings, is_canary));
         runs.set_debug(settings.reply_debug(is_canary));
         let routing = Routing::new(
             Arc::clone(&library),
             KeychainSecrets::saved().iter().any(|k| k == secrets::TYPESAFE),
+            handed_off,
+            Arc::downgrade(&runs),
         );
-        let (router, calls) = (Arc::clone(&routing), Arc::downgrade(&runs));
-        runs.set_hand_off_router(Arc::new(move |handed| router.hand_off(calls.clone(), handed)));
         let sidecar = Supervisor::new(
             launch,
             Timing::for_build(),

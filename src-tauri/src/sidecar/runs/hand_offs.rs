@@ -15,11 +15,9 @@ use crate::projects::assets;
 use crate::projects::store::Project;
 use crate::protocol::Message;
 use crate::sidecar::link::{CallModel, RunFile};
-use crate::sidecar::routing::RouteSettings;
-use crate::sync::locked;
 
 use super::requests::{Place, reply_ended};
-use super::{Run, Runs};
+use super::{RouteSettings, Run, Runs};
 
 /// An accepted hand-off: the Mini-Me, what to ask it, and the file to pass it.
 #[derive(Debug, Clone, PartialEq)]
@@ -42,7 +40,6 @@ pub struct HandedOff {
     pub route: Option<RouteSettings>,
 }
 
-pub type HandOffRouter = Arc<dyn Fn(HandedOff) + Send + Sync>;
 
 #[derive(Deserialize)]
 pub(super) struct HandOffParams {
@@ -152,10 +149,7 @@ impl Runs {
     }
 
     pub(super) fn hand_off(&self, run: &Run, reply: Message, hand_off: HandOff) {
-        let Some(router) = locked(&self.hand_off_router).clone() else {
-            return;
-        };
-        router(HandedOff {
+        let _ = self.hand_offs.send(HandedOff {
             project: Arc::clone(&run.project),
             conversation_id: run.conversation_id,
             reply,
