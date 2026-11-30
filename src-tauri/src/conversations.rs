@@ -98,6 +98,10 @@ pub fn rename(project: &Project, conversation_id: Uuid, title: &str) -> AppResul
 pub fn delete(project: &Project, conversation_id: Uuid) -> AppResult<()> {
     let state = project.lock();
     state.require_conversation(conversation_id)?;
+    delete_rows(&state, conversation_id)
+}
+
+pub fn delete_rows(state: &ProjectState, conversation_id: Uuid) -> AppResult<()> {
     let id = conversation_id.to_string();
     let messages = "SELECT id FROM messages WHERE conversation_id = ?1";
     let tx = state.conn.unchecked_transaction()?;
