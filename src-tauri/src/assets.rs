@@ -357,7 +357,8 @@ pub fn duplicate(project: &Project, id: Uuid, user: &Author) -> AppResult<AssetR
     import_bytes(project, &name, &asset.media_type, &bytes, user)
 }
 
-/// Deletes the file with its folder, and a document's comment threads.
+/// Deletes the file with its folder, and a document's comment threads; their running replies
+/// must be stopped first, as `conversations::stop_reply` does.
 pub fn delete(project: &Project, id: Uuid) -> AppResult<()> {
     let threads: Vec<String> = {
         let state = project.lock();

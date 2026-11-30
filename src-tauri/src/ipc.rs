@@ -1268,7 +1268,11 @@ pub async fn delete_asset(
     project_id: Uuid,
     asset_id: Uuid,
 ) -> AppResult<()> {
-    assets::delete(&*state.project(project_id)?, asset_id)
+    let project = state.project(project_id)?;
+    for thread in comments::list(&project, asset_id)? {
+        state.stop_replies(&project, thread.conversation_id)?;
+    }
+    assets::delete(&project, asset_id)
 }
 
 #[tauri::command(rename_all = "snake_case")]
