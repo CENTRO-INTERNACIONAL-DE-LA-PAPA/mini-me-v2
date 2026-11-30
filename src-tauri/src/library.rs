@@ -230,6 +230,8 @@ pub struct TraitSummary {
     pub name: String,
     pub description: String,
     pub icon: Option<String>,
+    /// The sidecar adapter that runs this Trait.
+    pub adapter: String,
     pub instructions: Option<String>,
     pub built_in: bool,
     /// Whether it runs on the prompt adapter, the only kind a duplicate can be made of.
@@ -300,6 +302,7 @@ impl Library {
                 name: t.name.clone(),
                 description: t.description.clone(),
                 icon: t.icon.clone(),
+                adapter: t.adapter.clone(),
                 instructions: t.instructions.clone(),
                 built_in: self.is_built_in(t.id),
                 prompt_based: t.adapter == PROMPT_ADAPTER,

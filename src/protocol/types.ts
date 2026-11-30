@@ -415,6 +415,8 @@ export interface TraitSummary {
   name: string;
   description: string;
   icon: string | null;
+  /** The sidecar adapter that runs it. */
+  adapter: string;
   instructions: string | null;
   built_in: boolean;
   /** Whether it runs on its instructions; only such Traits can be duplicated. */

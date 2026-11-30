@@ -19,6 +19,9 @@ import { useDefinitionDraft } from "./useDefinitionDraft";
 
 const EMPTY: TraitDraft = { id: NIL_ID, name: "", description: "", icon: null, instructions: "" };
 
+/** The adapter every Trait a user saves runs on; the value a not-yet-saved draft shows. */
+const PROMPT = "prompt";
+
 const draftOf = (t: TraitSummary): TraitDraft => ({
   id: t.id,
   name: t.name,
@@ -139,6 +142,13 @@ export function TraitEditor({
               value={draft.description}
               disabled={readOnly}
               onChange={(e) => update({ description: e.target.value })}
+            />
+          </LabelledField>
+          <LabelledField label="Adapter" htmlFor="trait-adapter">
+            <Input
+              id="trait-adapter"
+              value={saved?.adapter ?? PROMPT}
+              disabled
             />
           </LabelledField>
           {promptBased ? (
