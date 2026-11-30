@@ -429,7 +429,7 @@ mod tests {
     #[test]
     fn the_fixture_frames_round_trip() {
         let fixture: Value =
-            serde_json::from_str(include_str!("../fixtures/sidecar-frames.json"))
+            serde_json::from_str(include_str!("../../fixtures/sidecar-frames.json"))
                 .unwrap();
         for original in fixture["core_to_sidecar"].as_array().unwrap() {
             let frame: CoreFrame = serde_json::from_value(original.clone())

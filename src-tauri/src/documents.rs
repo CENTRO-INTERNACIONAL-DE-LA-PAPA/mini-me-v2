@@ -2,19 +2,21 @@
 //! the document view. A document is an ordinary Asset, so Files, attachments and the read
 //! tools see it like any other file; this module only creates, reads and rewrites them.
 
+pub mod comments;
+pub mod quarto;
+pub mod suggestions;
+
 use rusqlite::params;
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
-use crate::assets;
-use crate::comments;
 use crate::error::{AppError, AppResult};
 use crate::library::SCRIBE;
-use crate::paths::write_atomic;
+use crate::projects::assets;
+use crate::projects::paths::write_atomic;
+use crate::projects::store::Project;
 use crate::projects;
 use crate::protocol::{AssetRef, Author, AuthorKind};
-use crate::store::Project;
-use crate::suggestions;
 
 pub const EXTENSION: &str = ".qmd";
 const MEDIA_TYPE: &str = "text/markdown";

@@ -9,7 +9,7 @@ use serde::Serialize;
 use serde_json::{Map, Value};
 
 use crate::error::{AppError, AppResult};
-use crate::paths::write_atomic;
+use crate::projects::paths::write_atomic;
 
 pub const FILE_NAME: &str = "user-profile.json";
 

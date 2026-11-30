@@ -5,13 +5,13 @@ use rusqlite::{Connection, params};
 use serde::Serialize;
 use uuid::Uuid;
 
-use crate::assets;
 use crate::conversations;
 use crate::documents::{self, Anchor, passage};
 use crate::error::{AppError, AppResult};
-use crate::link::RunDocument;
+use crate::projects::assets;
+use crate::projects::store::{Project, ProjectState, parse_id};
 use crate::protocol::AssetRef;
-use crate::store::{Project, ProjectState, parse_id};
+use crate::sidecar::link::RunDocument;
 
 /// `start` and `end` are UTF-16 offsets in the document's source; `quote` is the passage's text
 /// when the thread was last anchored.

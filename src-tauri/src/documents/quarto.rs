@@ -12,10 +12,10 @@ use std::time::{Duration, Instant};
 
 use serde::Serialize;
 
-use crate::assets;
 use crate::error::{AppError, AppResult};
+use crate::projects::assets;
+use crate::projects::store::Project;
 use crate::protocol::{AssetRef, new_id};
-use crate::store::Project;
 use crate::sync::locked;
 
 /// The oldest Quarto the app renders with: the version `keep-typ` and `quarto typst compile` were

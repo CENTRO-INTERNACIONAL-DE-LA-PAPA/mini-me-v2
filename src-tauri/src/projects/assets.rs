@@ -7,13 +7,13 @@ use rusqlite::{OptionalExtension, params};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
-use crate::comments;
 use crate::conversations;
+use crate::documents::comments;
 use crate::error::{AppError, AppResult};
+use crate::projects::store::{Project, ProjectState, parse_id, unreadable};
 use crate::protocol::{
     AssetRef, Author, AuthorKind, TextComponent, TextComponentKind, new_id, now_ms,
 };
-use crate::store::{Project, ProjectState, parse_id, unreadable};
 
 /// Where an Asset downloaded from outside the Project came from.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

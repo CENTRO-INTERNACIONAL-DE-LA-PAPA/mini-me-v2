@@ -1,35 +1,14 @@
-mod ai2;
-mod approvals;
-mod assets;
-mod comments;
-mod components;
+mod accounts;
+mod app;
 mod conversations;
-mod dataverse;
-mod db;
 mod documents;
 mod error;
-mod features;
-mod history;
 mod ipc;
 mod library;
-mod link;
-mod overview;
-mod paths;
-mod project_activity;
 mod projects;
 mod protocol;
-mod quarto;
-mod routing;
-mod runs;
-mod secrets;
-mod settings;
 mod sidecar;
-mod store;
-mod suggestions;
 mod sync;
-mod updates;
-mod user_library;
-mod user_profile;
 
 use tauri::{DragDropEvent, Manager, RunEvent, WindowEvent};
 

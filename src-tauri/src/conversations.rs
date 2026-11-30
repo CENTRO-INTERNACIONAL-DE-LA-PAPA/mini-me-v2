@@ -1,21 +1,23 @@
 //! Conversations and the message lifecycle. Every message change goes through
 //! `ProjectState::persist`, so it is stored as an event before anyone sees it.
 
+pub mod components;
+pub mod history;
+
 use rusqlite::{Connection, OptionalExtension, params};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
-use crate::approvals;
-use crate::assets;
-use crate::comments;
-use crate::components;
+use crate::documents::comments;
 use crate::error::{AppError, AppResult};
-use crate::link::{RunFile, RunMiniMe};
+use crate::projects::approvals;
+use crate::projects::assets;
+use crate::projects::store::{MessageAt, Project, ProjectState, parse_id};
 use crate::protocol::{
     AssetRef, Author, AuthorKind, Component, ErrorInfo, EventKind, Message, MessageStatus,
     TextComponent, TextComponentKind, new_id, now_ms,
 };
-use crate::store::{MessageAt, Project, ProjectState, parse_id};
+use crate::sidecar::link::{RunFile, RunMiniMe};
 
 pub const DEFAULT_TITLE: &str = "New conversation";
 const MAX_EMOJI_CHARS: usize = 16;
@@ -884,7 +886,7 @@ mod tests {
 
         recover_interrupted(&project).unwrap();
 
-        let events = crate::store::test_support::stored_events(&project, conversation);
+        let events = crate::projects::store::test_support::stored_events(&project, conversation);
         match &events.last().unwrap().kind {
             EventKind::MessageFailed { message_id, error } => {
                 assert_eq!(*message_id, reply);

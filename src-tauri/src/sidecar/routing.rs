@@ -9,20 +9,20 @@ use std::time::Duration;
 use serde_json::{Value, json};
 use uuid::Uuid;
 
-use crate::assets;
-use crate::comments;
+use crate::conversations::history::{author_name, results};
 use crate::conversations::{self, SendMessageInput};
+use crate::documents::comments;
 use crate::error::{AppError, AppResult};
-use crate::history::{author_name, results};
+use crate::library::user_library::LibraryStore;
 use crate::library::{FALLBACK_MINI_ME, Library};
-use crate::user_library::LibraryStore;
-use crate::link::{
+use crate::projects::assets;
+use crate::projects::store::Project;
+use crate::protocol::{Author, AuthorKind, ErrorInfo, Message, TextComponentKind};
+use crate::sidecar::link::{
     CallModel, ChoiceAnswer, RouteComponent, RouteComponentOption, RouteFile, RouteMiniMe, RunComponent,
     RunFile, RunHandOff,
 };
-use crate::protocol::{Author, AuthorKind, ErrorInfo, Message, TextComponentKind};
-use crate::runs::{HandedOff, RouteAnswers, Routed, RunSpec, Runs};
-use crate::store::Project;
+use crate::sidecar::runs::{HandedOff, RouteAnswers, Routed, RunSpec, Runs};
 use crate::sync::{Watched, locked};
 
 /// How long a message waits for Jev before the fallback Mini-Me answers it.
@@ -648,14 +648,14 @@ mod tests {
     use std::time::Instant;
 
     use super::*;
-    use crate::link::AdapterInfo;
-    use crate::protocol::{EventKind, MessageStatus, TextComponent, new_id};
-    use crate::secrets::test_support::NoSecrets;
-    use crate::store::test_support::stored_events;
-    use crate::sidecar::SidecarLog;
-    use crate::runs::FrameSink;
-    use crate::runs::test_support::Recorder;
+    use crate::accounts::secrets::test_support::NoSecrets;
     use crate::library::{FALLBACK_MINI_ME as ASSISTANT, SCRIBE};
+    use crate::projects::store::test_support::stored_events;
+    use crate::protocol::{EventKind, MessageStatus, TextComponent, new_id};
+    use crate::sidecar::link::AdapterInfo;
+    use crate::sidecar::runs::FrameSink;
+    use crate::sidecar::runs::test_support::Recorder;
+    use crate::sidecar::SidecarLog;
 
     /// A message whose `@Name` mentions are found in `content` in order of `mentions`.
     fn message(content: &str, mentions: &[(&str, Uuid)]) -> Message {
@@ -758,7 +758,7 @@ mod tests {
         let calls = Arc::new(Runs::new(
             Box::new(NoSecrets),
             Arc::new(SidecarLog::new(dir.path())),
-            crate::runs::CANCEL_TIMEOUT,
+            crate::sidecar::runs::CANCEL_TIMEOUT,
             Arc::clone(&library),
         ));
         let sink = Arc::new(Recorder::default());

@@ -5,7 +5,7 @@
 use std::sync::OnceLock;
 
 use crate::error::{AppError, AppResult};
-use crate::link::REDACTED;
+use crate::sidecar::link::REDACTED;
 
 /// The AI providers, by ID, with the name shown to the user.
 pub const PROVIDERS: [(&str, &str); 5] = [

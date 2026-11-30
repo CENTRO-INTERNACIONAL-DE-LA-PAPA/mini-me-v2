@@ -8,7 +8,7 @@ use rusqlite::Connection;
 use serde::Serialize;
 use uuid::Uuid;
 
-use crate::comments;
+use crate::documents::comments;
 use crate::error::AppResult;
 use crate::projects::{self, ProjectSummary};
 

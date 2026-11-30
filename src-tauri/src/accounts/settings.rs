@@ -7,12 +7,12 @@ use std::path::Path;
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
+use crate::accounts::secrets::is_provider;
+use crate::app::features::{self, FEATURES, Feature};
 use crate::error::{AppError, AppResult};
-use crate::features::{self, FEATURES, Feature};
-use crate::link::{ApiFormat, CallModel, DebugParts};
-use crate::paths::write_atomic;
+use crate::projects::paths::write_atomic;
 use crate::protocol::{Origin, new_id};
-use crate::secrets::is_provider;
+use crate::sidecar::link::{ApiFormat, CallModel, DebugParts};
 
 const FILE_NAME: &str = "settings.json";
 

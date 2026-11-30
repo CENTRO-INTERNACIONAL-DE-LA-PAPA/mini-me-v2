@@ -15,16 +15,16 @@ use rusqlite::{Connection, OptionalExtension, Transaction, params};
 use serde_json::Value;
 use uuid::Uuid;
 
+use crate::conversations::history::ComponentLabel;
 use crate::error::{AppError, AppResult};
-use crate::history::ComponentLabel;
-use crate::routing::ShownComponent;
-use crate::paths::ProjectPaths;
-use crate::sync::locked;
+use crate::projects::paths::ProjectPaths;
 use crate::protocol::{
     AssetRef, Author, AuthorKind, Component, ENVELOPE_VERSION, Event, EventKind,
     Message, MessageStatus, MessageStep, MessageView, OpenedConversation, Origin, Progress,
     Reaction, TextComponent, new_id, now_ms,
 };
+use crate::sidecar::routing::ShownComponent;
+use crate::sync::locked;
 
 /// About one screen refresh, so a fast reply updates the UI at most once per frame.
 pub const BATCH_WINDOW: Duration = Duration::from_millis(16);
@@ -1049,7 +1049,7 @@ mod tests {
     #[test]
     fn opening_matches_the_replay_fixture() {
         let fixture: serde_json::Value =
-            serde_json::from_str(include_str!("../fixtures/replay.json")).unwrap();
+            serde_json::from_str(include_str!("../../fixtures/replay.json")).unwrap();
         let (_dir, project) = temp_project();
         let conversation = conversations::create(&project).unwrap().id;
         {

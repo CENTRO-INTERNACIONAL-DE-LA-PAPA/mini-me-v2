@@ -5,9 +5,9 @@
 use serde_json::{Value, json};
 use uuid::Uuid;
 
-use crate::assets;
 use crate::error::{AppError, AppResult};
-use crate::store::ProjectState;
+use crate::projects::assets;
+use crate::projects::store::ProjectState;
 
 /// The most bytes a component's `preview` may take as JSON.
 pub const MAX_PREVIEW_BYTES: usize = 2 * 1024 * 1024;

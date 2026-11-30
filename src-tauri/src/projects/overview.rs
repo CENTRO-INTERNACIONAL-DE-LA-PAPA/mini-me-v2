@@ -8,11 +8,11 @@ use rusqlite::{Connection, OptionalExtension, params};
 use serde::Serialize;
 use uuid::Uuid;
 
-use crate::comments;
+use crate::documents::comments;
 use crate::error::{AppError, AppResult};
 use crate::library::Library;
+use crate::projects::store::{Project, ProjectState, parse_id};
 use crate::protocol::{AssetRef, Author, AuthorKind, Component};
-use crate::store::{Project, ProjectState, parse_id};
 
 /// Component kinds that can be featured on the Overview.
 const FEATURABLE: [&str; 2] = ["chart", "table"];
