@@ -103,20 +103,6 @@ impl Project {
         locked(&self.inner)
     }
 
-    /// Stored events after `after_seq`, then new ones; queued under the lock, so none is missed.
-    #[cfg(test)]
-    pub fn subscribe(
-        &self,
-        conversation_id: Uuid,
-        after_seq: i64,
-        sink: Box<dyn EventSink>,
-    ) -> AppResult<Uuid> {
-        let mut state = self.lock();
-        state.require_conversation(conversation_id)?;
-        let stored = state.events_after(conversation_id, after_seq)?;
-        state.add_subscription(conversation_id, stored, sink)
-    }
-
     /// The stored Conversation and a subscription from there, read under the lock: none is missed.
     pub fn open(
         &self,
@@ -195,21 +181,6 @@ impl ProjectState {
             params![conversation_id.to_string()],
             |row| row.get(0),
         )?)
-    }
-
-    #[cfg(test)]
-    pub fn events_after(&self, conversation_id: Uuid, after_seq: i64) -> AppResult<Vec<Event>> {
-        let mut stmt = self.conn.prepare(
-            "SELECT body FROM events WHERE conversation_id = ?1 AND seq > ?2 ORDER BY seq",
-        )?;
-        let rows = stmt.query_map(params![conversation_id.to_string(), after_seq], |row| {
-            row.get::<_, String>(0)
-        })?;
-        let mut events = Vec::new();
-        for body in rows {
-            events.push(serde_json::from_str(&body?)?);
-        }
-        Ok(events)
     }
 
     /// Stores the event and its projection in one transaction, and only then queues it.
@@ -300,12 +271,6 @@ impl ProjectState {
         let conversation = parse_id(&conversation, "message")?;
         let status = MessageStatus::parse(&status).ok_or_else(|| unreadable("message"))?;
         Ok(Some((conversation, status)))
-    }
-
-    /// A message with all of its components' data.
-    #[cfg(test)]
-    pub fn load_message(&self, message_id: Uuid) -> AppResult<Option<(Uuid, Message)>> {
-        self.load_message_with(message_id, true)
     }
 
     /// Components' `data` is `null` unless `component_data` is set; `text` is always read.
@@ -985,6 +950,18 @@ pub mod test_support {
             true
         }
     }
+
+    pub fn stored_events(project: &Project, conversation_id: Uuid) -> Vec<Event> {
+        let state = project.lock();
+        let mut stmt = state
+            .conn
+            .prepare("SELECT body FROM events WHERE conversation_id = ?1 ORDER BY seq")
+            .unwrap();
+        stmt.query_map(params![conversation_id.to_string()], |row| row.get::<_, String>(0))
+            .unwrap()
+            .map(|body| serde_json::from_str(&body.unwrap()).unwrap())
+            .collect()
+    }
 }
 
 #[cfg(test)]
@@ -1019,9 +996,7 @@ mod tests {
         let (_dir, project) = temp_project();
         let conversation = conversations::create(&project).unwrap().id;
         let collector = Collector::default();
-        project
-            .subscribe(conversation, 0, Box::new(collector.clone()))
-            .unwrap();
+        project.open(conversation, Box::new(collector.clone())).unwrap();
 
         let mut state = project.lock();
         state.conn.execute_batch("DROP TABLE events").unwrap();
@@ -1031,26 +1006,15 @@ mod tests {
     }
 
     #[test]
-    fn subscribe_replays_after_seq_then_streams() {
+    fn opening_streams_only_new_events() {
         let (_dir, project) = temp_project();
         let conversation = conversations::create(&project).unwrap().id;
         {
             let mut state = project.lock();
-            for _ in 0..4 {
+            for _ in 0..5 {
                 state.persist(conversation, cancel(new_id())).unwrap();
             }
         }
-        let collector = Collector::default();
-        project
-            .subscribe(conversation, 2, Box::new(collector.clone()))
-            .unwrap();
-        project
-            .lock()
-            .persist(conversation, cancel(new_id()))
-            .unwrap();
-
-        let seqs: Vec<i64> = collector.settled(3).iter().map(|e| e.seq).collect();
-        assert_eq!(seqs, vec![3, 4, 5]);
 
         let collector = Collector::default();
         let opened = project.open(conversation, Box::new(collector.clone())).unwrap();
@@ -1075,12 +1039,11 @@ mod tests {
         let (_dir, project) = temp_project();
         let project = Arc::new(project);
         let conversation = conversations::create(&project).unwrap().id;
-        project.lock().persist(conversation, cancel(new_id())).unwrap();
         let collector = Collector::default();
         let sink = Locking(Arc::clone(&project), collector.clone());
-        project.subscribe(conversation, 0, Box::new(sink)).unwrap();
+        project.open(conversation, Box::new(sink)).unwrap();
         project.lock().persist(conversation, cancel(new_id())).unwrap();
-        assert_eq!(collector.settled(2).len(), 2);
+        assert_eq!(collector.settled(1).len(), 1);
     }
 
     #[test]

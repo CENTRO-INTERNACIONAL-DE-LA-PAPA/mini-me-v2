@@ -159,12 +159,6 @@
       "adapters": [
         {
           "id": "echo",
-          "description": "Streams your message back to you, one word at a time.",
-          "input_schema": {
-            "type": "object",
-            "properties": { "text": { "type": "string" } },
-            "required": ["text"]
-          },
           "providers": []
         }
       ]

@@ -652,7 +652,8 @@ mod tests {
     use super::*;
     use crate::link::AdapterInfo;
     use crate::protocol::{EventKind, MessageStatus, TextComponent, new_id};
-    use crate::secrets::NoSecrets;
+    use crate::secrets::test_support::NoSecrets;
+    use crate::store::test_support::stored_events;
     use crate::sidecar::SidecarLog;
     use crate::runs::FrameSink;
     use crate::runs::test_support::Recorder;
@@ -752,24 +753,19 @@ mod tests {
     }
 
     fn fixture() -> Fixture {
-        fixture_with(LibraryStore::builtin())
-    }
-
-    fn fixture_with(library: Arc<LibraryStore>) -> Fixture {
         let (dir, project) = crate::projects::test_support::temp_project();
+        let library = Arc::new(LibraryStore::open(dir.path()));
         let project = Arc::new(project);
         let conversation = conversations::create(&project).unwrap().id;
         let calls = Arc::new(Runs::new(
             Box::new(NoSecrets),
-            Arc::new(SidecarLog::disabled()),
+            Arc::new(SidecarLog::new(dir.path())),
             crate::runs::CANCEL_TIMEOUT,
             Arc::clone(&library),
         ));
         let sink = Arc::new(Recorder::default());
         let adapter = |id: &str| AdapterInfo {
             id: id.into(),
-            description: String::new(),
-            input_schema: json!({}),
             providers: vec!["dummy".into()],
         };
         calls.connect(
@@ -823,12 +819,10 @@ mod tests {
         }
 
         fn events(&self) -> Vec<EventKind> {
-            let events = self
-                .project
-                .lock()
-                .events_after(self.conversation, 0)
-                .unwrap();
-            events.into_iter().map(|e| e.kind).collect()
+            stored_events(&self.project, self.conversation)
+                .into_iter()
+                .map(|e| e.kind)
+                .collect()
         }
 
         fn wait_for(&self, what: &str, found: impl Fn(&[EventKind]) -> bool) -> Vec<EventKind> {

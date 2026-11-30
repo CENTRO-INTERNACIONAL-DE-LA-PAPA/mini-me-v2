@@ -78,19 +78,6 @@ impl LibraryStore {
         Self { path, state: RwLock::new(state) }
     }
 
-    /// The built-in library alone, with a file path that cannot be written.
-    #[cfg(test)]
-    pub fn builtin() -> Arc<Self> {
-        Arc::new(Self {
-            path: PathBuf::new(),
-            state: RwLock::new(State {
-                library: Arc::new(Library::builtin()),
-                skipped: Vec::new(),
-                unreadable: None,
-            }),
-        })
-    }
-
     pub fn current(&self) -> Arc<Library> {
         Arc::clone(&self.read().library)
     }

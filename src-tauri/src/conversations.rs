@@ -884,7 +884,7 @@ mod tests {
 
         recover_interrupted(&project).unwrap();
 
-        let events = project.lock().events_after(conversation, 0).unwrap();
+        let events = crate::store::test_support::stored_events(&project, conversation);
         match &events.last().unwrap().kind {
             EventKind::MessageFailed { message_id, error } => {
                 assert_eq!(*message_id, reply);
@@ -898,7 +898,7 @@ mod tests {
         assert_eq!(err.code, "reply_in_progress");
 
         recover_interrupted(&project).unwrap();
-        let (_, message) = project.lock().load_message(paused.message_id).unwrap().unwrap();
+        let (_, message) = project.lock().load_message_with(paused.message_id, true).unwrap().unwrap();
         assert_eq!(message.status, MessageStatus::Paused);
         assert_eq!(message.components[0].kind, "approval");
         let saved = paused_run(&project, paused.message_id, paused.component_id).unwrap();

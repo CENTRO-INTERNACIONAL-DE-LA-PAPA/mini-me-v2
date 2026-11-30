@@ -21,11 +21,6 @@ impl ProjectPaths {
         })
     }
 
-    #[cfg(test)]
-    pub fn root(&self) -> &Path {
-        &self.root
-    }
-
     pub fn database(&self) -> PathBuf {
         self.root.join("project.sqlite")
     }
@@ -87,7 +82,7 @@ mod tests {
     fn rejects_parent_segments() {
         let (dir, paths) = project();
         let resolved = paths.resolve("assets/abc/file.csv").unwrap();
-        assert!(resolved.starts_with(paths.root()));
+        assert!(resolved.starts_with(&paths.root));
 
         let err = paths.resolve("assets/../../outside.txt").unwrap_err();
         assert_eq!(err.code, "confinement");
@@ -98,7 +93,7 @@ mod tests {
 
         let outside = dir.path().join("outside");
         std::fs::create_dir(&outside).unwrap();
-        let link = paths.root().join("escape");
+        let link = paths.root.join("escape");
         #[cfg(unix)]
         let created = std::os::unix::fs::symlink(&outside, &link);
         #[cfg(windows)]

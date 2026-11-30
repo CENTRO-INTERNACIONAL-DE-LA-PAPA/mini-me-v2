@@ -153,8 +153,6 @@ An adapter is a Python class in `sidecar/src/mini_me_sidecar/adapters/`:
 class FindPapers(Adapter):
     info = AdapterInfo(
         id="asta-paper-finder",            # what a Trait's "adapter" names
-        description="Finds papers on a topic with Ai2's Paper Finder.",
-        input_schema=TEXT_INPUT,           # JSON Schema of `input`
         providers=("ai2",),                # the only secrets it may ask for
     )
 

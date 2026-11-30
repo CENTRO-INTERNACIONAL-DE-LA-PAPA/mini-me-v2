@@ -1,13 +1,13 @@
 import asyncio
 from typing import Any
 
-from mini_me_sidecar.adapters.base import TEXT_INPUT, Adapter, AdapterInfo
+from mini_me_sidecar.adapters.base import Adapter, AdapterInfo
 from mini_me_sidecar.context import CallContext, Requests
 from mini_me_sidecar.runs import Runs
 
 
 class UntilCancelled(Adapter):
-    info = AdapterInfo(id="wait", description="", input_schema=TEXT_INPUT)
+    info = AdapterInfo(id="wait")
 
     def __init__(self) -> None:
         self.started = asyncio.Event()

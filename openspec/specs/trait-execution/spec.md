@@ -12,15 +12,13 @@ Rust core while it runs.
 ### Requirement: Trait discovery
 After the handshake the Rust core SHALL send `adapters.list` (empty payload) and the sidecar
 SHALL answer with `adapters` whose payload is `{ adapters: [AdapterInfo] }`. Each
-`AdapterInfo` SHALL have `id` (stable kebab-case string), `description`, `input_schema` (a
-JSON Schema object) and `providers` (list of provider IDs it may request secrets for,
-possibly empty). The Traits themselves are defined in the Rust core's Trait library; each
+`AdapterInfo` SHALL have `id` (stable kebab-case string) and `providers` (list of provider
+IDs it may request secrets for, possibly empty). The Traits themselves are defined in the Rust core's Trait library; each
 names the adapter that runs it.
 
 #### Scenario: Echo is discovered
 - **WHEN** the sidecar becomes ready
-- **THEN** the core knows an adapter with `id` `echo`, an `input_schema` and an empty
-  `providers` list
+- **THEN** the core knows an adapter with `id` `echo` and an empty `providers` list
 
 #### Scenario: Trait IDs are unique
 - **WHEN** the sidecar's adapters are listed

@@ -106,8 +106,9 @@ it at their next check, and Settings → About shows its name; Mini-Me never see
   `0.8.1-canary.2`.
 - **Failures** are handled as for a release, below.
 
-`canary.yml` and `release.yml` have the same jobs and steps in the same order. A change to the
-pinned actions, the Linux packages or the bundle list is made in both.
+`canary.yml` and `release.yml` share their platform builds through
+[`build.yml`](../.github/workflows/build.yml), so the pinned actions, the Linux packages and the
+bundle list are set once there.
 
 ## Cutting a release
 

@@ -15,7 +15,7 @@ from langchain_core.messages import (
 )
 
 from mini_me_sidecar import debug
-from mini_me_sidecar.adapters.base import TEXT_INPUT, Adapter, AdapterInfo, require_model
+from mini_me_sidecar.adapters.base import Adapter, AdapterInfo, require_model
 from mini_me_sidecar.adapters.providers import (
     PROVIDER_NAMES,
     chat_model,
@@ -85,8 +85,6 @@ MAX_LISTED = 50
 class Prompt(Adapter):
     info = AdapterInfo(
         id="prompt",
-        description="Answers with an AI model, following the Trait's instructions.",
-        input_schema=TEXT_INPUT,
         providers=tuple(PROVIDER_NAMES),
     )
 
