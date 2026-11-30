@@ -20,9 +20,10 @@ from mini_me_sidecar.adapters.providers import (
     PROVIDER_NAMES,
     chat_model,
     filtered,
+    log_error,
     provider_error,
 )
-from mini_me_sidecar.context import CallContext, Model, TraitError
+from mini_me_sidecar.context import CallContext, Model, Secret, TraitError
 from mini_me_sidecar.routing import mini_me_text
 from mini_me_sidecar.tools import DEFAULT_TOOLS, MODEL_TOOL_NAMES
 from mini_me_sidecar.workflow.model import earlier_outputs_text
@@ -120,7 +121,7 @@ class Prompt(Adapter):
         offered = {n: MODEL_TOOLS[n] for n in names if n in MODEL_TOOLS}
         chat = chat_model(model, key.reveal()).bind_tools([t.schema() for t in offered.values()])
 
-        await _converse(ctx, chat, messages, model, offered)
+        await _converse(ctx, chat, messages, model, offered, key)
 
 
 async def _converse(
@@ -129,6 +130,7 @@ async def _converse(
     messages: list[BaseMessage],
     model: Model,
     offered: dict[str, Any],
+    key: Secret,
 ) -> None:
     """Asks until the model answers without tools, running its calls for `MAX_TOOL_ROUNDS`."""
     tool_rounds = 0
@@ -138,7 +140,7 @@ async def _converse(
         last = tool_rounds >= MAX_TOOL_ROUNDS
         if last:
             messages.append(HumanMessage(LAST_ROUND))
-        reply = await _answer(ctx, chat, messages, model, separate=wrote)
+        reply = await _answer(ctx, chat, messages, model, key, separate=wrote)
         if reply is None:
             return
         said = bool(str(reply.text))
@@ -203,6 +205,7 @@ async def _answer(
     chat: Any,
     messages: list[BaseMessage],
     model: Model,
+    key: Secret,
     separate: bool = False,
 ) -> AIMessage | None:
     """One round: streams text into the call and returns the whole message, or None if cancelled.
@@ -227,6 +230,7 @@ async def _answer(
         except TraitError:
             raise
         except Exception as error:
+            log_error(error, model, key.reveal())
             raise provider_error(error, model) from None
         if wrote and filtered(ending):
             print(f"[prompt] {name} stopped an answer: {ending}", file=sys.stderr, flush=True)
