@@ -14,6 +14,7 @@ from mini_me_sidecar.adapters.providers import (
     chat_model,
     filtered,
     provider_error,
+    stream,
 )
 from mini_me_sidecar.context import Model, Requests, TraitError
 from mini_me_sidecar.link import Link, RequestTasks
@@ -82,19 +83,18 @@ class Documents:
         key = await self._requests.send(draft_id, "secret.get", {"provider": model.provider})
         chat = chat_model(model, key["value"])
         messages = [SystemMessage(draft_prompt()), HumanMessage(f"Title: {title}\n\n{material}")]
-        wrote = False
-        async for chunk in chat.astream(messages):
-            metadata = getattr(chunk, "response_metadata", None) or {}
-            if filtered(metadata):
-                raise TraitError(
-                    "provider_refused",
-                    f"{model.model} stopped the draft: {PROVIDER_NAMES[model.provider]}'s content "
-                    "filter stopped it. Choose another model in Settings.",
-                )
-            if text := str(chunk.text):
-                self._link.send({"type": "draft.delta", "draft_id": draft_id, "text": text})
-                wrote = True
-        if not wrote:
+
+        def write(text: str) -> None:
+            self._link.send({"type": "draft.delta", "draft_id": draft_id, "text": text})
+
+        streamed = await stream(chat, messages, write)
+        if filtered(streamed.ending):
+            raise TraitError(
+                "provider_refused",
+                f"{model.model} stopped the draft: {PROVIDER_NAMES[model.provider]}'s content "
+                "filter stopped it. Choose another model in Settings.",
+            )
+        if not streamed.wrote:
             raise TraitError(
                 "provider_empty",
                 f"{PROVIDER_NAMES[model.provider]} sent an empty draft. Try again, or choose "
