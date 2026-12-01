@@ -1,0 +1,209 @@
+import { Hint } from "../shell/Hint";
+import { PageTitle, SheetSection } from "../shell/Sheet";
+
+import { Button } from "@/components/ui/button";
+
+import { Input } from "@/components/ui/input";
+
+import { RefreshCwIcon } from "lucide-react";
+import { useState, type FormEvent } from "react";
+
+import { api, errorMessage } from "../../api";
+import { useLoad } from "../../hooks/useLoad";
+
+import type { QuartoStatus } from "../../protocol/types";
+
+import { recheckQuarto, showQuarto, useQuarto } from "../../hooks/useQuarto";
+import { refreshUserProfile, useUserProfile } from "../../hooks/useUserProfile";
+
+import { SettingRow, SwitchRow } from "./SettingRows";
+
+export function GeneralPage() {
+  return (
+    <>
+      <PageTitle className="mb-7" title="General" description="About you, and how Home looks." />
+      <SheetSection className="mt-7 first:mt-0"
+        title="You"
+        description="What Mini-Me knows about you. It stays on this computer and is not sent to AI models."
+      >
+        <NameRow />
+      </SheetSection>
+      <SheetSection className="mt-7 first:mt-0" title="Home">
+        <HomeMiniMesRow />
+      </SheetSection>
+      <SheetSection className="mt-7 first:mt-0"
+        title="Documents"
+        description="Documents are edited and rendered with the Quarto installed on this computer."
+      >
+        <QuartoRow />
+      </SheetSection>
+    </>
+  );
+}
+
+/** What Settings says about the user's Quarto. */
+function quartoSummary(status: QuartoStatus): string {
+  switch (status.state) {
+    case "found":
+      return `Quarto ${status.version} is installed at ${status.path}.`;
+    case "too_old":
+      return `Quarto ${status.version} at ${status.path} is too old; version ${status.minimum} or later is needed.`;
+    case "broken":
+      return `Quarto could not be run at ${status.path}.`;
+    case "missing":
+      return "Quarto was not found. Install it from quarto.org to edit documents, or set where it is.";
+  }
+}
+
+function QuartoRow() {
+  const status = useQuarto();
+  if (!status) return null;
+  // Keyed by the chosen location so the field starts from it again after each change.
+  return <QuartoForm key={status.chosen ? (status.path ?? "") : ""} status={status} />;
+}
+
+function QuartoForm({ status }: { status: QuartoStatus }) {
+  const chosen = status.chosen ? (status.path ?? "") : "";
+  const [path, setPath] = useState(chosen);
+  const [error, setError] = useState<string | null>(null);
+
+  async function change(next: string | null) {
+    try {
+      showQuarto(await api.setQuartoPath(next));
+      setError(null);
+    } catch (e) {
+      setError(errorMessage(e));
+    }
+  }
+
+  return (
+    <form
+      onSubmit={(event) => {
+        event.preventDefault();
+        void change(path);
+      }}
+    >
+      <SettingRow
+        label="Quarto"
+        htmlFor="quarto-path"
+        description={quartoSummary(status)}
+        error={error}
+      >
+        <Input
+          id="quarto-path"
+          className="w-56"
+          value={path}
+          onChange={(e) => {
+            setPath(e.target.value);
+            setError(null);
+          }}
+          placeholder="Where Quarto is"
+        />
+        <Button type="submit" disabled={path.trim() === chosen}>
+          Save
+        </Button>
+        {status.chosen && (
+          <Button type="button" variant="secondary" onClick={() => void change(null)}>
+            Clear
+          </Button>
+        )}
+        <Hint label="Check again">
+          <Button
+            type="button"
+            variant="secondary"
+            size="icon"
+            aria-label="Check again"
+            onClick={recheckQuarto}
+          >
+            <RefreshCwIcon />
+          </Button>
+        </Hint>
+      </SettingRow>
+    </form>
+  );
+}
+
+function NameRow() {
+  const profile = useUserProfile();
+  if (!profile) return null;
+  // Keyed by the saved name so the field starts from it again after each save.
+  return (
+    <NameForm
+      key={profile.name ?? ""}
+      saved={profile.name ?? ""}
+      unreadable={profile.unreadable}
+    />
+  );
+}
+
+function NameForm({ saved, unreadable }: { saved: string; unreadable: string | null }) {
+  const [name, setName] = useState(saved);
+  const [status, setStatus] = useState<string | null>(null);
+
+  async function save(event: FormEvent) {
+    event.preventDefault();
+    try {
+      refreshUserProfile(await api.saveUserName(name));
+    } catch (e) {
+      setStatus(errorMessage(e));
+    }
+  }
+
+  return (
+    <form onSubmit={save}>
+      <SettingRow
+        label="Your name"
+        htmlFor="user-name"
+        description="Shown in Home's greeting and on your files. Leave it empty to show no name."
+        error={
+          unreadable ? (
+            <>
+              user-profile.json in the app's config folder could not be read ({unreadable}), so it
+              is left unchanged. Fix or remove it, then restart Mini-Me.
+            </>
+          ) : (
+            status
+          )
+        }
+      >
+        <Input
+          id="user-name"
+          className="w-56"
+          value={name}
+          onChange={(e) => {
+            setName(e.target.value);
+            setStatus(null);
+          }}
+          placeholder="Your name"
+          disabled={unreadable !== null}
+        />
+        <Button type="submit" disabled={unreadable !== null || name.trim() === saved}>
+          Save
+        </Button>
+      </SettingRow>
+    </form>
+  );
+}
+
+function HomeMiniMesRow() {
+  const {
+    value: show,
+    setValue: setShow,
+    error,
+  } = useLoad(() => api.getHomeSettings().then((home) => home.show_mini_mes), []);
+
+  return (
+    <SwitchRow
+      id="home-mini-mes"
+      label="Show Mini-Mes on Home"
+      description="Every Mini-Me drops onto Home when it opens, and you can grab and throw them."
+      checked={show ?? false}
+      disabled={show === undefined}
+      error={error}
+      onChange={async (checked) => {
+        await api.setShowHomeMiniMes(checked);
+        setShow(checked);
+      }}
+    />
+  );
+}
