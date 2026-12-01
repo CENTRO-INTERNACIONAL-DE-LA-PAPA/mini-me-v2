@@ -4,7 +4,7 @@ import sys
 from abc import ABC, abstractmethod
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
-from typing import Any, ClassVar
+from typing import Any
 
 from mini_me_sidecar.context import CallContext, Model, TraitError
 from mini_me_sidecar.tools.base import ToolError
@@ -29,7 +29,7 @@ class AdapterInfo:
 
 
 class Adapter(ABC):
-    info: ClassVar[AdapterInfo]
+    info: AdapterInfo
 
     @abstractmethod
     async def run(self, ctx: CallContext, input: dict[str, Any]) -> None:

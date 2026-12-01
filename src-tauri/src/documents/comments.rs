@@ -163,27 +163,7 @@ pub fn delete(project: &Project, conversation_id: Uuid) -> AppResult<()> {
     if thread_of(&state, conversation_id)?.is_none() {
         return Err(AppError::not_found("Comment thread not found"));
     }
-    let messages = "SELECT id FROM messages WHERE conversation_id = ?1";
-    let tx = state.conn.unchecked_transaction()?;
-    for statement in [
-        format!(
-            "UPDATE overview SET featured_component = NULL WHERE featured_component IN \
-             (SELECT id FROM components WHERE message_id IN ({messages}))"
-        ),
-        format!("DELETE FROM paused_runs WHERE message_id IN ({messages})"),
-        format!("DELETE FROM reactions WHERE message_id IN ({messages})"),
-        format!("DELETE FROM message_steps WHERE message_id IN ({messages})"),
-        format!("DELETE FROM components WHERE message_id IN ({messages})"),
-        "DELETE FROM debug_records WHERE conversation_id = ?1".to_string(),
-        "DELETE FROM messages WHERE conversation_id = ?1".to_string(),
-        "DELETE FROM events WHERE conversation_id = ?1".to_string(),
-        "DELETE FROM comment_threads WHERE conversation_id = ?1".to_string(),
-        "DELETE FROM conversations WHERE id = ?1".to_string(),
-    ] {
-        tx.execute(&statement, params![conversation_id.to_string()])?;
-    }
-    tx.commit()?;
-    Ok(())
+    conversations::delete_rows(&state, conversation_id)
 }
 
 /// In the order of their passages.
