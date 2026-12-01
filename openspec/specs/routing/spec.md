@@ -33,8 +33,9 @@ message, from the answering Mini-Me. A reaction SHALL NOT replace the reply.
 For each user message, the Rust core SHALL ask the sidecar for one routing decision before
 the reply starts. The sidecar SHALL send one request to Typesafe's Jev (model `jev-latest`)
 with the message as the state and these Choice questions:
-- `mini_me`: only when the message mentions no Mini-Me; one option per Mini-Me, keyed by
-  its ID and described by its name, its description and the names of its Traits;
+- `mini_me`: only when the message mentions no Mini-Me; one option per Mini-Me the library
+  offers, keyed by its ID and described by its name, its description and the names of its
+  Traits;
 - `reaction`: options `none`, `👍`, `🎉`, `💛`, `😄`, `😡`, `😢`, `🥔`, `🤔`, `😮`, `💪`,
   `🌱`, `😅`, `🙏`, `☕`, `🧪`, `🌧️`, each described by when it fits;
 - `needs_context`: options `yes`, `no`;
@@ -47,7 +48,8 @@ with the message as the state and these Choice questions:
   source file's name, plus `none`;
 - `tools`: one option per tool with a form for models except hand-off, keyed by the tool's
   name and described by the description its model reads, plus `none`;
-- `next_mini_me`: one option per Mini-Me, keyed and described as in `mini_me`, plus `none`,
+- `next_mini_me`: one option per Mini-Me the library offers, keyed and described as in
+  `mini_me`, plus `none`,
   asking, when the message asks for more than one thing, which Mini-Me should handle what is
   asked after the first thing.
 
@@ -367,8 +369,9 @@ was stopped SHALL start nothing.
 - **THEN** no other reply starts
 
 ### Requirement: The Mini-Me list is passed on
-Every run SHALL carry `context.mini_mes`, `[{ id, name, description, traits }]`, every Mini-Me
-of the library with the names of its Traits, passed to each of its Trait calls.
+Every run SHALL carry `context.mini_mes`, `[{ id, name, description, traits }]`, every
+Mini-Me of the library except those hidden by a feature flag, with the names of its Traits,
+passed to each of its Trait calls.
 
 #### Scenario: Any reply
 - **WHEN** a reply's run starts

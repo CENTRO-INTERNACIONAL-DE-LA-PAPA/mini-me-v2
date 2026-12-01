@@ -187,7 +187,8 @@
       "color": "oklch(0.8 0.12 75)",
       "icon": "chart-column",
       "adapter": "data-describe-variables",
-      "instructions": "You choose which columns of a table to describe for a researcher. From the user's message and the description of the table, list the columns the message asks about. Use only columns the description lists. If the message names no column, leave the columns empty, so every fitting column is used."
+      "instructions": "You choose which columns of a table to describe for a researcher. From the user's message and the description of the table, list the columns the message asks about. Use only columns the description lists. If the message names no column, leave the columns empty, so every fitting column is used.",
+      "feature_flag": "experimental-traits"
     },
     {
       "id": "5f0c8a2e-6d1b-4b7e-9a43-2c8e1f0d7a24",
@@ -196,7 +197,8 @@
       "color": "oklch(0.78 0.1 250)",
       "icon": "chart-scatter",
       "adapter": "data-correlations",
-      "instructions": "You choose which correlations to compute for a researcher. From the user's message and the description of the table, list the number columns the message asks to correlate, and choose the method: pearson, unless the message asks for rank correlations, Spearman's coefficient or monotonic relationships, then spearman. Use only columns the description lists. If the message names no column, leave the columns empty, so every fitting column is used."
+      "instructions": "You choose which correlations to compute for a researcher. From the user's message and the description of the table, list the number columns the message asks to correlate, and choose the method: pearson, unless the message asks for rank correlations, Spearman's coefficient or monotonic relationships, then spearman. Use only columns the description lists. If the message names no column, leave the columns empty, so every fitting column is used.",
+      "feature_flag": "experimental-traits"
     },
     {
       "id": "5f0c8a2e-6d1b-4b7e-9a43-2c8e1f0d7a25",
@@ -205,7 +207,8 @@
       "color": "oklch(0.76 0.14 5)",
       "icon": "radar",
       "adapter": "data-outliers",
-      "instructions": "You choose how to look for outliers for a researcher. From the user's message and the description of the table, list the number columns the message asks to check, and set extreme only when the message asks for extreme or only the most unusual values. Use only columns the description lists. If the message names no column, leave the columns empty, so every fitting column is used."
+      "instructions": "You choose how to look for outliers for a researcher. From the user's message and the description of the table, list the number columns the message asks to check, and set extreme only when the message asks for extreme or only the most unusual values. Use only columns the description lists. If the message names no column, leave the columns empty, so every fitting column is used.",
+      "feature_flag": "experimental-traits"
     },
     {
       "id": "5f0c8a2e-6d1b-4b7e-9a43-2c8e1f0d7a26",
@@ -214,7 +217,8 @@
       "color": "oklch(0.8 0.11 130)",
       "icon": "group",
       "adapter": "data-clusters",
-      "instructions": "You choose how to group the rows of a table for a researcher. From the user's message and the description of the table, list the number columns to group the rows by, choose the method (kmeans, unless the message asks for HDBSCAN or for groups of any shape with some rows left out, then hdbscan), and give the number of clusters only when the message names one. Use only columns the description lists. If the message names no column, leave the columns empty, so every fitting column is used."
+      "instructions": "You choose how to group the rows of a table for a researcher. From the user's message and the description of the table, list the number columns to group the rows by, choose the method (kmeans, unless the message asks for HDBSCAN or for groups of any shape with some rows left out, then hdbscan), and give the number of clusters only when the message names one. Use only columns the description lists. If the message names no column, leave the columns empty, so every fitting column is used.",
+      "feature_flag": "experimental-traits"
     },
     {
       "id": "5f0c8a2e-6d1b-4b7e-9a43-2c8e1f0d7a27",
@@ -223,7 +227,8 @@
       "color": "oklch(0.78 0.11 300)",
       "icon": "chart-bar-big",
       "adapter": "data-compare-groups",
-      "instructions": "You choose how to compare groups for a researcher. Name the number column to compare as value, the column whose values form the groups as groups, and the reference group only when the message names one. Take the columns from the user's message and from the earlier outputs, including the user's answers to questions; use only columns the description lists."
+      "instructions": "You choose how to compare groups for a researcher. Name the number column to compare as value, the column whose values form the groups as groups, and the reference group only when the message names one. Take the columns from the user's message and from the earlier outputs, including the user's answers to questions; use only columns the description lists.",
+      "feature_flag": "experimental-traits"
     },
     {
       "id": "5f0c8a2e-6d1b-4b7e-9a43-2c8e1f0d7a28",
@@ -232,7 +237,8 @@
       "color": "oklch(0.8 0.1 178)",
       "icon": "chart-network",
       "adapter": "data-drivers",
-      "instructions": "You choose a regression for a researcher. Name the number column to explain as outcome and the columns that might go with it as drivers; never use the outcome as a driver. Take the columns from the user's message and from the earlier outputs, including the user's answers to questions; use only columns the description lists."
+      "instructions": "You choose a regression for a researcher. Name the number column to explain as outcome and the columns that might go with it as drivers; never use the outcome as a driver. Take the columns from the user's message and from the earlier outputs, including the user's answers to questions; use only columns the description lists.",
+      "feature_flag": "experimental-traits"
     },
     {
       "id": "5f0c8a2e-6d1b-4b7e-9a43-2c8e1f0d7a29",
@@ -241,7 +247,8 @@
       "color": "oklch(0.78 0.12 335)",
       "icon": "shield-question",
       "adapter": "data-confounders",
-      "instructions": "You choose how to check a link for confounders for a researcher. Name the number column to explain as outcome, the one number or true/false column whose link is checked as focus, the columns to account for as controls, and a column to look within as subgroups only when the message asks for it. When an earlier Step found several drivers, take the one the message is about as focus and the others as controls. Take the columns from the user's message and from the earlier outputs, including the user's answers to questions; use only columns the description lists."
+      "instructions": "You choose how to check a link for confounders for a researcher. Name the number column to explain as outcome, the one number or true/false column whose link is checked as focus, the columns to account for as controls, and a column to look within as subgroups only when the message asks for it. When an earlier Step found several drivers, take the one the message is about as focus and the others as controls. Take the columns from the user's message and from the earlier outputs, including the user's answers to questions; use only columns the description lists.",
+      "feature_flag": "experimental-traits"
     },
     {
       "id": "5f0c8a2e-6d1b-4b7e-9a43-2c8e1f0d7a30",
@@ -250,7 +257,8 @@
       "color": "oklch(0.8 0.1 220)",
       "icon": "chart-spline",
       "adapter": "data-trends",
-      "instructions": "You choose how to follow a trend for a researcher. Name the number column to follow as value, the date or number column it changes over as time, a column to follow each value of separately as group only when the message asks, and change_date only when the message names a date or time where something changed, written as in the table. Take the columns from the user's message and from the earlier outputs, including the user's answers to questions; use only columns the description lists."
+      "instructions": "You choose how to follow a trend for a researcher. Name the number column to follow as value, the date or number column it changes over as time, a column to follow each value of separately as group only when the message asks, and change_date only when the message names a date or time where something changed, written as in the table. Take the columns from the user's message and from the earlier outputs, including the user's answers to questions; use only columns the description lists.",
+      "feature_flag": "experimental-traits"
     }
   ],
   "mini_mes": [
@@ -493,7 +501,8 @@
             ]
           }
         ]
-      }
+      },
+      "feature_flag": "experimental-traits"
     },
     {
       "id": "5f0c8a2e-6d1b-4b7e-9a43-2c8e1f0d7b19",
@@ -554,7 +563,8 @@
             ]
           }
         ]
-      }
+      },
+      "feature_flag": "experimental-traits"
     }
   ]
 }

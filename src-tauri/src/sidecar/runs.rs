@@ -260,6 +260,10 @@ impl Runs {
         *locked(&self.features) = ids;
     }
 
+    pub fn active_flag_ids(&self) -> HashSet<String> {
+        locked(&self.features).iter().cloned().collect()
+    }
+
     /// Fails with the gate's error when document work is not possible.
     fn document_allowed(&self) -> AppResult<()> {
         (self.document_gate)()
@@ -443,7 +447,7 @@ impl Runs {
                 component: spec.component.clone(),
                 tools: spec.tools.clone(),
                 hand_off: spec.hand_off.clone(),
-                mini_mes: RouteMiniMe::all(&self.library.current()),
+                mini_mes: RouteMiniMe::all(&self.library.current(), &self.active_flag_ids()),
                 document: comments::run_document(&project, conversation_id).ok().flatten(),
                 debug: *locked(&self.debug),
             },
@@ -815,6 +819,7 @@ pub mod test_support {
             icon: None,
             adapter: adapter.to_string(),
             instructions: None,
+            feature_flag: None,
         };
         let step = Step {
             id: STEP.to_string(),

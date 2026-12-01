@@ -1,18 +1,20 @@
-//! Feature flags: features a release carries switched off, each turned on by its own key.
+//! Feature flags: features a release carries switched off, each turned on by its own ID.
 
 use serde::Serialize;
 
 pub struct Feature {
-    /// Stable across versions: a new ID counts as a new flag, whose key testers enter again.
+    /// Stable across versions: a new ID counts as a new flag, whose ID testers enter again.
     pub id: &'static str,
     pub name: &'static str,
     pub description: &'static str,
-    /// What a tester enters in Settings to turn the flag on.
-    pub key: &'static str,
 }
 
 /// The feature flags this release carries; docs/feature-flags.md explains adding one.
-pub const FEATURES: &[Feature] = &[];
+pub const FEATURES: &[Feature] = &[Feature {
+    id: "experimental-traits",
+    name: "Experimental Traits",
+    description: "The experimental data analytics Mini-Mes and their Traits.",
+}];
 
 /// A flag as the UI shows it.
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -32,15 +34,15 @@ impl From<&Feature> for FeatureFlag {
     }
 }
 
-/// The flag that `key` turns on, ignoring spaces around the key.
-pub fn matching<'a>(features: &'a [Feature], key: &str) -> Option<&'a Feature> {
-    let key = key.trim();
+/// The flag whose ID was entered, ignoring spaces around it.
+pub fn matching<'a>(features: &'a [Feature], id: &str) -> Option<&'a Feature> {
+    let id = id.trim();
     features
         .iter()
-        .find(|feature| !key.is_empty() && feature.key == key)
+        .find(|feature| !id.is_empty() && feature.id == id)
 }
 
-/// The flags that are on, in list order. In Mini-Me a flag is on once its key was entered
+/// The flags that are on, in list order. In Mini-Me a flag is on once its ID was entered
 /// (`unlocked`); in Mini-Me Canary it is on until it is turned off (`locked`). IDs of flags not in
 /// `features` are ignored.
 pub fn active<'a>(

@@ -42,10 +42,10 @@ pub struct Settings {
     /// shows What's new on the next launch.
     #[serde(default)]
     pub last_seen_version: Option<String>,
-    /// The feature flags whose key was entered, which are on in Mini-Me.
+    /// The feature flags whose ID was entered, which are on in Mini-Me.
     #[serde(default)]
     pub unlocked_features: Vec<String>,
-    /// The feature flags turned off, which stay off in Mini-Me Canary until their key is entered.
+    /// The feature flags turned off, which stay off in Mini-Me Canary until their ID is entered.
     #[serde(default)]
     pub locked_features: Vec<String>,
 }
@@ -241,7 +241,7 @@ impl Settings {
         features::active(FEATURES, &self.unlocked_features, &self.locked_features, is_canary)
     }
 
-    /// Records the flag `id` as on, as entering its key does.
+    /// Records the flag `id` as on, as entering its ID does.
     pub fn unlock_feature(&mut self, id: &str) {
         self.locked_features.retain(|locked| locked != id);
         if !self.unlocked_features.iter().any(|unlocked| unlocked == id) {
@@ -249,7 +249,7 @@ impl Settings {
         }
     }
 
-    /// Records the flag `id` as off, so only its key turns it on again.
+    /// Records the flag `id` as off, so only its ID turns it on again.
     pub fn lock_feature(&mut self, id: &str) {
         self.unlocked_features.retain(|unlocked| unlocked != id);
         if !self.locked_features.iter().any(|locked| locked == id) {

@@ -269,7 +269,8 @@ impl Routing {
             tools: !in_thread,
         });
         let state = state(request, recent(seen_before(&messages, request), library));
-        let mini_mes = RouteMiniMe::all(library);
+        let on = calls.active_flag_ids();
+        let mini_mes = RouteMiniMe::all(library, &on);
         let Routed { answers: routed, asked } =
             calls.route(state, mini_mes, files.clone(), components.clone(), ask, settings.timeout);
         if let Some(record) = jev_record(&routed, asked, settings) {

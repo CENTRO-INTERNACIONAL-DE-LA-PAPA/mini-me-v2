@@ -1,5 +1,9 @@
 # Mini-Me 0.8.2
 
+## New
+
+- Exploratory Data Analysis and Diagnostic Analytics, with their eight Traits, now ship behind the Experimental Traits feature flag.
+
 ## Improved
 
 - The Traits and Workflow tabs now show a short hint on hover, explaining what they contain.

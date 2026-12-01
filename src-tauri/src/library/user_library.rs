@@ -101,6 +101,7 @@ impl LibraryStore {
             icon: draft.icon,
             adapter: PROMPT_ADAPTER.to_string(),
             instructions: Some(draft.instructions),
+            feature_flag: None,
         };
         let entry = saved.clone();
         self.edit(move |library| {
@@ -280,7 +281,10 @@ fn write(path: &Path, library: &Library, skipped: &[Skipped]) -> AppResult<()> {
 
 #[cfg(test)]
 mod tests {
+    use std::collections::HashSet;
+
     use super::*;
+    use crate::app::features::FEATURES;
     use crate::library::{Step, StepKind, Workflow};
 
     const SKEPTIC: &str = "5f0c8a2e-6d1b-4b7e-9a43-2c8e1f0d7b07";
@@ -315,7 +319,12 @@ mod tests {
     }
 
     fn names(library: &Library) -> Vec<String> {
-        library.summaries().into_iter().map(|m| m.name).collect()
+        let on: HashSet<String> = FEATURES.iter().map(|f| f.id.to_string()).collect();
+        library
+            .summaries(&on)
+            .into_iter()
+            .map(|m| m.name)
+            .collect()
     }
 
     #[test]
@@ -332,6 +341,7 @@ mod tests {
             icon: None,
             adapter: "prompt".into(),
             instructions: Some(" ".into()),
+            feature_flag: None,
         })
         .unwrap();
         let mut runs_chart = mini_me(&library, "Charter", &[plan]);

@@ -15,7 +15,8 @@ The Rust core SHALL hold a shared Trait library. Each Trait definition SHALL hav
   describes for Trait icons;
 - optionally an `icon`: the name of one of the UI's Trait icons;
 - the `adapter` that runs it;
-- its `instructions` (text, or none for adapters that take none).
+- its `instructions` (text, or none for adapters that take none);
+- optionally a `feature_flag`: the ID of a feature flag that hides the Trait while it is off.
 
 A definition lists no tools and no Interactive Component kinds: a prompt-based Trait's model is
 offered every tool, and an adapter that runs fixed code uses the tools its code calls.
@@ -76,7 +77,9 @@ Each Mini-Me SHALL have:
   optionally an `accessory` and a `held` item, each the id of one of the UI's avatar part
   files for that layer;
 - a `group`, one of `thinking`, `literature` and `data`, which the `@` list shows it under;
-- exactly one Workflow, a list of Steps as Workflows define them.
+- exactly one Workflow, a list of Steps as Workflows define them;
+- optionally a `feature_flag`: the ID of a feature flag that hides the Mini-Me while it is
+  off.
 
 A Mini-Me's Traits are the Traits its Trait Steps reference. The predefined Mini-Mes are
 built-in and read-only. User-made Mini-Mes are created, edited and deleted as the Library
@@ -162,13 +165,20 @@ Mini-Me SHALL ship with eighteen Mini-Mes:
   groups, finds what goes with an outcome and checks for confounders, or follows a trend over
   time"; the Workflow described by the Diagnostic Analytics requirement below.
 
+Exploratory Data Analysis and Diagnostic Analytics are gated behind the experimental-traits
+feature flag, and so are the eight Traits only they use: *Describe Variables*, *Find
+Correlations*, *Detect Outliers*, *Find Clusters*, *Compare Groups*, *Find Drivers*, *Check
+Confounders* and *Analyze Trends*. *Plot* and *Profile Data* are not gated, because the
+stable Plotter and Profiler share them.
+
 Their colours follow DESIGN.md's Mini-Me colour family, and no two share a colour.
 
 #### Scenario: Mini-Mes available
 - **WHEN** the user types `@` in the composer
 - **THEN** Scribe, Assistant, Researcher, Theorist, Explorer, Skeptic, Planner, Inquirer,
-  Experimenter, Profiler, Validator, Curator, Linker, Plotter, CIP's Archivist, Investigator,
-  Exploratory Data Analysis and Diagnostic Analytics are offered
+  Experimenter, Profiler, Validator, Curator, Linker, Plotter, CIP's Archivist and
+  Investigator are offered, with Exploratory Data Analysis and Diagnostic Analytics only
+  while the experimental-traits flag is on
 
 #### Scenario: General question
 - **WHEN** the user sends "@Assistant what is late blight?"
@@ -349,8 +359,9 @@ Analysis and Diagnostic Analytics.
 
 #### Scenario: Data Mini-Mes
 - **WHEN** the user types "@" alone
-- **THEN** Profiler, Validator, Curator, Linker, Plotter, CIP's Archivist, Exploratory Data
-  Analysis and Diagnostic Analytics are listed under Data
+- **THEN** Profiler, Validator, Curator, Linker, Plotter and CIP's Archivist are listed
+  under Data, with Exploratory Data Analysis and Diagnostic Analytics only while the
+  experimental-traits flag is on
 
 ### Requirement: Exploratory Data Analysis explores a table in Steps
 The Exploratory Data Analysis Mini-Me's Workflow SHALL run *Profile Data*, *Describe
@@ -411,3 +422,26 @@ Confounders*, *Analyze Trends* and *Plot* Steps, SHALL have `show_results` set.
 #### Scenario: An exploration's charts under the summary
 - **WHEN** an Exploratory Data Analysis run ends
 - **THEN** the reply shows the summary, then the tables and charts of the Steps that ran
+
+### Requirement: A feature flag can hide a library entry
+A built-in Mini-Me or Trait definition MAY name a feature flag by its ID. While that flag is
+off, the entry is not in the `@` list, not in the Library view, and not offered to Jev, to
+hand-off, or in a run's Mini-Me list. While the flag is on, the entry is listed and offered
+as any other entry. A user-made Mini-Me whose Workflow references a Trait hidden by a flag
+SHALL itself not be in the `@` list and not be offered to routing while the flag is off, and
+SHALL return when the flag is on.
+
+#### Scenario: The experimental Mini-Mes, flag off
+- **WHEN** the experimental-traits flag is off and the user types `@`
+- **THEN** the list offers no Exploratory Data Analysis and no Diagnostic Analytics
+
+#### Scenario: The experimental Mini-Mes, flag on
+- **WHEN** the tester turns experimental-traits on
+- **THEN** Exploratory Data Analysis and Diagnostic Analytics are in the `@` list, offered
+  to routing, and in the Library view, without a restart
+
+#### Scenario: User-made Mini-Me over a hidden Trait
+- **WHEN** the user has saved a Mini-Me whose Workflow runs *Find Correlations*, and
+  experimental-traits is off
+- **THEN** the Mini-Me is not in the `@` list and not offered to routing, and turning the
+  flag on lists and offers it again
