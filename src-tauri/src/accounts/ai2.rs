@@ -1,6 +1,7 @@
 //! The user's Ai2 account, which Asta's services need: signing in with Auth0's device flow,
-//! keeping the tokens in the OS keychain, and handing adapters a current access token. The
-//! refresh token never leaves the Rust core.
+//! keeping the refresh token in the OS keychain, and handing adapters a current access token.
+//! The access token lives only in memory, as it is longer than Windows' Credential Manager
+//! allows. The refresh token never leaves the Rust core.
 
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -27,11 +28,15 @@ const REFRESH_MARGIN_MS: i64 = 5 * 60 * 1000;
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Tokens {
-    pub access_token: String,
     pub refresh_token: Option<String>,
-    /// Unix milliseconds.
-    pub expires_at: i64,
     pub email: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+struct AccessToken {
+    value: String,
+    /// Unix milliseconds.
+    expires_at: i64,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -102,9 +107,9 @@ pub struct Ai2 {
     auth0: Box<dyn Auth0>,
     store: Box<dyn TokenStore>,
     status: Watched<Ai2Status>,
-    /// Serializes refreshes: a rotated refresh token is single-use, so two calls must not
+    /// Held while refreshing: a rotated refresh token is single-use, so two calls must not
     /// refresh with the same one.
-    refreshing: Mutex<()>,
+    access: Mutex<Option<AccessToken>>,
 }
 
 impl Ai2 {
@@ -119,7 +124,7 @@ impl Ai2 {
             auth0,
             store,
             status: Watched::new(status),
-            refreshing: Mutex::new(()),
+            access: Mutex::new(None),
         })
     }
 
@@ -171,11 +176,14 @@ impl Ai2 {
                 Ok(Poll::SlowDown) => interval += Duration::from_secs(5),
                 Ok(Poll::Done(response)) => {
                     let email = self.auth0.email(&response.access_token);
-                    let tokens = tokens_from(response, None, email);
+                    let (tokens, access) = tokens_from(response, None, email);
                     let status = match self.store.save(&tokens) {
-                        Ok(()) => Ai2Status::SignedIn {
-                            email: tokens.email,
-                        },
+                        Ok(()) => {
+                            *locked(&self.access) = Some(access);
+                            Ai2Status::SignedIn {
+                                email: tokens.email,
+                            }
+                        }
                         Err(err) => Ai2Status::SignedOut {
                             error: Some(err.message),
                         },
@@ -204,36 +212,47 @@ impl Ai2 {
 
     pub fn sign_out(&self) -> AppResult<()> {
         self.store.delete()?;
+        *locked(&self.access) = None;
         self.set_status(Ai2Status::SignedOut { error: None });
         Ok(())
     }
 
     /// Refreshed first when about to expire; `None` when signed out or the refresh failed.
     pub fn access_token(&self) -> Option<String> {
-        let _refreshing = locked(&self.refreshing);
-        let tokens = self.store.load()?;
-        if now_ms() < tokens.expires_at - REFRESH_MARGIN_MS {
-            return Some(tokens.access_token);
+        let mut access = locked(&self.access);
+        if let Some(current) = access.as_ref()
+            && now_ms() < current.expires_at - REFRESH_MARGIN_MS
+        {
+            return Some(current.value.clone());
         }
-        let refresh_token = tokens.refresh_token.clone()?;
-        let response = self.auth0.refresh(&refresh_token).ok()?;
-        let refreshed = tokens_from(response, Some(&tokens), tokens.email.clone());
+        let tokens = self.store.load()?;
+        let response = self.auth0.refresh(tokens.refresh_token.as_deref()?).ok()?;
+        let (refreshed, fresh) = tokens_from(response, Some(&tokens), tokens.email.clone());
         self.store.save(&refreshed).ok()?;
-        Some(refreshed.access_token)
+        let value = fresh.value.clone();
+        *access = Some(fresh);
+        Some(value)
     }
 }
 
-/// Stored tokens from Auth0's response. Auth0 may leave out the refresh token on a refresh,
+/// The stored tokens and the access token from Auth0's response. Auth0 may leave out the refresh token on a refresh,
 /// in which case the previous one stays valid.
-fn tokens_from(response: TokenResponse, previous: Option<&Tokens>, email: Option<String>) -> Tokens {
-    Tokens {
-        access_token: response.access_token,
+fn tokens_from(
+    response: TokenResponse,
+    previous: Option<&Tokens>,
+    email: Option<String>,
+) -> (Tokens, AccessToken) {
+    let tokens = Tokens {
         refresh_token: response
             .refresh_token
             .or_else(|| previous.and_then(|p| p.refresh_token.clone())),
-        expires_at: now_ms() + response.expires_in * 1000,
         email,
-    }
+    };
+    let access = AccessToken {
+        value: response.access_token,
+        expires_at: now_ms() + response.expires_in * 1000,
+    };
+    (tokens, access)
 }
 
 /// Secrets for adapters: the Ai2 access token from the account, every other key from the OS
@@ -395,7 +414,7 @@ mod tests {
     struct FakeAuth0 {
         polls: Mutex<Vec<Poll>>,
         refresh_ok: bool,
-        refreshed: Mutex<Vec<String>>,
+        refreshed: Arc<Mutex<Vec<String>>>,
     }
 
     impl FakeAuth0 {
@@ -403,7 +422,7 @@ mod tests {
             Self {
                 polls: Mutex::new(polls),
                 refresh_ok,
-                refreshed: Mutex::new(Vec::new()),
+                refreshed: Arc::default(),
             }
         }
     }
@@ -439,11 +458,9 @@ mod tests {
         }
     }
 
-    fn tokens(expires_in_ms: i64) -> Tokens {
+    fn tokens() -> Tokens {
         Tokens {
-            access_token: "old-access".into(),
             refresh_token: Some("refresh-1".into()),
-            expires_at: now_ms() + expires_in_ms,
             email: Some("scientist@cgiar.org".into()),
         }
     }
@@ -454,18 +471,16 @@ mod tests {
     }
 
     #[test]
-    fn an_expiring_token_is_refreshed_and_the_rotated_token_kept() {
-        let ai2 = account(FakeAuth0::new(Vec::new(), true), Some(tokens(60_000)));
+    fn a_launch_refreshes_once_and_keeps_the_rotated_token() {
+        let auth0 = FakeAuth0::new(Vec::new(), true);
+        let refreshed = Arc::clone(&auth0.refreshed);
+        let ai2 = account(auth0, Some(tokens()));
         assert_eq!(ai2.access_token().as_deref(), Some("new-access"));
-        let stored = ai2.store.load().unwrap();
-        assert_eq!(stored.refresh_token.as_deref(), Some("rotated"));
-        assert!(stored.expires_at > now_ms() + REFRESH_MARGIN_MS);
+        assert_eq!(ai2.store.load().unwrap().refresh_token.as_deref(), Some("rotated"));
         assert_eq!(ai2.access_token().as_deref(), Some("new-access"));
+        assert_eq!(*refreshed.lock().unwrap(), ["refresh-1"]);
 
-        let fresh = account(FakeAuth0::new(Vec::new(), true), Some(tokens(3_600_000)));
-        assert_eq!(fresh.access_token().as_deref(), Some("old-access"));
-
-        let failing = account(FakeAuth0::new(Vec::new(), false), Some(tokens(1000)));
+        let failing = account(FakeAuth0::new(Vec::new(), false), Some(tokens()));
         assert_eq!(failing.access_token(), None);
         assert_eq!(failing.store.load().unwrap().refresh_token.as_deref(), Some("refresh-1"));
     }

@@ -7,4 +7,5 @@
 
 ## Fixed
 
+- Signing in to Ai2 now works on Windows, where it failed with a system keychain error.
 - Mini-Me now reports when a Workflow's final summary is blocked by the model's content filter or comes back empty, instead of ending the reply with nothing.
