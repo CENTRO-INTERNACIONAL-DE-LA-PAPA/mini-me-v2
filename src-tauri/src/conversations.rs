@@ -502,6 +502,8 @@ pub struct PausedRun {
 pub struct Answered {
     pub paused: PausedRun,
     pub output: Option<String>,
+    /// What the resumed Step is told; a code run resumes on either answer.
+    pub approved: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Deserialize)]
@@ -546,27 +548,32 @@ impl Answer {
     }
 }
 
-/// Adds the `approval` component, saves `paused` and persists `message.paused` in one transaction.
-pub fn pause_reply(
-    project: &Project,
-    paused: PausedRun,
-    prompt: &str,
-    written: bool,
-) -> AppResult<()> {
+pub fn approval_component(step_id: &str, prompt: &str, written: bool) -> NewComponent {
+    NewComponent {
+        kind: "approval".into(),
+        version: 1,
+        preview: if written {
+            serde_json::json!({ "step_id": step_id, "prompt": prompt, "answer": "text" })
+        } else {
+            serde_json::json!({ "step_id": step_id, "prompt": prompt })
+        },
+        text: prompt.to_string(),
+        source_asset_id: None,
+    }
+}
+
+/// Adds the component that asks, saves `paused` and persists `message.paused` in one transaction.
+pub fn pause_reply(project: &Project, paused: PausedRun, asking: NewComponent) -> AppResult<()> {
     let mut state = project.lock();
     let conversation = streaming_reply(&state, paused.message_id)?;
     let message_id = paused.message_id;
     let component = Component {
         id: paused.component_id,
-        kind: "approval".to_string(),
-        version: 1,
-        preview: if written {
-            serde_json::json!({ "step_id": paused.step_id, "prompt": prompt, "answer": "text" })
-        } else {
-            serde_json::json!({ "step_id": paused.step_id, "prompt": prompt })
-        },
-        text: prompt.to_string(),
-        source_asset_id: None,
+        kind: asking.kind,
+        version: asking.version,
+        preview: asking.preview,
+        text: asking.text,
+        source_asset_id: asking.source_asset_id,
         answer: serde_json::Value::Null,
         step_index: None,
     };
@@ -593,10 +600,27 @@ pub fn pause_reply(
     Ok(())
 }
 
-/// `not_paused` unless the reply waits for the approval `component_id`.
-pub fn paused_run(project: &Project, message_id: Uuid, component_id: Uuid) -> AppResult<PausedRun> {
+/// `not_paused` unless the reply waits for `component_id`; a code run resumes on either answer.
+pub fn answer_resumes(
+    project: &Project,
+    message_id: Uuid,
+    component_id: Uuid,
+    answer: &Answer,
+) -> AppResult<bool> {
     let state = project.lock();
-    paused_locked(&state, message_id, component_id).map(|(_, paused)| paused)
+    paused_locked(&state, message_id, component_id)?;
+    let asking = asking_component(&state, message_id, component_id)?;
+    Ok(asking.is_some_and(|c| c.kind == "code-run") || answer.resumes())
+}
+
+fn asking_component(
+    state: &ProjectState,
+    message_id: Uuid,
+    component_id: Uuid,
+) -> AppResult<Option<Component>> {
+    Ok(state
+        .load_message_with(message_id, true)?
+        .and_then(|(_, message)| message.components.into_iter().find(|c| c.id == component_id)))
 }
 
 fn paused_locked(
@@ -643,8 +667,8 @@ fn paused_locked(
     Ok((conversation, paused))
 }
 
-/// Rejecting completes the reply as is; every other answer resumes it. Deletes and returns the
-/// saved run.
+/// Rejecting an approval completes the reply as is; every other answer, and either answer to a
+/// code run, resumes it. Deletes and returns the saved run.
 pub fn answer_approval(
     project: &Project,
     message_id: Uuid,
@@ -653,39 +677,40 @@ pub fn answer_approval(
 ) -> AppResult<Answered> {
     let mut state = project.lock();
     let (conversation, paused) = paused_locked(&state, message_id, component_id)?;
-    let approval = state
-        .load_message_with(message_id, true)?
-        .and_then(|(_, message)| message.components.into_iter().find(|c| c.id == component_id));
-    answer.check(approval.as_ref().is_some_and(|c| c.preview["answer"] == "text"))?;
-    let output = answer.text().map(|text| {
-        let questions = approval.as_ref().map_or("", |c| c.text.as_str());
-        format!("I asked:\n{questions}\n\nThe user answered:\n{text}")
-    });
-    let mut kinds = vec![
-        EventKind::ComponentAnswered { message_id, component_id, answer: answer.stored() },
-        EventKind::StepCompleted {
-            message_id,
-            step_id: paused.step_id.clone(),
-            output: output.clone(),
-        },
-    ];
-    if answer.resumes() {
-        kinds.push(EventKind::MessageResumed { message_id });
-    } else {
-        let content = match &paused.output {
-            Some(output) => output.clone(),
-            None => state
-                .load_message_with(message_id, false)?
-                .map(|(_, message)| message.content)
-                .unwrap_or_default(),
-        };
-        kinds.push(EventKind::MessageCompleted { message_id, content });
-    }
+    let asking = asking_component(&state, message_id, component_id)?;
+    let answered = EventKind::ComponentAnswered { message_id, component_id, answer: answer.stored() };
+    let (kinds, output, approved) = match (&asking, answer) {
+        (Some(c), Answer::Approved { approved }) if c.kind == "code-run" => {
+            (vec![answered, EventKind::MessageResumed { message_id }], None, *approved)
+        }
+        _ => {
+            answer.check(asking.as_ref().is_some_and(|c| c.preview["answer"] == "text"))?;
+            let output = answer.text().map(|text| {
+                let questions = asking.as_ref().map_or("", |c| c.text.as_str());
+                format!("I asked:\n{questions}\n\nThe user answered:\n{text}")
+            });
+            let step_id = paused.step_id.clone();
+            let completed = EventKind::StepCompleted { message_id, step_id, output: output.clone() };
+            let next = if answer.resumes() {
+                EventKind::MessageResumed { message_id }
+            } else {
+                let content = match &paused.output {
+                    Some(output) => output.clone(),
+                    None => state
+                        .load_message_with(message_id, false)?
+                        .map(|(_, message)| message.content)
+                        .unwrap_or_default(),
+                };
+                EventKind::MessageCompleted { message_id, content }
+            };
+            (vec![answered, completed, next], output, true)
+        }
+    };
     state.persist_all(conversation, kinds, |tx| {
         tx.execute("DELETE FROM paused_runs WHERE message_id = ?1", params![message_id.to_string()])?;
         Ok(())
     })?;
-    Ok(Answered { paused, output })
+    Ok(Answered { paused, output, approved })
 }
 
 /// Attached and referenced file names, without duplicates.
@@ -877,7 +902,7 @@ mod tests {
             output: Some("the plan".into()),
             state: "opaque".into(),
         };
-        pause_reply(&project, paused.clone(), "Go on?", written).unwrap();
+        pause_reply(&project, paused.clone(), approval_component("ask", "Go on?", written)).unwrap();
         (dir, project, conversation, paused)
     }
 
@@ -907,7 +932,7 @@ mod tests {
         let (_, message) = project.lock().load_message_with(paused.message_id, true).unwrap().unwrap();
         assert_eq!(message.status, MessageStatus::Paused);
         assert_eq!(message.components[0].kind, "approval");
-        let saved = paused_run(&project, paused.message_id, paused.component_id).unwrap();
+        let saved = paused_locked(&project.lock(), paused.message_id, paused.component_id).unwrap().1;
         assert_eq!(saved, paused);
     }
 

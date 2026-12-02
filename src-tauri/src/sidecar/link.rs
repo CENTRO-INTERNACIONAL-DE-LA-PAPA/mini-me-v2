@@ -12,7 +12,7 @@ use crate::library::{Library, Workflow};
 use crate::protocol::{ErrorInfo, Message};
 
 /// The link protocol version. Both sides must report the same number.
-pub const SIDECAR_PROTOCOL: u32 = 22;
+pub const SIDECAR_PROTOCOL: u32 = 23;
 
 pub const REDACTED: &str = "[redacted]";
 
@@ -152,6 +152,12 @@ pub struct RunResume {
     pub step_id: String,
     pub approved: bool,
     pub text: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct PausedCode {
+    pub code: String,
+    pub inputs: Vec<Uuid>,
 }
 
 /// A Mini-Me as the routing request describes it to Jev.
@@ -350,6 +356,8 @@ pub enum SidecarFrame {
         state: String,
         #[serde(default)]
         prompt: Option<String>,
+        #[serde(default)]
+        code: Option<PausedCode>,
     },
     #[serde(rename = "run.done")]
     RunDone { run_id: Uuid },

@@ -1,7 +1,7 @@
 //! Tauri commands and the per-Conversation event channel.
 
 use std::collections::{HashMap, HashSet};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard, mpsc};
 use std::time::Duration;
 
@@ -16,7 +16,9 @@ use uuid::Uuid;
 use crate::accounts::ai2::{Ai2, Ai2Status, AppSecrets};
 use crate::accounts::dataverse::{self, Dataset, DataverseFile, Search, SearchPage};
 use crate::accounts::secrets::{self, KeychainSecrets};
-use crate::accounts::settings::{AiSettings, CustomEndpoint, DebugSettings, HomeSettings, Settings};
+use crate::accounts::settings::{
+    AiSettings, CodeApproval, CustomEndpoint, DebugSettings, HomeSettings, Settings,
+};
 use crate::accounts::user_profile::{ProfileStore, UserProfile};
 use crate::app::features::{self, FEATURES, FeatureFlag};
 use crate::app::updates::{UpdateStatus, Updates};
@@ -43,6 +45,7 @@ use crate::sidecar::link::{ApiFormat, SummaryKind};
 use crate::sidecar::routing::{REACTION_CHANCE, ROUTE_TIMEOUT, Routing};
 use crate::sidecar::runs::asks::DraftEvent;
 use crate::sidecar::runs::{self, CANCEL_TIMEOUT, RouteSettings, RunningReply, Runs};
+use crate::code_runs::on_device::OnDevice;
 use crate::sidecar::{LOG_FILE, Launch, SidecarLog, SidecarState, SidecarStatus, Supervisor, Timing};
 use crate::sync::locked;
 
@@ -106,6 +109,13 @@ impl AppState {
                 .map_err(|e| AppError::storage(e.to_string()))?;
             Launch::release(&resources)
         };
+        let home = path.home_dir().map_err(|e| AppError::storage(e.to_string()))?;
+        let runner = if cfg!(debug_assertions) {
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("runner").join("run_code.py")
+        } else {
+            let resources = path.resource_dir().map_err(|e| AppError::storage(e.to_string()))?;
+            resources.join("runner").join("run_code.py")
+        };
         let log = Arc::new(SidecarLog::new(&log_dir));
         let data_root =
             projects::ensure_data_root(&documents, projects::data_folder_name(&identifier))?;
@@ -133,8 +143,10 @@ impl AppState {
             Arc::clone(&library),
             Arc::new(move || gate.require().map(|_| ())),
             hand_offs,
+            Box::new(OnDevice::new(&launch, runner, home, data_root.clone())),
         ));
         runs.set_active_features(active_feature_ids(&settings, is_canary));
+        runs.set_code_approval(settings.code_approval);
         runs.set_debug(settings.reply_debug(is_canary));
         let routing = Routing::new(
             Arc::clone(&library),
@@ -542,6 +554,18 @@ pub async fn set_show_home_mini_mes(state: State<'_, AppState>, show: bool) -> A
 }
 
 #[tauri::command(rename_all = "snake_case")]
+pub async fn get_code_approval(state: State<'_, AppState>) -> AppResult<CodeApproval> {
+    Ok(state.settings().code_approval)
+}
+
+#[tauri::command(rename_all = "snake_case")]
+pub async fn set_code_approval(state: State<'_, AppState>, approval: CodeApproval) -> AppResult<()> {
+    state.update_settings(|settings| settings.code_approval = approval)?;
+    state.runs.set_code_approval(approval);
+    Ok(())
+}
+
+#[tauri::command(rename_all = "snake_case")]
 pub async fn list_mini_mes(state: State<'_, AppState>) -> AppResult<Vec<MiniMeSummary>> {
     let settings = state.settings();
     let on = active_flags(&settings, state.is_canary);
@@ -769,22 +793,22 @@ pub async fn answer_approval(
 ) -> AppResult<()> {
     let project = state.project(project_id)?;
     // Checked first so the answer is not recorded when the run could not resume.
-    conversations::paused_run(&project, message_id, component_id)?;
-    if answer.resumes() && state.sidecar.status().state != SidecarState::Ready {
+    let resumes = conversations::answer_resumes(&project, message_id, component_id, &answer)?;
+    if resumes && state.sidecar.status().state != SidecarState::Ready {
         return Err(AppError::new(
             "sidecar_unavailable",
             "Mini-Me cannot continue yet. Wait until it is ready, then approve again.",
         ));
     }
     let answered = conversations::answer_approval(&project, message_id, component_id, &answer)?;
-    if answer.resumes() {
+    if resumes {
         let conversation_id = project
             .lock()
             .message_place(message_id)?
             .map(|(conversation, _)| conversation)
             .ok_or_else(|| AppError::not_found("Message not found"))?;
         let model = state.settings().ai.model();
-        state.runs.resume(project, conversation_id, answered.paused, model, answered.output);
+        state.runs.resume(project, conversation_id, answered, model);
     }
     Ok(())
 }

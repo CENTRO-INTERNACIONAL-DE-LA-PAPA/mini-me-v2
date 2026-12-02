@@ -10,10 +10,10 @@
 
 ## 2. The code-run request
 
-- [ ] 2.1 Add `code.run` to the core's requests: refuse unless the call's adapter is `code`; check that every input is an Asset the message references or an earlier Step attached to the reply; read inputs through the confinement check; save outputs through `attach_generated`; add the `code-output` component; answer with `{ printed, error, saved, dropped }` or the error codes. Verify: `cargo test`; the Safety test for inputs (an Asset outside the reply's material is refused with `input_not_available`) passes.
-- [ ] 2.2 Raise the link protocol version to 23 and add `code.run`, `run.paused` with `code` and `resume.approved` for a code run to `src-tauri/fixtures/sidecar-frames.json`. Verify: `cargo test` and `cd sidecar && uv run pytest` pass on the shared fixtures.
-- [ ] 2.3 Add the approval setting ("Ask before each run", default, or "Run automatically") to `settings.json` and one row in Settings → General. Verify: in the app, the choice survives a restart.
-- [ ] 2.4 Approval in the core: under "Ask", answer `needs_approval` unless the reply holds an approved `code-run` component for this exact code; on `run.paused` with `code`, save the run and add a `code-run` component asking; on its answer, resume the run with `resume { approved }`; under "Automatic", add the component marked automatic and run. Verify: `cargo test` compiles; the in-app checks in section 6 cover the flow.
+- [x] 2.1 Add `code.run` to the core's requests: refuse unless the call's adapter is `code`; check that every input is an Asset the message references or an earlier Step attached to the reply; read inputs through the confinement check; save outputs through `attach_generated`; add the `code-output` component; answer with `{ printed, error, saved, dropped }` or the error codes. Verify: `cargo test`; the Safety test for inputs (an Asset outside the reply's material is refused with `input_not_available`) passes.
+- [x] 2.2 Raise the link protocol version to 23 and add `code.run`, `run.paused` with `code` and `resume.approved` for a code run to `src-tauri/fixtures/sidecar-frames.json`. Verify: `cargo test` and `cd sidecar && uv run pytest` pass on the shared fixtures.
+- [x] 2.3 Add the approval setting ("Ask before each run", default, or "Run automatically") to `settings.json` and one row in Settings → General, shown only while the `code-runs` flag is on; add the `code-runs` flag ("Code Runs") to `features.rs` for it. Verify: in the app, the row appears only after entering `code-runs`, and the choice survives a restart.
+- [x] 2.4 Approval in the core: under "Ask", answer `needs_approval` unless the reply holds an approved `code-run` component for this exact code; on `run.paused` with `code`, save the run and add a `code-run` component asking; on its answer, resume the run with `resume { approved }`; under "Automatic", add the component marked automatic and run. Verify: `cargo test` compiles; the in-app checks in section 6 cover the flow.
 
 ## 3. The code adapter
 
@@ -24,7 +24,7 @@
 ## 4. The UI and the library
 
 - [ ] 4.1 Add the `code-run` renderer (code block; Run and Don't run while asking; Approved, Not run or no buttons once answered or ended) and the `code-output` renderer (printed text cut to start and end past 20,000 characters with the full text on request, the error, saved files as chips, dropped files). Verify: `npx tsc --noEmit`, and both render in a reply in the app.
-- [ ] 4.2 Add the `code-runs` flag ("Code Runs") to `features.rs`, and Coder (group Data) with the *Run Python* Trait (adapter `code`) to `builtin.json`, both gated by it. Verify: `cargo test` (`the_builtin_library_has_no_problems` passes); in the app, Coder appears in the `@` list only after entering `code-runs`.
+- [ ] 4.2 Add Coder (group Data) with the *Run Python* Trait (adapter `code`) to `builtin.json`, both gated by the `code-runs` flag. Verify: `cargo test` (`the_builtin_library_has_no_problems` passes); in the app, Coder appears in the `@` list only after entering `code-runs`.
 
 ## 5. Configuration
 

@@ -639,7 +639,7 @@ mod tests {
     use crate::protocol::{EventKind, MessageStatus, TextComponent, new_id};
     use crate::sidecar::link::AdapterInfo;
     use crate::sidecar::runs::FrameSink;
-    use crate::sidecar::runs::test_support::Recorder;
+    use crate::sidecar::runs::test_support::{Recorder, code_runner};
     use crate::sidecar::SidecarLog;
 
     /// A message whose `@Name` mentions are found in `content` in order of `mentions`.
@@ -748,6 +748,7 @@ mod tests {
             Arc::clone(&library),
             Arc::new(|| Ok(())),
             hand_offs,
+            code_runner(dir.path()),
         ));
         let sink = Arc::new(Recorder::default());
         let adapter = |id: &str| AdapterInfo {

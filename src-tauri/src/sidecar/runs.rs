@@ -11,7 +11,8 @@ use serde_json::Value;
 use uuid::Uuid;
 
 use crate::accounts::secrets::{SecretSource, is_provider};
-use crate::conversations::{self, ConversationStatus, PausedRun};
+use crate::accounts::settings::CodeApproval;
+use crate::conversations::{self, Answered, ConversationStatus, PausedRun};
 use crate::documents::comments;
 use crate::error::{AppError, AppResult};
 use crate::library::user_library::LibraryStore;
@@ -20,12 +21,14 @@ use crate::projects::store::Project;
 use crate::protocol::{Author, ErrorInfo, Message, new_id};
 use crate::sidecar::link::{
     AdapterInfo, CallModel, CoreFrame, DebugParts, RouteMiniMe, RunComponent, RunContext, RunFile,
-    RunHandOff, RunMiniMe, RunPlan, RunResume, RunTrait, SidecarFrame,
+    PausedCode, RunHandOff, RunMiniMe, RunPlan, RunResume, RunTrait, SidecarFrame,
 };
+use crate::code_runs::CodeRunner;
 use crate::sidecar::SidecarLog;
 use crate::sync::locked;
 
 pub mod asks;
+mod code;
 pub mod hand_offs;
 mod keys;
 mod requests;
@@ -54,6 +57,7 @@ struct Paused {
     output: Option<String>,
     state: String,
     prompt: Option<String>,
+    code: Option<PausedCode>,
 }
 
 /// What a routing decision depends on besides the message.
@@ -217,6 +221,7 @@ pub struct Runs {
     subscribers: Mutex<Vec<RunningSink>>,
     library: Arc<LibraryStore>,
     secrets: Box<dyn SecretSource>,
+    code_runner: Box<dyn CodeRunner>,
     log: Arc<SidecarLog>,
     cancel_timeout: Duration,
     /// Asked before a Mini-Me writes or edits a document.
@@ -225,6 +230,7 @@ pub struct Runs {
     hand_offs: mpsc::Sender<HandedOff>,
     /// Feature flags that are on.
     features: Mutex<Vec<String>>,
+    code_approval: Mutex<CodeApproval>,
     /// What new runs collect for reply debug records.
     debug: Mutex<DebugParts>,
 }
@@ -237,17 +243,20 @@ impl Runs {
         library: Arc<LibraryStore>,
         document_gate: DocumentGate,
         hand_offs: mpsc::Sender<HandedOff>,
+        code_runner: Box<dyn CodeRunner>,
     ) -> Self {
         Self {
             inner: Mutex::new(Inner::default()),
             subscribers: Mutex::new(Vec::new()),
             library,
             secrets,
+            code_runner,
             log,
             cancel_timeout,
             document_gate,
             hand_offs,
             features: Mutex::new(Vec::new()),
+            code_approval: Mutex::new(CodeApproval::default()),
             debug: Mutex::new(DebugParts::default()),
         }
     }
@@ -257,6 +266,10 @@ impl Runs {
     }
 
     /// For Traits that ask during a call.
+    pub fn set_code_approval(&self, approval: CodeApproval) {
+        *locked(&self.code_approval) = approval;
+    }
+
     pub fn set_active_features(&self, ids: Vec<String>) {
         *locked(&self.features) = ids;
     }
@@ -356,10 +369,10 @@ impl Runs {
         &self,
         project: Arc<Project>,
         conversation_id: Uuid,
-        paused: PausedRun,
+        answered: Answered,
         model: Option<CallModel>,
-        text: Option<String>,
     ) {
+        let Answered { paused, output: text, approved } = answered;
         let sink = match self.sink() {
             Ok(sink) => sink,
             Err(_) => {
@@ -394,8 +407,7 @@ impl Runs {
             );
             return;
         };
-        let resume =
-            RunResume { state: paused.state, step_id: paused.step_id, approved: true, text };
+        let resume = RunResume { state: paused.state, step_id: paused.step_id, approved, text };
         let reply = paused.message_id;
         self.launch(sink, project, conversation_id, &message, reply, saved.spec, model, Some(resume));
     }
@@ -653,7 +665,7 @@ impl Runs {
     }
 
     fn save_pause(&self, run: Run, step_id: String, paused: Paused) {
-        let Paused { output, state, prompt: written_prompt } = paused;
+        let Paused { output, state, prompt: written_prompt, code } = paused;
         if state.len() > MAX_STATE_BYTES {
             let _ = conversations::fail_reply(
                 &run.project,
@@ -663,9 +675,11 @@ impl Runs {
             );
             return;
         }
-        let (prompt, written) = match run.spec.workflow.step(&step_id).map(|s| &s.kind) {
-            Some(StepKind::Approval { prompt, answer, .. }) => {
-                (written_prompt.unwrap_or_else(|| prompt.clone()), answer.is_some())
+        let asking = match (run.spec.workflow.step(&step_id).map(|s| &s.kind), code) {
+            (Some(StepKind::Trait { .. }), Some(code)) => code::asking_component(&code.code),
+            (Some(StepKind::Approval { prompt, answer, .. }), None) => {
+                let prompt = written_prompt.unwrap_or_else(|| prompt.clone());
+                conversations::approval_component(&step_id, &prompt, answer.is_some())
             }
             _ => {
                 let _ = conversations::fail_reply(
@@ -686,7 +700,7 @@ impl Runs {
             output,
             state,
         };
-        let _ = conversations::pause_reply(&run.project, paused, &prompt, written);
+        let _ = conversations::pause_reply(&run.project, paused, asking);
     }
 
     /// Updates to a reply that has already ended are rejected by `conversations` and dropped.
@@ -723,8 +737,8 @@ impl Runs {
             SidecarFrame::StepCompleted { run_id, step_id, output } => {
                 self.step_completed(run_id, step_id, output);
             }
-            SidecarFrame::RunPaused { run_id, step_id, output, state, prompt } => {
-                self.paused(run_id, step_id, Paused { output, state, prompt });
+            SidecarFrame::RunPaused { run_id, step_id, output, state, prompt, code } => {
+                self.paused(run_id, step_id, Paused { output, state, prompt, code });
             }
             SidecarFrame::RunDone { run_id } => {
                 if let Some(run) = self.finish(run_id) {
@@ -806,6 +820,13 @@ pub mod test_support {
     use crate::projects::store::test_support::stored_events;
     use crate::projects::test_support::temp_project;
     use crate::protocol::{AuthorKind, EventKind, MessageStatus};
+    use crate::code_runs::on_device::OnDevice;
+    use crate::sidecar::Launch;
+
+    pub fn code_runner(dir: &std::path::Path) -> Box<dyn CodeRunner> {
+        let (home, data) = (dir.to_path_buf(), dir.to_path_buf());
+        Box::new(OnDevice::new(&Launch::dev(), dir.join("run_code.py"), home, data))
+    }
 
     /// The ID of the one Step of a `spec` run.
     pub const STEP: &str = "test";
@@ -906,6 +927,7 @@ pub mod test_support {
             Arc::new(LibraryStore::open(dir.path())),
             Arc::new(|| Ok(())),
             mpsc::channel().0,
+            code_runner(dir.path()),
         ));
         let sink = Arc::new(Recorder::default());
         runs.connect(

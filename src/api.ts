@@ -21,6 +21,7 @@ import type {
   LibraryView,
   FileEntry,
   FeatureFlag,
+  CodeApproval,
   HomeSettings,
   Message,
   MessageStatus,
@@ -301,6 +302,8 @@ export const api = {
   lockFeatureFlag: (id: string) => invoke<void>("lock_feature_flag", { id }),
   getHomeSettings: () => invoke<HomeSettings>("get_home_settings"),
   setShowHomeMiniMes: (show: boolean) => invoke<void>("set_show_home_mini_mes", { show }),
+  getCodeApproval: () => invoke<CodeApproval>("get_code_approval"),
+  setCodeApproval: (approval: CodeApproval) => invoke<void>("set_code_approval", { approval }),
 
   /** Opens Ai2's sign-in page; the status then turns `pending` and later `signed_in`. */
   ai2StartSignIn: () => invoke<void>("ai2_start_sign_in"),

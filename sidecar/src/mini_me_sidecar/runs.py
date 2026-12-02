@@ -177,6 +177,7 @@ class Run:
                     "output": out.output if out else None,
                     "state": state,
                     "prompt": interrupts[0].value.get("prompt"),
+                    "code": interrupts[0].value.get("code"),
                 }
             )
             self.ended = True

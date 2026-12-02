@@ -205,7 +205,17 @@
       "step_id": "ask",
       "output": "Three plots.",
       "state": "eyJmb3JtYXQiOjF9",
-      "prompt": "Which column is the outcome?"
+      "prompt": "Which column is the outcome?",
+      "code": null
+    },
+    {
+      "type": "run.paused",
+      "run_id": "0199d0a0-0000-7000-8000-000000000302",
+      "step_id": "run-python",
+      "output": null,
+      "state": "eyJmb3JtYXQiOjF9",
+      "prompt": null,
+      "code": { "code": "print(1 + 1)", "inputs": ["0199d0a0-0000-7000-8000-000000000201"] }
     },
     {
       "type": "run.summary",
@@ -225,6 +235,13 @@
       "call_id": "0199d0a0-0000-7000-8000-000000000311",
       "method": "asset.read",
       "params": { "asset_id": "0199d0a0-0000-7000-8000-000000000201", "offset": 0, "length": 1048576 }
+    },
+    {
+      "type": "core.request",
+      "request_id": "7b3e4d9a1c2f4e6d8a0b3c4d5e6f7081",
+      "call_id": "0199d0a0-0000-7000-8000-000000000311",
+      "method": "code.run",
+      "params": { "code": "print(1 + 1)", "inputs": ["0199d0a0-0000-7000-8000-000000000201"] }
     },
     {
       "type": "route.done",

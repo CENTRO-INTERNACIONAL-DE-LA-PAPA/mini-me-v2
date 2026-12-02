@@ -4,6 +4,13 @@ import { PageTitle, SheetSection } from "../shell/Sheet";
 import { Button } from "@/components/ui/button";
 
 import { Input } from "@/components/ui/input";
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select";
 
 import { RefreshCwIcon } from "lucide-react";
 import { useState, type FormEvent } from "react";
@@ -11,17 +18,25 @@ import { useState, type FormEvent } from "react";
 import { api, errorMessage } from "../../api";
 import { useLoad } from "../../hooks/useLoad";
 
-import type { QuartoStatus } from "../../protocol/types";
+import type { CodeApproval, QuartoStatus } from "../../protocol/types";
 
+import { useFeatureFlags } from "../../hooks/useFeatureFlags";
 import { recheckQuarto, showQuarto, useQuarto } from "../../hooks/useQuarto";
 import { refreshUserProfile, useUserProfile } from "../../hooks/useUserProfile";
 
 import { SettingRow, SwitchRow } from "./SettingRows";
 
 export function GeneralPage() {
+  const codeRuns = useFeatureFlags().some((flag) => flag.id === "code-runs");
   return (
     <>
-      <PageTitle className="mb-7" title="General" description="About you, and how Home looks." />
+      <PageTitle
+        className="mb-7"
+        title="General"
+        description={
+          codeRuns ? "About you, how Home looks, and how code runs." : "About you, and how Home looks."
+        }
+      />
       <SheetSection className="mt-7 first:mt-0"
         title="You"
         description="What Mini-Me knows about you. It stays on this computer and is not sent to AI models."
@@ -37,6 +52,11 @@ export function GeneralPage() {
       >
         <QuartoRow />
       </SheetSection>
+      {codeRuns && (
+        <SheetSection className="mt-7 first:mt-0" title="Code">
+          <CodeApprovalRow />
+        </SheetSection>
+      )}
     </>
   );
 }
@@ -205,5 +225,50 @@ function HomeMiniMesRow() {
         setShow(checked);
       }}
     />
+  );
+}
+
+const CODE_APPROVALS: { id: CodeApproval; name: string }[] = [
+  { id: "ask", name: "Ask before each run" },
+  { id: "automatic", name: "Run automatically" },
+];
+
+function CodeApprovalRow() {
+  const { value: approval, setValue: setApproval, error } = useLoad(api.getCodeApproval, []);
+  const [status, setStatus] = useState<string | null>(null);
+
+  return (
+    <SettingRow
+      label="Code runs"
+      description="Whether a Mini-Me asks you before it runs the Python it wrote."
+      error={status ?? error}
+    >
+      <Select
+        value={approval ?? null}
+        disabled={approval === undefined}
+        onValueChange={async (value) => {
+          try {
+            await api.setCodeApproval(value as CodeApproval);
+            setApproval(value as CodeApproval);
+            setStatus(null);
+          } catch (e) {
+            setStatus(errorMessage(e));
+          }
+        }}
+      >
+        <SelectTrigger aria-label="Code runs" className="w-52">
+          <SelectValue>
+            {(value: CodeApproval) => CODE_APPROVALS.find((a) => a.id === value)?.name}
+          </SelectValue>
+        </SelectTrigger>
+        <SelectContent>
+          {CODE_APPROVALS.map((a) => (
+            <SelectItem key={a.id} value={a.id}>
+              {a.name}
+            </SelectItem>
+          ))}
+        </SelectContent>
+      </Select>
+    </SettingRow>
   );
 }

@@ -10,11 +10,18 @@ pub struct Feature {
 }
 
 /// The feature flags this release carries; docs/feature-flags.md explains adding one.
-pub const FEATURES: &[Feature] = &[Feature {
-    id: "experimental-traits",
-    name: "Experimental Traits",
-    description: "The experimental data analytics Mini-Mes and their Traits.",
-}];
+pub const FEATURES: &[Feature] = &[
+    Feature {
+        id: "experimental-traits",
+        name: "Experimental Traits",
+        description: "The experimental data analytics Mini-Mes and their Traits.",
+    },
+    Feature {
+        id: "code-runs",
+        name: "Code Runs",
+        description: "Mini-Mes that write and run Python on your files.",
+    },
+];
 
 /// A flag as the UI shows it.
 #[derive(Debug, Clone, PartialEq, Serialize)]

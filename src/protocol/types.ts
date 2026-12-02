@@ -506,6 +506,8 @@ export interface RunningReply {
   mini_me: { id: Uuid; name: string };
 }
 
+export type CodeApproval = "ask" | "automatic";
+
 /** How Home looks, from the app's settings. */
 export interface HomeSettings {
   /** Whether the Mini-Mes appear on Home on their own. */

@@ -133,6 +133,8 @@ pub fn run() {
             ipc::unlock_feature_flag,
             ipc::lock_feature_flag,
             ipc::get_home_settings,
+            ipc::get_code_approval,
+            ipc::set_code_approval,
             ipc::set_show_home_mini_mes,
             ipc::ai2_start_sign_in,
             ipc::subscribe_ai2_status,

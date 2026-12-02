@@ -48,6 +48,16 @@ pub struct Settings {
     /// The feature flags turned off, which stay off in Mini-Me Canary until their ID is entered.
     #[serde(default)]
     pub locked_features: Vec<String>,
+    #[serde(default)]
+    pub code_approval: CodeApproval,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum CodeApproval {
+    #[default]
+    Ask,
+    Automatic,
 }
 
 /// How Home looks.
@@ -202,6 +212,7 @@ impl Settings {
             last_seen_version: Some(version.to_string()),
             unlocked_features: Vec::new(),
             locked_features: Vec::new(),
+            code_approval: CodeApproval::Ask,
         };
         settings.save(config_dir)?;
         Ok(settings)
