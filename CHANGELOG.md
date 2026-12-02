@@ -13,3 +13,5 @@
 
 - Signing in to Ai2 now works on Windows, where it failed with a system keychain error.
 - Mini-Me now reports when a Workflow's final summary is blocked by the model's content filter or comes back empty, instead of ending the reply with nothing.
+- On macOS, Mini-Me now asks for Local Network access, so AI models running on your own network can be reached.
+- Deleting a document now stops any comment replies still being written about it.
