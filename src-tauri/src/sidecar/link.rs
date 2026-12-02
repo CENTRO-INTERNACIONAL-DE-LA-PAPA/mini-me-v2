@@ -2,7 +2,7 @@
 //! with a `type`. `sidecar/src/mini_me_sidecar` speaks the same frames, and
 //! `src-tauri/fixtures/sidecar-frames.json` holds one example of each.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashSet};
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -165,10 +165,11 @@ pub struct RouteMiniMe {
 }
 
 impl RouteMiniMe {
-    pub fn all(library: &Library) -> Vec<Self> {
+    pub fn all(library: &Library, on: &HashSet<String>) -> Vec<Self> {
         library
             .mini_mes
             .iter()
+            .filter(|m| library.mini_me_visible(m, on))
             .map(|m| Self {
                 id: m.id,
                 name: m.name.clone(),

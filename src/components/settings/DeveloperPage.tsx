@@ -15,6 +15,7 @@ import type { AiSettings, ReplyDebugSettings } from "../../protocol/types";
 import { refreshJevDebug, type JevDebug } from "../../hooks/useJevDebug";
 import { refreshReplyDebug } from "../../hooks/useReplyDebug";
 import { reloadFeatureFlags, useFeatureFlags } from "../../hooks/useFeatureFlags";
+import { refreshMiniMes } from "../../hooks/useMiniMes";
 
 import { ConfirmButton } from "../shell/Confirm";
 
@@ -66,18 +67,23 @@ export function DeveloperPage({
   );
 }
 
-/** Turns feature flags on by key, and lists the ones that are on, each with Turn off. */
+function reloadFlagGatedLists() {
+  reloadFeatureFlags();
+  refreshMiniMes();
+}
+
+/** Turns feature flags on by ID, and lists the ones that are on, each with Turn off. */
 function FeatureFlagsSection() {
   const flags = useFeatureFlags();
-  const [key, setKey] = useState("");
+  const [id, setId] = useState("");
   const [error, setError] = useState<string | null>(null);
 
   async function enable(event: FormEvent) {
     event.preventDefault();
     try {
-      await api.unlockFeatureFlag(key);
-      setKey("");
-      reloadFeatureFlags();
+      await api.unlockFeatureFlag(id);
+      setId("");
+      reloadFlagGatedLists();
     } catch (e) {
       setError(errorMessage(e));
     }
@@ -86,7 +92,7 @@ function FeatureFlagsSection() {
   async function turnOff(id: string) {
     try {
       await api.lockFeatureFlag(id);
-      reloadFeatureFlags();
+      reloadFlagGatedLists();
     } catch (e) {
       setError(errorMessage(e));
     }
@@ -99,24 +105,24 @@ function FeatureFlagsSection() {
     >
       <form onSubmit={enable}>
         <SettingRow
-          label="Key"
-          htmlFor="feature-key"
-          description="Enter a feature's key to turn it on."
+          label="ID"
+          htmlFor="feature-id"
+          description="Enter a feature's ID to turn it on."
           error={error}
         >
           <Input
-            id="feature-key"
+            id="feature-id"
             className="w-56"
-            value={key}
+            value={id}
             onChange={(e) => {
-              setKey(e.target.value);
+              setId(e.target.value);
               setError(null);
             }}
-            placeholder="Feature key"
+            placeholder="Feature ID"
             autoComplete="off"
             spellCheck={false}
           />
-          <Button type="submit" disabled={key.trim() === ""}>
+          <Button type="submit" disabled={id.trim() === ""}>
             Enable
           </Button>
         </SettingRow>

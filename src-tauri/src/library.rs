@@ -4,10 +4,12 @@
 
 pub mod user_library;
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashSet};
 
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
+
+use crate::app::features::FEATURES;
 
 /// Assistant, who answers when routing has no mentioned or confident choice.
 pub const FALLBACK_MINI_ME: Uuid = Uuid::from_u128(0x5f0c8a2e_6d1b_4b7e_9a43_2c8e1f0d7b03);
@@ -30,6 +32,8 @@ pub struct TraitDef {
     /// The sidecar adapter that runs this Trait.
     pub adapter: String,
     pub instructions: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub feature_flag: Option<String>,
 }
 
 /// Which heading the `@` list shows a Mini-Me under.
@@ -211,6 +215,8 @@ pub struct MiniMe {
     pub avatar: MiniMeAvatar,
     pub group: MiniMeGroup,
     pub workflow: Workflow,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub feature_flag: Option<String>,
 }
 
 /// What the UI needs to list and show a Mini-Me.
@@ -279,9 +285,10 @@ impl Library {
         workflow.trait_ids().into_iter().filter_map(|id| self.trait_def(id)).collect()
     }
 
-    pub fn summaries(&self) -> Vec<MiniMeSummary> {
+    pub fn summaries(&self, on: &HashSet<String>) -> Vec<MiniMeSummary> {
         self.mini_mes
             .iter()
+            .filter(|m| self.mini_me_visible(m, on))
             .map(|m| MiniMeSummary {
                 id: m.id,
                 name: m.name.clone(),
@@ -294,11 +301,20 @@ impl Library {
             .collect()
     }
 
+    pub(crate) fn mini_me_visible(&self, m: &MiniMe, on: &HashSet<String>) -> bool {
+        flag_on(&m.feature_flag, on)
+            && m.workflow
+                .trait_ids()
+                .iter()
+                .all(|id| self.trait_def(*id).is_none_or(|t| flag_on(&t.feature_flag, on)))
+    }
+
     /// Every Trait except the placeholders, which no Mini-Me may run.
-    pub fn trait_summaries(&self) -> Vec<TraitSummary> {
+    pub fn trait_summaries(&self, on: &HashSet<String>) -> Vec<TraitSummary> {
         self.traits
             .iter()
             .filter(|t| t.adapter != "echo")
+            .filter(|t| flag_on(&t.feature_flag, on))
             .map(|t| TraitSummary {
                 id: t.id,
                 name: t.name.clone(),
@@ -311,7 +327,9 @@ impl Library {
                 used_by: self
                     .mini_mes
                     .iter()
-                    .filter(|m| m.workflow.trait_ids().contains(&t.id))
+                    .filter(|m| {
+                        self.mini_me_visible(m, on) && m.workflow.trait_ids().contains(&t.id)
+                    })
                     .map(|m| m.id)
                     .collect(),
             })
@@ -339,6 +357,7 @@ impl Library {
             if self.traits[..i].iter().any(|other| same_name(&other.name, &t.name)) {
                 problems.push(format!("two Traits are named {:?}", t.name));
             }
+            flag_problem("Trait", &t.name, &t.feature_flag, &mut problems);
             if !self.is_built_in(t.id) {
                 if t.adapter != PROMPT_ADAPTER {
                     problems.push(format!("Trait {} is user-made and must run on prompt", t.name));
@@ -354,6 +373,7 @@ impl Library {
             } else if self.mini_mes[..i].iter().any(|other| same_name(&other.name, &m.name)) {
                 problems.push(format!("two Mini-Mes are named {:?}", m.name));
             }
+            flag_problem("Mini-Me", &m.name, &m.feature_flag, &mut problems);
             // Routing chooses a Mini-Me by its description.
             if m.description.trim().is_empty() {
                 problems.push(format!("{} has no description", m.name));
@@ -435,6 +455,20 @@ fn same_name(a: &str, b: &str) -> bool {
     a.to_lowercase() == b.to_lowercase()
 }
 
+fn flag_on(feature_flag: &Option<String>, on: &HashSet<String>) -> bool {
+    feature_flag.as_deref().is_none_or(|id| on.contains(id))
+}
+
+fn flag_problem(kind: &str, name: &str, feature_flag: &Option<String>, problems: &mut Vec<String>) {
+    if let Some(flag) = feature_flag {
+        if !FEATURES.iter().any(|feature| feature.id == flag) {
+            problems.push(format!(
+                "{kind} {name} is gated by a feature flag the release does not carry: {flag}"
+            ));
+        }
+    }
+}
+
 fn branch_problems(at: &str, branches: &[Branch]) -> Vec<String> {
     let mut problems = Vec::new();
     if branches.len() < 2 {
@@ -469,6 +503,7 @@ mod tests {
             icon: None,
             adapter: PROMPT_ADAPTER.into(),
             instructions: Some("Translate the message.".into()),
+            feature_flag: None,
         }
     }
 
