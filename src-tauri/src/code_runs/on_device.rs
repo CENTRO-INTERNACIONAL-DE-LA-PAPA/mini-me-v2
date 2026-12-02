@@ -251,9 +251,10 @@ mod tests {
             "TMPDIR",
             "LOKY_MAX_CPU_COUNT",
         ];
+        let set_by_cmd_itself = ["COMSPEC", "PATHEXT", "PROMPT"];
         let inherited: Vec<_> = names
             .iter()
-            .filter(|n| !allowed.contains(&n.as_str()))
+            .filter(|n| !allowed.contains(&n.as_str()) && !set_by_cmd_itself.contains(&n.as_str()))
             .collect();
         assert!(inherited.is_empty(), "inherited {inherited:?}");
         assert!(names.contains(&"HOME".to_string()));
