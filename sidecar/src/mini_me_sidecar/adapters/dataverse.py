@@ -5,12 +5,7 @@ from typing import Any
 
 from pydantic import BaseModel, Field
 
-from mini_me_sidecar.adapters.base import (
-    TEXT_INPUT,
-    Adapter,
-    AdapterInfo,
-    component_or_text,
-)
+from mini_me_sidecar.adapters.base import Adapter, AdapterInfo, component_or_text
 from mini_me_sidecar.adapters.providers import PROVIDER_NAMES, ask_structured
 from mini_me_sidecar.context import CallContext, TraitError
 from mini_me_sidecar.tools.components import show_results
@@ -72,8 +67,6 @@ async def _write_search(ctx: CallContext, text: str) -> DataverseSearch:
 class SearchDataverse(Adapter):
     info = AdapterInfo(
         id="cip-dataverse",
-        description="Searches CIP's Dataverse for datasets, which the user can download.",
-        input_schema=TEXT_INPUT,
         providers=tuple(PROVIDER_NAMES),
     )
 

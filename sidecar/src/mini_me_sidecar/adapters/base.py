@@ -4,16 +4,10 @@ import sys
 from abc import ABC, abstractmethod
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
-from typing import Any, ClassVar
+from typing import Any
 
 from mini_me_sidecar.context import CallContext, Model, TraitError
 from mini_me_sidecar.tools.base import ToolError
-
-TEXT_INPUT: dict[str, Any] = {
-    "type": "object",
-    "properties": {"text": {"type": "string"}},
-    "required": ["text"],
-}
 
 # Errors with which the core refuses a component, or its results file is too large to save; the
 # reply then falls back to its text.
@@ -25,21 +19,17 @@ class AdapterInfo:
     """What discovery reports; `providers` are those the adapter may request secrets for."""
 
     id: str
-    description: str
-    input_schema: dict[str, Any]
     providers: tuple[str, ...] = field(default=())
 
     def to_json(self) -> dict[str, Any]:
         return {
             "id": self.id,
-            "description": self.description,
-            "input_schema": self.input_schema,
             "providers": list(self.providers),
         }
 
 
 class Adapter(ABC):
-    info: ClassVar[AdapterInfo]
+    info: AdapterInfo
 
     @abstractmethod
     async def run(self, ctx: CallContext, input: dict[str, Any]) -> None:

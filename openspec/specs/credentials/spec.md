@@ -11,9 +11,10 @@ how both processes keep it from leaking.
 ### Requirement: Secrets are released per call
 A Trait SHALL obtain a secret only by sending `core.request` with method `secret.get`, params
 `{ provider }`, during one of its calls; a condition's or loop's model decision SHALL do the
-same during its own call, and the routing module during a routing request. On success the
-result SHALL be `{ value }`. The sidecar SHALL hold the value only for that call or request
-and SHALL NOT reuse it in another, even within the same run.
+same during its own call. The routing module SHALL send `secret.get` with no `provider` during
+a routing request, and gets the Typesafe key. On success the result SHALL be `{ value }`. The
+sidecar SHALL hold the value only for that call or request and SHALL NOT reuse it in another,
+even within the same run.
 
 #### Scenario: Secret for a declared provider
 - **WHEN** a running Trait that declares provider `dummy` requests the `dummy` secret and the
@@ -29,8 +30,8 @@ and SHALL NOT reuse it in another, even within the same run.
 - **THEN** each of their calls sends its own `secret.get` request
 
 #### Scenario: Routing request
-- **WHEN** a routing request asks for the `typesafe` secret
-- **THEN** the core answers with the saved Typesafe key, and refuses any other provider with
+- **WHEN** a routing request sends `secret.get` with no provider
+- **THEN** the core answers with the saved Typesafe key, and refuses any named provider with
   `secret_not_allowed`
 
 ### Requirement: Only declared providers

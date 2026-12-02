@@ -19,6 +19,7 @@ import { COLOR_FAMILIES, hueOf, miniMeColors, randomFamily } from "../avatar/pal
 import { PartTabs } from "../avatar/PartGrid";
 import { randomAvatar } from "../avatar/parts";
 import { NIL_ID } from "./library";
+import { Hint } from "../shell/Hint";
 import {
   EditorHeader,
   EDITOR_BODY,
@@ -35,6 +36,10 @@ import { StepInspector } from "../workflow/StepInspector";
 import { WorkflowCanvas } from "../workflow/WorkflowCanvas";
 import { traitIds } from "../workflow/workflowEdit";
 import { useDefinitionDraft } from "./useDefinitionDraft";
+
+/** What the editor's tab tooltips say. */
+const TRAIT_TOOLTIP = "What this Mini-Me can do";
+const WORKFLOW_TOOLTIP = "The steps this Mini-Me follows to answer, and in what order";
 
 const yellow = COLOR_FAMILIES.find((f) => f.name === "Yellow")!;
 
@@ -122,10 +127,14 @@ export function MiniMeEditor({
           tabs={
             <TabsList aria-label="Editor">
               <TabsTrigger value="appearance">Appearance</TabsTrigger>
-              <TabsTrigger value="workflow">Workflow</TabsTrigger>
-              <TabsTrigger value="traits">
-                Traits <span className="tabular-nums">{used.length}</span>
-              </TabsTrigger>
+              <Hint label={WORKFLOW_TOOLTIP}>
+                <TabsTrigger value="workflow">Workflow</TabsTrigger>
+              </Hint>
+              <Hint label={TRAIT_TOOLTIP}>
+                <TabsTrigger value="traits">
+                  Traits <span className="tabular-nums">{used.length}</span>
+                </TabsTrigger>
+              </Hint>
             </TabsList>
           }
           actions={

@@ -32,17 +32,9 @@ in `openspec/specs/`.
 ## Everything is an event
 
 Every change in a Conversation is an event in `project.sqlite`, with a per-Conversation
-sequence number:
+sequence number. `src-tauri/fixtures/events.json` holds an example of every event type.
 
-| Events | About |
-|---|---|
-| `message.created`, `message.delta`, `message.progress`, `message.completed`, `message.failed`, `message.cancelled` | a message and its reply's text and status |
-| `message.paused`, `message.resumed` | a reply waiting for, then past, an approval |
-| `step.started`, `step.completed` | a Workflow Step inside a reply, with its output |
-| `attachment.added`, `component.added`, `component.answered` | files and Interactive Components on a message |
-| `reaction.added`, `reaction.removed`, `routing.answered` | emoji reactions and Jev's routing answer |
-
-- The core **stores an event before delivering it** (`store.rs`, `ProjectState::persist`)
+- The core **stores an event before delivering it** (`projects/store.rs`, `ProjectState::persist`)
   and updates the tables derived from it (`messages`, `components`, `reactions`,
   `message_steps`) in the same transaction.
 - `paused_runs` is the exception: it holds the saved state of runs waiting for an approval.
@@ -56,17 +48,18 @@ sequence number:
   kept in step by one fixture, `src-tauri/fixtures/events.json`, which tests on both sides
   parse.
 
-The database schema is versioned with `PRAGMA user_version`; `db.rs` holds the migrations,
+The database schema is versioned with `PRAGMA user_version`; `projects/db.rs` holds the migrations,
 and a Project from a newer app version is refused instead of being changed.
 
 ## Traits and Mini-Mes are data
 
-Both are defined in `src-tauri/library/builtin.json`, embedded in the core and read-only for
-now (`library.rs`).
+The built-in ones are defined in `src-tauri/library/builtin.json`, embedded in the core and
+read-only (`library.rs`). User-made ones are stored app-wide in `library.json` in the Mini-Me
+Data folder and merged with the built-in library (`library/user_library.rs`).
 
 ```json
 { "id": "…7a04", "name": "Find Papers", "description": "…", "color": "oklch(0.55 0.1 230)",
-  "adapter": "asta-paper-finder", "instructions": null, "tools": ["save_file"] }
+  "adapter": "asta-paper-finder", "instructions": null }
 
 { "id": "…7b04", "name": "Researcher", "description": "Finds research papers on a topic…",
   "colors": { "tint": "#FFE1D8", "solid": "#FF5A36", "ink": "#B3300F" }, "group": "literature",
@@ -91,8 +84,8 @@ now (`library.rs`).
   10, and empty questions, prompts or labels. A library test
   (`builtin_library_is_consistent`) runs these checks on `builtin.json`.
 
-**Adding a prompt-based Trait needs no code:** add a Trait with `"adapter": "prompt"`, its
-instructions and its `tools`, and a Mini-Me whose Step uses it. Code is only needed for a capability
+**Adding a prompt-based Trait needs no code:** add a Trait with `"adapter": "prompt"` and its
+instructions, and a Mini-Me whose Step uses it. Code is only needed for a capability
 that no adapter has yet.
 
 ## Workflows
@@ -116,6 +109,8 @@ the Workflow and the Traits it uses, so the sidecar needs no library of its own.
 sidecar's `workflow/` package compiles the Workflow into a LangGraph `StateGraph`
 (`graph.py`); LangGraph types appear nowhere else.
 
+- **Every Step's** `step.started` carries its `name`: its Trait's name, else its `label`,
+  else its type. The sidecar alone works the name out (`Step.name`); the core stores it.
 - **Trait Steps** send `step.started` with a fresh `call_id`, run the adapter as any call,
   and send `step.completed` with the text the call wrote. Each sees the outputs of earlier
   Steps (`ctx.steps`), except those in other parallel branches, newest kept within 50,000
@@ -160,8 +155,6 @@ An adapter is a Python class in `sidecar/src/mini_me_sidecar/adapters/`:
 class FindPapers(Adapter):
     info = AdapterInfo(
         id="asta-paper-finder",            # what a Trait's "adapter" names
-        description="Finds papers on a topic with Ai2's Paper Finder.",
-        input_schema=TEXT_INPUT,           # JSON Schema of `input`
         providers=("ai2",),                # the only secrets it may ask for
     )
 
@@ -220,7 +213,8 @@ directly.
 | `await ctx.write_asset(name, media_type, data, hidden)` | saves a file in the Project and attaches it to the reply, unless hidden | `core.request` `asset.write` |
 
 Frames are one-way. Requests are answered with a result or an error code, which reaches the
-adapter as `CoreRequestError`, so an adapter can react to a refusal.
+adapter as `CoreRequestError`, so an adapter can react to a refusal. The core answers them in
+`sidecar/runs/requests.rs`, and `secret.get` in `sidecar/runs/keys.rs`.
 
 `ctx` also carries the call's Trait (`ctx.trait.instructions`), the message being answered
 (`ctx.message`, with its attachments and Text Components), the answering Mini-Me's name,
@@ -241,11 +235,11 @@ For "@Researcher drought in Andean landraces":
    earlier context, whether the Mini-Me reacts with an emoji, which file and which table or
    chart the message means, which four tools are likely to help, and which other Mini-Me should
    handle what the answering one doesn't cover; the model's request marks these picks as hints
-   (`routing.rs` in the core, `routing.py` in the sidecar). A comment in a thread is routed the
+   (`sidecar/routing.rs` in the core, `routing.py` in the sidecar). A comment in a thread is routed the
    same way, without the file, table or chart and tools questions.
 3. **Start.** The core creates an empty streaming reply and sends `run.start` with the
    Mini-Me's Workflow, the Traits it uses, the model, the message and its context
-   (`runs.rs`). A run needs a model if any of its adapters declares providers or if it has
+   (`sidecar/runs.rs`). A run needs a model if any of its adapters declares providers or if it has
    a condition or loop; without one it fails with `model_not_set` before anything is sent.
 4. **Run.** The sidecar compiles the Workflow and runs it in its own error boundary
    (`app.py`, `runs.py`, `workflow/`). Researcher's one Step is *Find Papers*, which gets the
@@ -377,7 +371,7 @@ theme tokens only. Links open with `openUrl` from `@tauri-apps/plugin-opener`, a
 
 An Asset is a file in a Project, stored in `assets/<asset id>/<name>` and registered in the
 `assets` table with its source: `upload` (attached by the user) or `generated` (written by a
-Trait). Every path goes through `ProjectPaths::resolve` (`paths.rs`), which refuses anything
+Trait). Every path goes through `ProjectPaths::resolve` (`projects/paths.rs`), which refuses anything
 outside the Project folder, including through symbolic links.
 
 - **Reading:** `asset.read` returns base64 chunks of up to 1 MiB, only for Assets of the
@@ -389,7 +383,7 @@ outside the Project folder, including through symbolic links.
 
 ## The Project Overview
 
-The Overview (`overview.rs`) is built from what `project.sqlite` already holds:
+The Overview (`projects/overview.rs`) is built from what `project.sqlite` already holds:
 Conversations for the header, components other than approvals and `generated` Assets for the
 outputs (a file belongs to the first message that attaches it, as on the Files screen). Its
 own state is the one-row `overview` table: the summary with `summary_at`, and
@@ -406,30 +400,28 @@ summary.
 
 ## Secrets and accounts
 
-API keys, the Typesafe key and the Ai2 tokens live in the OS keychain (`secrets.rs`: Windows
+API keys, the Typesafe key and the Ai2 tokens live in the OS keychain (`accounts/secrets.rs`: Windows
 Credential Manager, macOS Keychain, or the Secret Service on Linux), never
 in Project folders, logs or events. The sidecar gets a secret per request with `secret.get`,
-and only for a provider its adapter declares; routing may only get the Typesafe key. The core
-refreshes the Ai2 access token before it expires (`ai2.rs`), so adapters always get a
+and only for a provider its adapter declares; routing names no provider and gets the Typesafe key, the only one it may get. The core
+refreshes the Ai2 access token before it expires (`accounts/ai2.rs`), so adapters always get a
 current one.
 
 ## The link protocol
 
-The core and the sidecar speak newline-delimited JSON frames (`link.rs`, `link.py`). The
+The core and the sidecar speak newline-delimited JSON frames (`sidecar/link.rs`, `link.py`). The
 sidecar keeps the original stdout for frames and sends all other output to stderr, which the
 core writes to `sidecar.log`.
 
-- **Handshake:** the sidecar sends `hello` with its protocol version, currently **15**. A
-  different version on either side shows the sidecar as incompatible, naming both; in
-  development the message also says which side is stale.
-- **Core → sidecar:** `adapters.list`, `run.start`, `run.cancel`, `route.start`,
-  `summary.start`, `draft.start`, `draft.cancel`, `core.response`.
-- **Sidecar → core:** `hello`, `adapters`, `run.delta`, `run.progress`, `step.started`,
-  `step.completed`, `run.paused`, `run.done`, `run.error`, `run.cancelled`, `route.done`,
-  `route.error`, `summary.done`, `summary.error`, `draft.delta`, `draft.done`, `draft.error`,
-  `core.request`.
-- `src-tauri/fixtures/sidecar-frames.json` holds an example of every frame, and
-  `src-tauri/fixtures/events.json` one of every event; tests on both sides parse them.
+- **Handshake:** the sidecar sends `hello` with its protocol version (`PROTOCOL` in
+  `link.py`, `SIDECAR_PROTOCOL` in `sidecar/link.rs`). A different version on either side shows the
+  sidecar as incompatible, naming both; in development the message also says which side is
+  stale.
+- `src-tauri/fixtures/sidecar-frames.json` holds an example of every frame. The core's tests
+  parse it; the sidecar's tests check that it handles every frame type the core sends, and
+  that each frame a test sends has an example there and no field the example lacks
+  (`sidecar/tests/conftest.py`). `src-tauri/fixtures/events.json` holds one of every event,
+  which the core's and the UI's tests parse.
 
 Bump the protocol version on both sides whenever either side starts relying on a frame,
 field or request method the other may not have.
@@ -445,8 +437,9 @@ one job:
 | Decided by | Its own code | Whoever calls it: adapter code, or a model the adapter offers it to | — |
 | Lives in | `adapters/` | `tools/` | `context.py` |
 
-An adapter reads, saves and shows only through tools; no adapter calls `ctx.read_asset`,
-`ctx.component` or `ctx.write_asset` itself.
+An adapter saves and shows only through tools; no adapter calls `ctx.read_asset`,
+`ctx.component` or `ctx.write_asset` itself. Other reads, such as `ctx.read_component` or
+`ctx.results`, an adapter may make directly.
 Every tool acts through `ctx`, so the core's checks and Project-folder confinement apply.
 
 | Tool | Does | Offered to models |

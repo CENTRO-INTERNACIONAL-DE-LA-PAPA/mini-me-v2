@@ -1,21 +1,23 @@
 //! Conversations and the message lifecycle. Every message change goes through
 //! `ProjectState::persist`, so it is stored as an event before anyone sees it.
 
+pub mod components;
+pub mod history;
+
 use rusqlite::{Connection, OptionalExtension, params};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
-use crate::approvals;
-use crate::assets;
-use crate::comments;
-use crate::components;
+use crate::documents::comments;
 use crate::error::{AppError, AppResult};
-use crate::link::{RunFile, RunMiniMe};
+use crate::projects::approvals;
+use crate::projects::assets;
+use crate::projects::store::{MessageAt, Project, ProjectState, parse_id};
 use crate::protocol::{
     AssetRef, Author, AuthorKind, Component, ErrorInfo, EventKind, Message, MessageStatus,
     TextComponent, TextComponentKind, new_id, now_ms,
 };
-use crate::store::{MessageAt, Project, ProjectState, parse_id};
+use crate::sidecar::link::{RunFile, RunMiniMe};
 
 pub const DEFAULT_TITLE: &str = "New conversation";
 const MAX_EMOJI_CHARS: usize = 16;
@@ -96,6 +98,10 @@ pub fn rename(project: &Project, conversation_id: Uuid, title: &str) -> AppResul
 pub fn delete(project: &Project, conversation_id: Uuid) -> AppResult<()> {
     let state = project.lock();
     state.require_conversation(conversation_id)?;
+    delete_rows(&state, conversation_id)
+}
+
+pub fn delete_rows(state: &ProjectState, conversation_id: Uuid) -> AppResult<()> {
     let id = conversation_id.to_string();
     let messages = "SELECT id FROM messages WHERE conversation_id = ?1";
     let tx = state.conn.unchecked_transaction()?;
@@ -884,7 +890,7 @@ mod tests {
 
         recover_interrupted(&project).unwrap();
 
-        let events = project.lock().events_after(conversation, 0).unwrap();
+        let events = crate::projects::store::test_support::stored_events(&project, conversation);
         match &events.last().unwrap().kind {
             EventKind::MessageFailed { message_id, error } => {
                 assert_eq!(*message_id, reply);
@@ -898,7 +904,7 @@ mod tests {
         assert_eq!(err.code, "reply_in_progress");
 
         recover_interrupted(&project).unwrap();
-        let (_, message) = project.lock().load_message(paused.message_id).unwrap().unwrap();
+        let (_, message) = project.lock().load_message_with(paused.message_id, true).unwrap().unwrap();
         assert_eq!(message.status, MessageStatus::Paused);
         assert_eq!(message.components[0].kind, "approval");
         let saved = paused_run(&project, paused.message_id, paused.component_id).unwrap();

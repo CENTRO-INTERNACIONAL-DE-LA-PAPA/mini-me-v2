@@ -121,7 +121,8 @@
           "file": "field-trial.csv"
         }
       ],
-      "ask": ["mini_me", "reaction", "needs_context", "component", "tools", "next_mini_me"]
+      "ask": ["mini_me", "reaction", "needs_context", "component", "tools", "next_mini_me"],
+      "jev_timeout_ms": 8000
     },
     {
       "type": "summary.start",
@@ -159,12 +160,6 @@
       "adapters": [
         {
           "id": "echo",
-          "description": "Streams your message back to you, one word at a time.",
-          "input_schema": {
-            "type": "object",
-            "properties": { "text": { "type": "string" } },
-            "required": ["text"]
-          },
           "providers": []
         }
       ]
@@ -199,9 +194,10 @@
       "type": "step.started",
       "run_id": "0199d0a0-0000-7000-8000-000000000301",
       "step_id": "summarize",
-      "call_id": "0199d0a0-0000-7000-8000-000000000311"
+      "call_id": "0199d0a0-0000-7000-8000-000000000311",
+      "name": "Summarize"
     },
-    { "type": "step.started", "run_id": "0199d0a0-0000-7000-8000-000000000301", "step_id": "ask", "call_id": null },
+    { "type": "step.started", "run_id": "0199d0a0-0000-7000-8000-000000000301", "step_id": "ask", "call_id": null, "name": "Check" },
     { "type": "step.completed", "run_id": "0199d0a0-0000-7000-8000-000000000301", "step_id": "summarize", "output": "Three plots." },
     {
       "type": "run.paused",

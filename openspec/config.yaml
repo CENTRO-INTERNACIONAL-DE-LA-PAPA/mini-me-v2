@@ -15,22 +15,23 @@ context: |
     Workflow has one Step. A Mini-Me may occasionally add a reaction to the user's message
     alongside its normal reply, to feel more alive; a reaction never replaces a reply.
   - Trait: what a Mini-Me can do. The smallest unit: one AI capability focused on one task
-    (two at most), with instructions, a model choice and a set of tools. Traits carry no
-    ordering. They live in a shared library: built-in or user-made, duplicable and editable;
-    Mini-Mes reference Traits from that library, so editing a Trait affects every Mini-Me
-    that uses it. "Skill" is reserved for LLM/Asta skill files and must not be used for Traits.
+    (two at most), with instructions. The model comes from Settings, and a prompt-based Trait
+    is offered every tool that has a form for models. Traits carry no ordering. They live in
+    a shared library: built-in or user-made, duplicable and editable; Mini-Mes reference
+    Traits from that library, so editing a Trait affects every Mini-Me that uses it. "Skill"
+    is reserved for LLM/Asta skill files and must not be used for Traits.
   - Adapter: the sidecar engine that runs a Trait, which every Trait names; what the Trait
-    always does. A developer concept, never shown to users.
+    always does. A developer concept, shown only in the Trait editor.
   - Tool: one action a Trait takes while it runs, such as reading a file, saving a file or
-    showing an Interactive Component. Each Trait lists its tools; an adapter's code takes
-    them, or the adapter offers them to its AI model to choose. Adapters read, save and show
-    only through tools.
+    showing an Interactive Component. An adapter's code takes them, or the adapter offers them
+    to its AI model to choose. Adapters save files and show components only through tools;
+    they may read through the core directly. The core's checks apply either way.
   - Workflow: how a Mini-Me uses its Traits. Each Mini-Me has exactly one Workflow: a graph
     of Steps that may include conditions, loops, parallel branches and human approvals.
   - Step: a node in a Workflow. A Trait Step runs a Trait (the same Trait may appear in
     several Steps); a control Step is an approval, condition, loop or parallel split/join.
     A Mini-Me's Traits are the Traits referenced by its Trait Steps.
-  - Text Component: an inline reference inside a message (@Mini-Me, #asset, $table or chart
+  - Text Component: an inline reference inside a message (@Mini-Me, #asset or chart
     Interactive Component). Shown as a chip in the UI and carried as a typed ID reference;
     when a message reaches a Trait, the backend resolves each reference so the Trait can
     access the referenced content.
@@ -101,8 +102,8 @@ context: |
   Credentials and cost:
   - Users bring their own LLM provider key and choose provider and model. Users log in with
     their own Ai2 account for Asta. The Typesafe key is a manually configured app setting.
-  - Secrets live in the OS keychain and are sent to the sidecar per run; 
-    never written to project folders, logs or events.
+  - Secrets live in the OS keychain; the sidecar requests each one per call (`secret.get`).
+    They are never written to project folders, logs or events.
   - The app must tell the user before any action that incurs an additional cost (beyond
     their normal LLM usage) and must not proceed without explicit confirmation.
 

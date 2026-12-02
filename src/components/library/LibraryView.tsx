@@ -15,6 +15,10 @@ import type { LibraryTab, View } from "../shell/view";
 import { MetaParts } from "@/components/ui/meta-parts";
 import { ErrorText } from "../shell/ErrorText";
 import { SearchInput } from "../shell/SearchInput";
+import { Hint } from "../shell/Hint";
+
+/** What the "Traits" tab tooltip says. */
+const TRAIT_TOOLTIP = "What a Mini-Me can do";
 
 /** A group's heading as the `@` list shows it, or the group itself for one it doesn't know. */
 const groupLabel = (group: string) => MINI_ME_GROUPS.find((g) => g.group === group)?.label ?? group;
@@ -54,10 +58,12 @@ export function LibraryView({ tab, onOpen }: { tab: LibraryTab; onOpen: (view: V
                 Mini-Mes
                 {library && <span className="tabular-nums">{library.mini_mes.length}</span>}
               </TabsTrigger>
-              <TabsTrigger value="traits">
-                Traits
-                {library && <span className="tabular-nums">{library.traits.length}</span>}
-              </TabsTrigger>
+              <Hint label={TRAIT_TOOLTIP}>
+                <TabsTrigger value="traits">
+                  Traits
+                  {library && <span className="tabular-nums">{library.traits.length}</span>}
+                </TabsTrigger>
+              </Hint>
             </TabsList>
           </Tabs>
           {library && (

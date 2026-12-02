@@ -1,8 +1,8 @@
 //! Tauri commands and the per-Conversation event channel.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
-use std::sync::{Arc, Mutex, MutexGuard};
+use std::sync::{Arc, Mutex, MutexGuard, mpsc};
 use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
@@ -13,37 +13,38 @@ use tauri_plugin_dialog::DialogExt;
 use tauri_plugin_opener::OpenerExt;
 use uuid::Uuid;
 
-use crate::ai2::{Ai2, Ai2Status, AppSecrets};
-use crate::approvals::{self, PausedApproval};
-use crate::assets::{self, AssetOrigin};
-use crate::comments;
+use crate::accounts::ai2::{Ai2, Ai2Status, AppSecrets};
+use crate::accounts::dataverse::{self, Dataset, DataverseFile, Search, SearchPage};
+use crate::accounts::secrets::{self, KeychainSecrets};
+use crate::accounts::settings::{AiSettings, CustomEndpoint, DebugSettings, HomeSettings, Settings};
+use crate::accounts::user_profile::{ProfileStore, UserProfile};
+use crate::app::features::{self, FEATURES, FeatureFlag};
+use crate::app::updates::{UpdateStatus, Updates};
+use crate::conversations::history::HISTORY_BUDGET_CHARS;
 use crate::conversations::{self, ConversationSummary, SendMessageInput};
-use crate::dataverse::{self, Dataset, DataverseFile, Search, SearchPage};
+use crate::documents::comments;
+use crate::documents::quarto;
+use crate::documents::suggestions;
 use crate::documents;
 use crate::error::{AppError, AppResult};
-use crate::features::{self, FEATURES, FeatureFlag};
+use crate::library::user_library::{LibraryStore, Skipped, TraitDraft};
+use crate::library::{MiniMe, MiniMeSummary, TraitSummary};
+use crate::projects::approvals::{self, PausedApproval};
+use crate::projects::assets::{self, AssetOrigin};
+use crate::projects::overview;
+use crate::projects::project_activity::{self, ProjectActivity};
+use crate::projects::store::{EventSink, Project};
 use crate::projects::{self, ProjectSummary};
-use crate::project_activity::{self, ProjectActivity};
 use crate::protocol::{
     AssetRef, Author, AuthorKind, Event, Message, MessageStatus, OpenedConversation, new_id,
     now_ms,
 };
-use crate::history::HISTORY_BUDGET_CHARS;
-use crate::library::{MiniMe, MiniMeSummary, TraitSummary};
-use crate::user_library::{LibraryStore, Skipped, TraitDraft};
-use crate::user_profile::{ProfileStore, UserProfile};
-use crate::overview;
-use crate::quarto;
-use crate::routing::{REACTION_CHANCE, ROUTE_TIMEOUT, RouteSettings, Routing};
-use crate::runs::{self, CANCEL_TIMEOUT, DraftEvent, RunningReply, Runs};
-use crate::secrets::{self, KeychainSecrets};
-use crate::settings::{AiSettings, CustomEndpoint, DebugSettings, HomeSettings, Settings};
-use crate::link::{ApiFormat, SummaryKind};
+use crate::sidecar::link::{ApiFormat, SummaryKind};
+use crate::sidecar::routing::{REACTION_CHANCE, ROUTE_TIMEOUT, Routing};
+use crate::sidecar::runs::asks::DraftEvent;
+use crate::sidecar::runs::{self, CANCEL_TIMEOUT, RouteSettings, RunningReply, Runs};
 use crate::sidecar::{LOG_FILE, Launch, SidecarLog, SidecarState, SidecarStatus, Supervisor, Timing};
-use crate::store::{EventSink, Project};
-use crate::suggestions;
 use crate::sync::locked;
-use crate::updates::{UpdateStatus, Updates};
 
 /// Whole Conversations, newest first, up to four times one call's history.
 const SUMMARY_BUDGET_CHARS: usize = HISTORY_BUDGET_CHARS * 4;
@@ -59,7 +60,6 @@ const MODEL_TEST_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(6
 const DRAFT_IDLE: std::time::Duration = std::time::Duration::from_secs(90);
 
 /// The key account Jev's routing uses.
-const TYPESAFE: &str = "typesafe";
 
 pub struct AppState {
     config_dir: PathBuf,
@@ -122,6 +122,8 @@ impl AppState {
             warm.status();
         });
         let is_canary = projects::is_canary(&identifier);
+        let gate = Arc::clone(&quarto);
+        let (hand_offs, handed_off) = mpsc::channel();
         let runs = Arc::new(Runs::new(
             Box::new(AppSecrets {
                 ai2: Arc::clone(&ai2),
@@ -129,17 +131,17 @@ impl AppState {
             Arc::clone(&log),
             CANCEL_TIMEOUT,
             Arc::clone(&library),
+            Arc::new(move || gate.require().map(|_| ())),
+            hand_offs,
         ));
-        let gate = Arc::clone(&quarto);
-        runs.set_document_gate(Arc::new(move || gate.require().map(|_| ())));
         runs.set_active_features(active_feature_ids(&settings, is_canary));
         runs.set_debug(settings.reply_debug(is_canary));
         let routing = Routing::new(
             Arc::clone(&library),
-            KeychainSecrets::saved().iter().any(|k| k == TYPESAFE),
+            KeychainSecrets::saved().iter().any(|k| k == secrets::TYPESAFE),
+            handed_off,
+            Arc::downgrade(&runs),
         );
-        let (router, calls) = (Arc::clone(&routing), Arc::downgrade(&runs));
-        runs.set_hand_off_router(Arc::new(move |handed| router.hand_off(calls.clone(), handed)));
         let sidecar = Supervisor::new(
             launch,
             Timing::for_build(),
@@ -504,17 +506,21 @@ fn active_feature_ids(settings: &Settings, is_canary: bool) -> Vec<String> {
     active.iter().map(|feature| feature.id.to_string()).collect()
 }
 
+fn active_flags(settings: &Settings, is_canary: bool) -> HashSet<String> {
+    active_feature_ids(settings, is_canary).into_iter().collect()
+}
+
 #[tauri::command(rename_all = "snake_case")]
 pub async fn list_feature_flags(state: State<'_, AppState>) -> AppResult<Vec<FeatureFlag>> {
     let active = state.settings().active_features(state.is_canary);
     Ok(active.into_iter().map(FeatureFlag::from).collect())
 }
 
-/// Fails with `wrong_key` when `key` belongs to no flag.
+/// Fails with `wrong_id` when `id` is no flag's.
 #[tauri::command(rename_all = "snake_case")]
-pub async fn unlock_feature_flag(state: State<'_, AppState>, key: String) -> AppResult<FeatureFlag> {
-    let feature = features::matching(FEATURES, &key)
-        .ok_or_else(|| AppError::new("wrong_key", "This key doesn't match any feature flag."))?;
+pub async fn unlock_feature_flag(state: State<'_, AppState>, id: String) -> AppResult<FeatureFlag> {
+    let feature = features::matching(FEATURES, &id)
+        .ok_or_else(|| AppError::new("wrong_id", "This ID doesn't match any feature flag."))?;
     state.change_features(|settings| settings.unlock_feature(feature.id))?;
     Ok(FeatureFlag::from(feature))
 }
@@ -537,7 +543,9 @@ pub async fn set_show_home_mini_mes(state: State<'_, AppState>, show: bool) -> A
 
 #[tauri::command(rename_all = "snake_case")]
 pub async fn list_mini_mes(state: State<'_, AppState>) -> AppResult<Vec<MiniMeSummary>> {
-    Ok(state.library.current().summaries())
+    let settings = state.settings();
+    let on = active_flags(&settings, state.is_canary);
+    Ok(state.library.current().summaries(&on))
 }
 
 /// Everything the Library view shows.
@@ -551,13 +559,15 @@ pub struct LibraryView {
     unreadable: Option<String>,
 }
 
-fn library_view(store: &LibraryStore) -> LibraryView {
-    let library = store.current();
+fn library_view(state: &AppState) -> LibraryView {
+    let settings = state.settings();
+    let on = active_flags(&settings, state.is_canary);
+    let library = state.library.current();
     LibraryView {
-        mini_mes: library.summaries(),
-        traits: library.trait_summaries(),
-        skipped: store.skipped(),
-        unreadable: store.unreadable(),
+        mini_mes: library.summaries(&on),
+        traits: library.trait_summaries(&on),
+        skipped: state.library.skipped(),
+        unreadable: state.library.unreadable(),
     }
 }
 
@@ -570,7 +580,7 @@ pub struct Saved {
 
 #[tauri::command(rename_all = "snake_case")]
 pub async fn list_library(state: State<'_, AppState>) -> AppResult<LibraryView> {
-    Ok(library_view(&state.library))
+    Ok(library_view(&state))
 }
 
 /// A Mini-Me with its Workflow, for its editor.
@@ -592,26 +602,26 @@ pub async fn get_mini_me(state: State<'_, AppState>, id: Uuid) -> AppResult<Mini
 #[tauri::command(rename_all = "snake_case")]
 pub async fn save_mini_me(state: State<'_, AppState>, mini_me: MiniMe) -> AppResult<Saved> {
     let id = state.library.save_mini_me(mini_me)?.id;
-    Ok(Saved { id, library: library_view(&state.library) })
+    Ok(Saved { id, library: library_view(&state) })
 }
 
 /// A nil ID creates; any other replaces.
 #[tauri::command(rename_all = "snake_case")]
 pub async fn save_trait(state: State<'_, AppState>, draft: TraitDraft) -> AppResult<Saved> {
     let id = state.library.save_trait(draft)?.id;
-    Ok(Saved { id, library: library_view(&state.library) })
+    Ok(Saved { id, library: library_view(&state) })
 }
 
 #[tauri::command(rename_all = "snake_case")]
 pub async fn delete_mini_me(state: State<'_, AppState>, id: Uuid) -> AppResult<LibraryView> {
     state.library.delete_mini_me(id)?;
-    Ok(library_view(&state.library))
+    Ok(library_view(&state))
 }
 
 #[tauri::command(rename_all = "snake_case")]
 pub async fn delete_trait(state: State<'_, AppState>, id: Uuid) -> AppResult<LibraryView> {
     state.library.delete_trait(id)?;
-    Ok(library_view(&state.library))
+    Ok(library_view(&state))
 }
 
 /// Keys themselves never leave the core.
@@ -717,11 +727,11 @@ pub async fn save_api_key(
     provider: String,
     key: String,
 ) -> AppResult<()> {
-    if provider == crate::ai2::AI2_ACCOUNT {
+    if provider == crate::accounts::ai2::AI2_ACCOUNT {
         return Err(AppError::invalid_input("The Ai2 account is managed by signing in and out."));
     }
     KeychainSecrets::save(&provider, &key)?;
-    if provider == TYPESAFE {
+    if provider == secrets::TYPESAFE {
         state.routing.key_saved(true);
     }
     Ok(())
@@ -729,11 +739,11 @@ pub async fn save_api_key(
 
 #[tauri::command(rename_all = "snake_case")]
 pub async fn remove_api_key(state: State<'_, AppState>, provider: String) -> AppResult<()> {
-    if provider == crate::ai2::AI2_ACCOUNT {
+    if provider == crate::accounts::ai2::AI2_ACCOUNT {
         return Err(AppError::invalid_input("The Ai2 account is managed by signing in and out."));
     }
     KeychainSecrets::remove(&provider)?;
-    if provider == TYPESAFE {
+    if provider == secrets::TYPESAFE {
         state.routing.key_saved(false);
     }
     Ok(())
@@ -1268,7 +1278,11 @@ pub async fn delete_asset(
     project_id: Uuid,
     asset_id: Uuid,
 ) -> AppResult<()> {
-    assets::delete(&*state.project(project_id)?, asset_id)
+    let project = state.project(project_id)?;
+    for thread in comments::list(&project, asset_id)? {
+        state.stop_replies(&project, thread.conversation_id)?;
+    }
+    assets::delete(&project, asset_id)
 }
 
 #[tauri::command(rename_all = "snake_case")]

@@ -1,5 +1,9 @@
 //! The sidecar process: launch, version handshake, liveness check, restarts, status and log.
 
+pub mod link;
+pub mod routing;
+pub mod runs;
+
 use std::io::{BufRead, BufReader, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdin, Command, Stdio};
@@ -9,9 +13,9 @@ use std::time::{Duration, Instant, SystemTime};
 
 use serde::Serialize;
 
-use crate::link::{self, AdapterInfo, CoreFrame, SIDECAR_PROTOCOL, SidecarFrame};
 use crate::protocol::now_ms;
-use crate::runs::{FrameSink, Runs};
+use crate::sidecar::link::{AdapterInfo, CoreFrame, SIDECAR_PROTOCOL, SidecarFrame};
+use crate::sidecar::runs::{FrameSink, Runs};
 use crate::sync::{Sink, Watched, locked};
 
 /// Restart delays by consecutive failure; the 5th consecutive failure stops retrying.
@@ -164,15 +168,6 @@ impl SidecarLog {
         Self {
             path,
             max_bytes,
-            lock: Mutex::new(()),
-        }
-    }
-
-    #[cfg(test)]
-    pub fn disabled() -> Self {
-        Self {
-            path: None,
-            max_bytes: 0,
             lock: Mutex::new(()),
         }
     }
@@ -777,7 +772,7 @@ fn exit(child: &Arc<Mutex<Child>>) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::runs::test_support::Recorder;
+    use crate::sidecar::runs::test_support::Recorder;
     use serde_json::json;
 
     #[test]
@@ -820,22 +815,24 @@ mod tests {
 
     #[test]
     fn handshake_lists_adapters_after_a_matching_hello() {
+        let dir = tempfile::tempdir().unwrap();
+        let log = SidecarLog::new(dir.path());
         let (tx, rx) = std::sync::mpsc::channel();
         tx.send(Incoming::Line("garbage\n".into())).unwrap();
         tx.send(hello(SIDECAR_PROTOCOL)).unwrap();
         tx.send(line(json!({ "type": "adapters", "adapters": [{
-            "id": "echo", "description": "", "input_schema": {}, "providers": []
+            "id": "echo", "providers": []
         }] })))
         .unwrap();
         let sink = Recorder::default();
-        let ready = handshake(&rx, &sink, soon(), false, &SidecarLog::disabled()).unwrap();
+        let ready = handshake(&rx, &sink, soon(), false, &log).unwrap();
         assert_eq!(ready.adapters[0].id, "echo");
         assert_eq!(*sink.0.lock().unwrap(), vec![CoreFrame::AdaptersList {}]);
 
         let (tx, rx) = std::sync::mpsc::channel();
         tx.send(hello(SIDECAR_PROTOCOL + 1)).unwrap();
         let sink = Recorder::default();
-        let err = handshake(&rx, &sink, soon(), false, &SidecarLog::disabled())
+        let err = handshake(&rx, &sink, soon(), false, &log)
             .err()
             .unwrap();
         assert!(matches!(err, HandshakeError::Incompatible(_)));
@@ -843,12 +840,12 @@ mod tests {
 
         let (_tx, rx) = std::sync::mpsc::channel::<Incoming>();
         let deadline = Instant::now() + Duration::from_millis(50);
-        let err = handshake(&rx, &Recorder::default(), deadline, false, &SidecarLog::disabled());
+        let err = handshake(&rx, &Recorder::default(), deadline, false, &log);
         assert_eq!(err.err(), Some(HandshakeError::Timeout));
 
         let (tx, rx) = std::sync::mpsc::channel();
         tx.send(Incoming::Closed).unwrap();
-        let err = handshake(&rx, &Recorder::default(), soon(), false, &SidecarLog::disabled());
+        let err = handshake(&rx, &Recorder::default(), soon(), false, &log);
         assert_eq!(err.err(), Some(HandshakeError::Closed));
     }
 }

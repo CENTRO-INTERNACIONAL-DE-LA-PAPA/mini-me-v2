@@ -1,7 +1,10 @@
 """A LangChain chat model per provider, and SDK errors turned into messages the user can act on."""
 
+import asyncio
 import re
 import sys
+from collections.abc import Callable
+from dataclasses import dataclass, field
 from typing import Any
 
 from pydantic import BaseModel, ValidationError
@@ -51,6 +54,40 @@ ANTHROPIC_MAX_TOKENS = 4096
 
 # Finish reasons of a provider's safety filter; asking again gets the same verdict.
 REFUSED = {"content_filter", "refusal"}
+
+ENDING_FIELDS = ("finish_reason", "stop_reason", "model_name", "error")
+
+
+@dataclass
+class Streamed:
+    wrote: bool = False
+    ending: dict[str, Any] = field(default_factory=dict)
+    reply: Any = None
+    cancelled: bool = False
+
+
+async def stream(
+    chat: Any,
+    messages: list[Any],
+    write: Callable[[str], None],
+    cancelled: asyncio.Event | None = None,
+) -> Streamed:
+    streamed = Streamed()
+    async for chunk in chat.astream(messages):
+        if cancelled is not None and cancelled.is_set():
+            streamed.cancelled = True
+            return streamed
+        metadata = getattr(chunk, "response_metadata", None) or {}
+        ending = {k: metadata[k] for k in ENDING_FIELDS if metadata.get(k) is not None}
+        streamed.ending.update(ending)
+        if usage := getattr(chunk, "usage_metadata", None):
+            streamed.ending["usage"] = dict(usage)
+        # `text` joins the chunk's text blocks, whatever shape the provider sends.
+        if text := str(chunk.text):
+            write(text)
+            streamed.wrote = True
+        streamed.reply = chunk if streamed.reply is None else streamed.reply + chunk
+    return streamed
 
 
 def chat_model(model: Model, key: str) -> Any:

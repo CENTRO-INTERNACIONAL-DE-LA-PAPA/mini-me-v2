@@ -4,7 +4,7 @@ Conversation's files and components as user prompt; the model reads them with to
 import json
 import sys
 import traceback
-from typing import Any, AsyncIterator
+from typing import Any
 
 from langchain_core.messages import (
     AIMessage,
@@ -15,14 +15,16 @@ from langchain_core.messages import (
 )
 
 from mini_me_sidecar import debug
-from mini_me_sidecar.adapters.base import TEXT_INPUT, Adapter, AdapterInfo, require_model
+from mini_me_sidecar.adapters.base import Adapter, AdapterInfo, require_model
 from mini_me_sidecar.adapters.providers import (
     PROVIDER_NAMES,
     chat_model,
     filtered,
+    log_error,
     provider_error,
+    stream,
 )
-from mini_me_sidecar.context import CallContext, Model, TraitError
+from mini_me_sidecar.context import CallContext, Model, Secret, TraitError
 from mini_me_sidecar.routing import mini_me_text
 from mini_me_sidecar.tools import DEFAULT_TOOLS, MODEL_TOOL_NAMES
 from mini_me_sidecar.workflow.model import earlier_outputs_text
@@ -84,8 +86,6 @@ MAX_LISTED = 50
 class Prompt(Adapter):
     info = AdapterInfo(
         id="prompt",
-        description="Answers with an AI model, following the Trait's instructions.",
-        input_schema=TEXT_INPUT,
         providers=tuple(PROVIDER_NAMES),
     )
 
@@ -120,7 +120,7 @@ class Prompt(Adapter):
         offered = {n: MODEL_TOOLS[n] for n in names if n in MODEL_TOOLS}
         chat = chat_model(model, key.reveal()).bind_tools([t.schema() for t in offered.values()])
 
-        await _converse(ctx, chat, messages, model, offered)
+        await _converse(ctx, chat, messages, model, offered, key)
 
 
 async def _converse(
@@ -129,6 +129,7 @@ async def _converse(
     messages: list[BaseMessage],
     model: Model,
     offered: dict[str, Any],
+    key: Secret,
 ) -> None:
     """Asks until the model answers without tools, running its calls for `MAX_TOOL_ROUNDS`."""
     tool_rounds = 0
@@ -138,7 +139,7 @@ async def _converse(
         last = tool_rounds >= MAX_TOOL_ROUNDS
         if last:
             messages.append(HumanMessage(LAST_ROUND))
-        reply = await _answer(ctx, chat, messages, model, separate=wrote)
+        reply = await _answer(ctx, chat, messages, model, key, separate=wrote)
         if reply is None:
             return
         said = bool(str(reply.text))
@@ -203,31 +204,32 @@ async def _answer(
     chat: Any,
     messages: list[BaseMessage],
     model: Model,
+    key: Secret,
     separate: bool = False,
 ) -> AIMessage | None:
     """One round: streams text into the call and returns the whole message, or None if cancelled.
     Asks again on an empty answer; with `separate`, the text starts a new paragraph."""
     name = PROVIDER_NAMES[model.provider]
     for _ in range(EMPTY_ANSWER_TRIES):
-        wrote = False
-        ending: dict[str, Any] = {}
-        reply: Any = None
+        started = False
+
+        def write(text: str) -> None:
+            nonlocal started
+            if separate and not started:
+                ctx.write(PARAGRAPH_BREAK)
+            started = True
+            ctx.write(text)
+
         try:
-            async for chunk, metadata in _stream(chat, messages):
-                if ctx.cancelled.is_set():
-                    return None
-                # `text` joins the chunk's text blocks, whatever shape the provider sends.
-                if text := str(chunk.text):
-                    if separate and not wrote:
-                        ctx.write(PARAGRAPH_BREAK)
-                    ctx.write(text)
-                    wrote = True
-                ending.update(metadata)
-                reply = chunk if reply is None else reply + chunk
+            streamed = await stream(chat, messages, write, ctx.cancelled)
         except TraitError:
             raise
         except Exception as error:
+            log_error(error, model, key.reveal())
             raise provider_error(error, model) from None
+        if streamed.cancelled:
+            return None
+        wrote, ending, reply = streamed.wrote, streamed.ending, streamed.reply
         if wrote and filtered(ending):
             print(f"[prompt] {name} stopped an answer: {ending}", file=sys.stderr, flush=True)
             raise TraitError(
@@ -412,16 +414,3 @@ def _messages(turns: list[tuple[str, str]]) -> list[BaseMessage]:
 
 
 # Chunk metadata worth logging when an answer is empty; none of it holds the key or text.
-ENDING_FIELDS = ("finish_reason", "stop_reason", "model_name", "error")
-
-
-async def _stream(
-    chat: Any, messages: list[BaseMessage]
-) -> AsyncIterator[tuple[Any, dict[str, Any]]]:
-    """Each chunk with its finish reason, model name and token counts, when sent."""
-    async for chunk in chat.astream(messages):
-        metadata = getattr(chunk, "response_metadata", None) or {}
-        ending = {k: metadata[k] for k in ENDING_FIELDS if metadata.get(k) is not None}
-        if usage := getattr(chunk, "usage_metadata", None):
-            ending["usage"] = dict(usage)
-        yield chunk, ending

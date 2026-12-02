@@ -1,5 +1,13 @@
 //! The Mini-Me Data folder and Project folders: creating, listing and opening Projects.
 
+pub mod approvals;
+pub mod assets;
+pub mod db;
+pub mod overview;
+pub mod paths;
+pub mod project_activity;
+pub mod store;
+
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -9,12 +17,11 @@ use serde::Serialize;
 use uuid::Uuid;
 
 use crate::conversations;
-use crate::db;
+use crate::documents::quarto;
 use crate::error::{AppError, AppResult};
-use crate::paths::ProjectPaths;
+use crate::projects::paths::ProjectPaths;
+use crate::projects::store::Project;
 use crate::protocol::{Origin, new_id, now_ms};
-use crate::quarto;
-use crate::store::Project;
 
 pub const DATA_FOLDER_NAME: &str = "Mini-Me Data";
 /// Mini-Me Canary's Projects folder, kept apart from Mini-Me's.

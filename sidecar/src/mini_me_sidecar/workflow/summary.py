@@ -6,7 +6,7 @@ from typing import Any
 from langchain_core.messages import HumanMessage, SystemMessage
 
 from mini_me_sidecar.adapters.base import require_model
-from mini_me_sidecar.adapters.providers import chat_model, provider_error
+from mini_me_sidecar.adapters.providers import chat_model, filtered, provider_error, stream
 from mini_me_sidecar.context import CallContext, TraitError
 from mini_me_sidecar.workflow.model import labelled_outputs
 
@@ -25,12 +25,21 @@ async def summarize(ctx: CallContext, message: str, earlier: list[dict[str, Any]
         [f"The user's message:\n{message}", "The Steps' outputs:", *labelled_outputs(earlier)]
     )
     chat = chat_model(model, key.reveal())
+    messages = [SystemMessage(SYSTEM), HumanMessage(material)]
     try:
-        async for chunk in chat.astream([SystemMessage(SYSTEM), HumanMessage(material)]):
-            if ctx.cancelled.is_set():
-                return
-            ctx.write(str(chunk.text))
-    except TraitError:
-        raise
+        streamed = await stream(chat, messages, ctx.write, ctx.cancelled)
     except Exception as error:
         raise provider_error(error, model) from None
+    if streamed.cancelled:
+        return
+    if filtered(streamed.ending):
+        raise TraitError(
+            "provider_refused",
+            "I couldn't write the summary: the content filter stopped me. Choose "
+            "another model in Settings.",
+        )
+    if not streamed.wrote:
+        raise TraitError(
+            "provider_empty",
+            "I sent an empty summary. Try again, or choose another model in Settings.",
+        )

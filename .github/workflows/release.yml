@@ -2,8 +2,7 @@
 # Windows, macOS and Linux installers from that commit and uploads them, with their signed update
 # files and latest.json, to a draft GitHub Release; once every platform built, publishes it,
 # tagged v<version>. Installed apps see the release from then on. A change to main whose version
-# is already tagged does nothing. This file follows canary.yml job by job: a change to the pinned
-# actions, Linux packages or bundles is made in both.
+# is already tagged does nothing. The platform builds are in build.yml, shared with canary.yml.
 name: Release
 
 on:
@@ -61,48 +60,11 @@ jobs:
   build:
     needs: draft
     if: needs.draft.outputs.release_id != ''
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - runner: windows-latest
-            bundles: nsis
-          - runner: macos-latest # Apple silicon
-            bundles: app,dmg
-          # An AppImage links against the build machine's glibc, so the oldest supported
-          # Ubuntu keeps it running on that release and newer ones.
-          - runner: ubuntu-22.04
-            bundles: appimage,deb
-    runs-on: ${{ matrix.runner }}
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
-        with:
-          node-version: lts/*
-          cache: npm
-      - uses: dtolnay/rust-toolchain@686976e191b89faba57d3206551f0f330d8cb249 # stable
-      - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
-        with:
-          workspaces: src-tauri
-      - uses: astral-sh/setup-uv@1c37ad07a6a961277cf70c0d37d6f313000f5884 # v10.3.0
-      - if: runner.os == 'Linux'
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev libdbus-1-dev patchelf
-      - run: npm ci
-      - uses: tauri-apps/tauri-action@1deb371b0cd8bd54025b384f1cd735e725c4060f # action-v1.0.0
-        env:
-          GITHUB_TOKEN: ${{ github.token }}
-          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
-          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
-        with:
-          releaseId: ${{ needs.draft.outputs.release_id }}
-          uploadUpdaterJson: true
-          updaterJsonPreferNsis: true
-          args: >-
-            --config src-tauri/tauri.release.conf.json
-            --config src-tauri/tauri.ci.conf.json
-            --bundles ${{ matrix.bundles }}
+    uses: ./.github/workflows/build.yml
+    with:
+      channel: release
+      release_id: ${{ needs.draft.outputs.release_id }}
+    secrets: inherit
 
   # Skipped while any platform's build has failed, so the release stays a draft; re-running the
   # failed jobs runs it afterwards.

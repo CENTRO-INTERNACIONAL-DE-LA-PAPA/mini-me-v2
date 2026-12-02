@@ -1103,6 +1103,7 @@ dependencies = [
     { name = "pointblank" },
     { name = "pyyaml" },
     { name = "scikit-learn" },
+    { name = "scipy" },
     { name = "statsmodels" },
     { name = "typesafe-sdk" },
 ]
@@ -1125,6 +1126,7 @@ requires-dist = [
     { name = "pointblank", specifier = ">=1.1.1" },
     { name = "pyyaml", specifier = ">=6.0.3" },
     { name = "scikit-learn", specifier = ">=1.9.1" },
+    { name = "scipy", specifier = ">=1.18.1" },
     { name = "statsmodels", specifier = ">=0.15.0" },
     { name = "typesafe-sdk", specifier = ">=0.7.5" },
 ]

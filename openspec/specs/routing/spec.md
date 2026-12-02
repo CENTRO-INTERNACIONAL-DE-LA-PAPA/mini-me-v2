@@ -33,8 +33,9 @@ message, from the answering Mini-Me. A reaction SHALL NOT replace the reply.
 For each user message, the Rust core SHALL ask the sidecar for one routing decision before
 the reply starts. The sidecar SHALL send one request to Typesafe's Jev (model `jev-latest`)
 with the message as the state and these Choice questions:
-- `mini_me`: only when the message mentions no Mini-Me; one option per Mini-Me, keyed by
-  its ID and described by its name, its description and the names of its Traits;
+- `mini_me`: only when the message mentions no Mini-Me; one option per Mini-Me the library
+  offers, keyed by its ID and described by its name, its description and the names of its
+  Traits;
 - `reaction`: options `none`, `👍`, `🎉`, `💛`, `😄`, `😡`, `😢`, `🥔`, `🤔`, `😮`, `💪`,
   `🌱`, `😅`, `🙏`, `☕`, `🧪`, `🌧️`, each described by when it fits;
 - `needs_context`: options `yes`, `no`;
@@ -47,7 +48,8 @@ with the message as the state and these Choice questions:
   source file's name, plus `none`;
 - `tools`: one option per tool with a form for models except hand-off, keyed by the tool's
   name and described by the description its model reads, plus `none`;
-- `next_mini_me`: one option per Mini-Me, keyed and described as in `mini_me`, plus `none`,
+- `next_mini_me`: one option per Mini-Me the library offers, keyed and described as in
+  `mini_me`, plus `none`,
   asking, when the message asks for more than one thing, which Mini-Me should handle what is
   asked after the first thing.
 
@@ -189,7 +191,7 @@ available. Adapters MAY ignore it.
 
 ### Requirement: Routing request on the link
 The core SHALL ask for a decision with `route.start`, payload
-`{ route_id, state, mini_mes, files, components, ask }`:
+`{ route_id, state, mini_mes, files, components, ask, jev_timeout_ms }`:
 - `route_id` is a new UUIDv7;
 - `mini_mes` is `[{ id, name, description, traits }]`, `traits` being the names of the
   Mini-Me's Traits, each once, in the order of their first Step;
@@ -200,7 +202,9 @@ The core SHALL ask for a decision with `route.start`, payload
 - `components` is `[{ id, kind, title, file }]`, the options of the `component` question,
   newest first, `file` being the source file's name, and empty when `ask` does not hold
   `component`; it holds no rows or other component data;
-- `ask` is the list of question IDs.
+- `ask` is the list of question IDs;
+- `jev_timeout_ms` is how long the sidecar may wait for Jev, in milliseconds, 2 seconds less
+  than the core waits for the decision.
 
 The sidecar SHALL answer with exactly one of:
 - `route.done { route_id, answers, asked }`, where each answer is `{ choice, confidence,
@@ -231,9 +235,14 @@ Typesafe key is missing.
 - **WHEN** the core sends `route.start` and no Typesafe key is saved
 - **THEN** the sidecar answers `route.error` with `asked` `null`
 
+#### Scenario: Jev is slow
+- **WHEN** the core sends `route.start` with `jev_timeout_ms` 8000 and Jev has not answered
+  after 8 seconds
+- **THEN** the sidecar answers `route.error` before the core stops waiting
+
 ### Requirement: Routing requests get the Typesafe key
-The sidecar SHALL get the Typesafe key with `secret.get` for provider `typesafe`, using
-`route_id` as the `call_id`, once per routing request.
+The sidecar SHALL get the Typesafe key with `secret.get` with no provider, using `route_id` as
+the `call_id`, once per routing request; the core answers it with the Typesafe key.
 
 #### Scenario: No key
 - **WHEN** the core has no Typesafe key
@@ -360,8 +369,9 @@ was stopped SHALL start nothing.
 - **THEN** no other reply starts
 
 ### Requirement: The Mini-Me list is passed on
-Every run SHALL carry `context.mini_mes`, `[{ id, name, description, traits }]`, every Mini-Me
-of the library with the names of its Traits, passed to each of its Trait calls.
+Every run SHALL carry `context.mini_mes`, `[{ id, name, description, traits }]`, every
+Mini-Me of the library except those hidden by a feature flag, with the names of its Traits,
+passed to each of its Trait calls.
 
 #### Scenario: Any reply
 - **WHEN** a reply's run starts
@@ -410,6 +420,7 @@ answer, `context.tools` SHALL be empty.
 #### Scenario: No decision
 - **WHEN** Typesafe cannot be reached
 - **THEN** the reply's `run.start` carries an empty `context.tools`
+
 ### Requirement: Jev recommends a hand-off above the threshold
 When the probabilities of Jev's `next_mini_me` answer for the Mini-Mes of the library other than
 the reply's own add up to at least the confidence threshold, the most probable of those Mini-Mes
