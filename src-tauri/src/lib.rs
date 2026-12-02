@@ -1,5 +1,6 @@
 mod accounts;
 mod app;
+mod code_runs;
 mod conversations;
 mod documents;
 mod error;
@@ -56,6 +57,7 @@ pub fn run() {
             ipc::send_message,
             ipc::stop_reply,
             ipc::answer_approval,
+            ipc::answer_code_run,
             ipc::list_paused_approvals,
             ipc::get_message_status,
             ipc::list_project_activity,
@@ -132,6 +134,8 @@ pub fn run() {
             ipc::unlock_feature_flag,
             ipc::lock_feature_flag,
             ipc::get_home_settings,
+            ipc::get_code_approval,
+            ipc::set_code_approval,
             ipc::set_show_home_mini_mes,
             ipc::ai2_start_sign_in,
             ipc::subscribe_ai2_status,

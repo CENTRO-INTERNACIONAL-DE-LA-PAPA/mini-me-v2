@@ -29,7 +29,7 @@ use super::{CallKind, Runs};
 pub const ASSET_CHUNK_BYTES: u64 = 1024 * 1024;
 
 /// The largest file a Trait may write with `asset.write`.
-const MAX_WRITE_BYTES: usize = 32 * 1024 * 1024;
+pub const MAX_WRITE_BYTES: usize = 32 * 1024 * 1024;
 
 #[derive(Deserialize)]
 struct ComponentAddParams {
@@ -244,6 +244,7 @@ impl Runs {
             "component.add" => add_component(&place, parse_params(params)?),
             "document.suggest" => self.suggest(&place, parse_params(params)?),
             "reply.hand_off" => self.accept_hand_off(call_id, &place, parse_params(params)?),
+            "code.run" => self.run_code(call_id, &place, adapter, parse_params(params)?),
             other => Err(AppError::new(
                 "unknown_method",
                 format!("The core has no request method called '{other}'."),

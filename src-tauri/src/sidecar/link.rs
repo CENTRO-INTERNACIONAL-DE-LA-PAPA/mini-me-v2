@@ -12,7 +12,7 @@ use crate::library::{Library, Workflow};
 use crate::protocol::{ErrorInfo, Message};
 
 /// The link protocol version. Both sides must report the same number.
-pub const SIDECAR_PROTOCOL: u32 = 22;
+pub const SIDECAR_PROTOCOL: u32 = 23;
 
 pub const REDACTED: &str = "[redacted]";
 

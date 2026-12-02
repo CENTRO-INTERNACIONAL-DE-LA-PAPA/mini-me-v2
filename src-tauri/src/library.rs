@@ -18,6 +18,7 @@ pub const SCRIBE: Uuid = Uuid::from_u128(0x5f0c8a2e_6d1b_4b7e_9a43_2c8e1f0d7b01)
 
 /// Offers every model tool to the Trait's AI model; the only adapter user-made Traits run on.
 pub const PROMPT_ADAPTER: &str = "prompt";
+pub const CODE_ADAPTER: &str = "code";
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct TraitDef {
@@ -552,14 +553,14 @@ mod tests {
         library.traits[1].id = library.traits[0].id;
         library.traits[0].name = "summarize".into();
         library.mini_mes[0].workflow.steps.clear();
-        let code = library.traits.iter().find(|t| t.name == "Code").unwrap().id;
+        let model = library.traits.iter().find(|t| t.name == "Model").unwrap().id;
         library.mini_mes[1].workflow.steps[0].kind =
-            StepKind::Trait { trait_id: code, show_results: false };
+            StepKind::Trait { trait_id: model, show_results: false };
         let problems = library.problems();
         assert!(problems.iter().any(|p| p.contains("share an ID")));
         assert!(problems.iter().any(|p| p.contains("Title Case")));
         assert!(problems.iter().any(|p| p.contains("has no Steps")));
-        assert!(problems.iter().any(|p| p.contains("placeholder Trait Code")));
+        assert!(problems.iter().any(|p| p.contains("placeholder Trait Model")));
 
         let mut library = Library::builtin();
         library.traits.push(user_trait("Plan Copy 2"));

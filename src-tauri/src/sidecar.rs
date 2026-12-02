@@ -109,6 +109,29 @@ impl Launch {
         }
     }
 
+    /// In development, the `.venv` that `uv run` creates when the sidecar starts.
+    pub fn python(&self) -> PathBuf {
+        match self {
+            Launch::Dev { project_dir } if cfg!(windows) => {
+                project_dir.join(".venv").join("Scripts").join("python.exe")
+            }
+            Launch::Dev { project_dir } => project_dir.join(".venv").join("bin").join("python3"),
+            Launch::Release { sidecar_dir } if cfg!(windows) => {
+                sidecar_dir.join("python").join("python.exe")
+            }
+            Launch::Release { sidecar_dir } => {
+                sidecar_dir.join("python").join("bin").join("python3")
+            }
+        }
+    }
+
+    pub fn packages(&self) -> Option<PathBuf> {
+        match self {
+            Launch::Dev { .. } => None,
+            Launch::Release { sidecar_dir } => Some(sidecar_dir.join("packages")),
+        }
+    }
+
     /// `-I` keeps the user's `PYTHON*` and site-packages out; `-X utf8` makes stderr UTF-8.
     pub fn command(&self) -> Command {
         let mut command = match self {
@@ -123,24 +146,14 @@ impl Launch {
                 command
             }
             Launch::Release { sidecar_dir } => {
-                let python = if cfg!(windows) {
-                    sidecar_dir.join("python").join("python.exe")
-                } else {
-                    sidecar_dir.join("python").join("bin").join("python3")
-                };
-                let mut command = Command::new(python);
+                let mut command = Command::new(self.python());
                 command
                     .args(["-I", "-X", "utf8"])
                     .arg(sidecar_dir.join("launch.py"));
                 command
             }
         };
-        #[cfg(windows)]
-        {
-            use std::os::windows::process::CommandExt;
-            const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-            command.creation_flags(CREATE_NO_WINDOW);
-        }
+        hide_console(&mut command);
         command
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
@@ -712,6 +725,17 @@ impl Supervisor {
             }
         }
     }
+}
+
+pub fn hide_console(command: &mut Command) {
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        command.creation_flags(CREATE_NO_WINDOW);
+    }
+    #[cfg(not(windows))]
+    let _ = command;
 }
 
 /// The newest modification time of the `.py` files anywhere under `dir`.

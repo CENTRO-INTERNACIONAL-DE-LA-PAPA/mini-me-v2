@@ -6,6 +6,7 @@
   "bundle": {
     "resources": {
       "resources/sidecar/": "sidecar/",
+      "runner/run_code.py": "runner/run_code.py",
       "resources/third-party.json": "third-party.json"
     }
   }

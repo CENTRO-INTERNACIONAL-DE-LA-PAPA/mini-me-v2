@@ -288,6 +288,13 @@ class CallContext:
         self._results = None
         return result["asset"]
 
+    async def run_code(self, code: str, inputs: list[str]) -> dict[str, Any]:
+        result = await self._requests.send(
+            self.call_id, "code.run", {"code": code, "inputs": inputs}
+        )
+        self._results = None
+        return result
+
     async def feature_on(self, feature_id: str) -> bool:
         result = await self._requests.send(self.call_id, "features.active", {})
         return feature_id in result["features"]

@@ -271,6 +271,16 @@ fn reply_event(project: &Project, message_id: Uuid, kind: EventKind) -> AppResul
     Ok(())
 }
 
+pub fn answer_code_run(
+    project: &Project,
+    message_id: Uuid,
+    component_id: Uuid,
+    approved: bool,
+) -> AppResult<()> {
+    let answer = serde_json::json!({ "approved": approved });
+    reply_event(project, message_id, EventKind::ComponentAnswered { message_id, component_id, answer })
+}
+
 /// The reply's Conversation; `reply_finished` unless the reply is still streaming.
 fn streaming_reply(state: &ProjectState, message_id: Uuid) -> AppResult<Uuid> {
     match state.message_place(message_id)? {

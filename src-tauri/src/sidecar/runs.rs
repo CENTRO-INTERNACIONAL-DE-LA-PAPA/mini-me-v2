@@ -11,6 +11,7 @@ use serde_json::Value;
 use uuid::Uuid;
 
 use crate::accounts::secrets::{SecretSource, is_provider};
+use crate::accounts::settings::CodeApproval;
 use crate::conversations::{self, ConversationStatus, PausedRun};
 use crate::documents::comments;
 use crate::error::{AppError, AppResult};
@@ -22,13 +23,16 @@ use crate::sidecar::link::{
     AdapterInfo, CallModel, CoreFrame, DebugParts, RouteMiniMe, RunComponent, RunContext, RunFile,
     RunHandOff, RunMiniMe, RunPlan, RunResume, RunTrait, SidecarFrame,
 };
+use crate::code_runs::CodeRunner;
 use crate::sidecar::SidecarLog;
 use crate::sync::locked;
 
 pub mod asks;
+mod code;
 pub mod hand_offs;
 mod keys;
 mod requests;
+pub use requests::MAX_WRITE_BYTES;
 
 use asks::{DraftEvent, Pending, RouteAnswers};
 use hand_offs::{HandOff, HandedOff};
@@ -216,6 +220,7 @@ pub struct Runs {
     subscribers: Mutex<Vec<RunningSink>>,
     library: Arc<LibraryStore>,
     secrets: Box<dyn SecretSource>,
+    code_runner: Box<dyn CodeRunner>,
     log: Arc<SidecarLog>,
     cancel_timeout: Duration,
     /// Asked before a Mini-Me writes or edits a document.
@@ -224,6 +229,8 @@ pub struct Runs {
     hand_offs: mpsc::Sender<HandedOff>,
     /// Feature flags that are on.
     features: Mutex<Vec<String>>,
+    code_approval: Mutex<CodeApproval>,
+    code_answers: Mutex<HashMap<Uuid, mpsc::Sender<bool>>>,
     /// What new runs collect for reply debug records.
     debug: Mutex<DebugParts>,
 }
@@ -236,23 +243,31 @@ impl Runs {
         library: Arc<LibraryStore>,
         document_gate: DocumentGate,
         hand_offs: mpsc::Sender<HandedOff>,
+        code_runner: Box<dyn CodeRunner>,
     ) -> Self {
         Self {
             inner: Mutex::new(Inner::default()),
             subscribers: Mutex::new(Vec::new()),
             library,
             secrets,
+            code_runner,
             log,
             cancel_timeout,
             document_gate,
             hand_offs,
             features: Mutex::new(Vec::new()),
+            code_approval: Mutex::new(CodeApproval::default()),
+            code_answers: Mutex::new(HashMap::new()),
             debug: Mutex::new(DebugParts::default()),
         }
     }
 
     pub fn set_debug(&self, parts: DebugParts) {
         *locked(&self.debug) = parts;
+    }
+
+    pub fn set_code_approval(&self, approval: CodeApproval) {
+        *locked(&self.code_approval) = approval;
     }
 
     /// For Traits that ask during a call.
@@ -805,6 +820,13 @@ pub mod test_support {
     use crate::projects::store::test_support::stored_events;
     use crate::projects::test_support::temp_project;
     use crate::protocol::{AuthorKind, EventKind, MessageStatus};
+    use crate::code_runs::on_device::OnDevice;
+    use crate::sidecar::Launch;
+
+    pub fn code_runner(dir: &std::path::Path) -> Box<dyn CodeRunner> {
+        let (home, data) = (dir.to_path_buf(), dir.to_path_buf());
+        Box::new(OnDevice::new(&Launch::dev(), dir.join("run_code.py"), home, data))
+    }
 
     /// The ID of the one Step of a `spec` run.
     pub const STEP: &str = "test";
@@ -905,6 +927,7 @@ pub mod test_support {
             Arc::new(LibraryStore::open(dir.path())),
             Arc::new(|| Ok(())),
             mpsc::channel().0,
+            code_runner(dir.path()),
         ));
         let sink = Arc::new(Recorder::default());
         runs.connect(
