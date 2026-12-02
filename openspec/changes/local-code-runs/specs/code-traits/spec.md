@@ -72,10 +72,9 @@ restarts and apply to every code Trait.
 - **THEN** later runs start without asking, and the reply still shows their code
 
 ### Requirement: Approving a run
-While the setting is "Ask before each run", the Mini-Me's run SHALL pause before each code run as
-it does at an approval Step, and the reply SHALL show the code with Run and Don't run. The answer
-SHALL resume the run in the same Step: Run runs that code; Don't run tells the model the user
-declined. Model calls made before the pause SHALL NOT be repeated.
+While the setting is "Ask before each run", each code run SHALL wait for the user's answer, and
+the reply SHALL show the code with Run and Don't run. Run runs exactly that code; Don't run tells
+the model the user declined. The Step goes on after either answer.
 
 #### Scenario: Run
 - **WHEN** the reply shows code waiting for approval and the user chooses Run
@@ -88,16 +87,6 @@ declined. Model calls made before the pause SHALL NOT be repeated.
 #### Scenario: Stopped while waiting
 - **WHEN** the user stops the reply while a run waits for approval
 - **THEN** no code runs, and Run and Don't run are no longer offered
-
-#### Scenario: Only the approved code runs
-- **WHEN** the run resumes after Run and the code it sends differs from the code the user
-  approved
-- **THEN** the core does not run it, and asks for approval of that code instead
-
-#### Scenario: App closed while waiting
-- **WHEN** the app closes while a run waits for approval, and reopens
-- **THEN** the reply still shows the code with Run and Don't run, and choosing Run resumes the
-  reply from that run
 
 ### Requirement: The reply shows the code and its output
 Each run SHALL appear in the reply as its code, then, once it has run, what it printed, its

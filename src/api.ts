@@ -90,6 +90,8 @@ export const api = {
     component_id: Uuid,
     answer: ApprovalAnswer,
   ) => invoke<void>("answer_approval", { project_id, message_id, component_id, answer }),
+  answerCodeRun: (project_id: Uuid, message_id: Uuid, component_id: Uuid, approved: boolean) =>
+    invoke<void>("answer_code_run", { project_id, message_id, component_id, approved }),
   /** Every reply paused at an approval, across all Projects, newest first. */
   listPausedApprovals: () => invoke<PausedApproval[]>("list_paused_approvals"),
   /** The status of a message; null once it no longer exists. */

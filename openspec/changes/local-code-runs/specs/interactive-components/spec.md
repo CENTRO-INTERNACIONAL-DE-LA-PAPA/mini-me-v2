@@ -4,8 +4,8 @@
 The Rust core SHALL add a `code-run` version 1 component for each run a code Trait asks for,
 with preview `{ code, approval }`, where `approval` is `ask` or `automatic`. It SHALL show the
 code as a code block. While it asks, it SHALL offer Run and Don't run; its answer
-`{ approved }` SHALL be accepted once, SHALL resume the paused run, and SHALL show as Approved or
-Not run.
+`{ approved }` SHALL be accepted once, SHALL let the waiting run go on, and SHALL show as Approved
+or Not run.
 
 #### Scenario: Waiting for approval
 - **WHEN** a run asks for approval

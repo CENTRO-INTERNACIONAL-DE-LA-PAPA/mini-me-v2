@@ -154,12 +154,6 @@ pub struct RunResume {
     pub text: Option<String>,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub struct PausedCode {
-    pub code: String,
-    pub inputs: Vec<Uuid>,
-}
-
 /// A Mini-Me as the routing request describes it to Jev.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct RouteMiniMe {
@@ -356,8 +350,6 @@ pub enum SidecarFrame {
         state: String,
         #[serde(default)]
         prompt: Option<String>,
-        #[serde(default)]
-        code: Option<PausedCode>,
     },
     #[serde(rename = "run.done")]
     RunDone { run_id: Uuid },

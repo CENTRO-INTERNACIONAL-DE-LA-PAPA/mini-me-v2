@@ -205,17 +205,7 @@
       "step_id": "ask",
       "output": "Three plots.",
       "state": "eyJmb3JtYXQiOjF9",
-      "prompt": "Which column is the outcome?",
-      "code": null
-    },
-    {
-      "type": "run.paused",
-      "run_id": "0199d0a0-0000-7000-8000-000000000302",
-      "step_id": "run-python",
-      "output": null,
-      "state": "eyJmb3JtYXQiOjF9",
-      "prompt": null,
-      "code": { "code": "print(1 + 1)", "inputs": ["0199d0a0-0000-7000-8000-000000000201"] }
+      "prompt": "Which column is the outcome?"
     },
     {
       "type": "run.summary",

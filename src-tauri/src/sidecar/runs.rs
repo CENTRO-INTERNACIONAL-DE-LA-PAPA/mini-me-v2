@@ -12,7 +12,7 @@ use uuid::Uuid;
 
 use crate::accounts::secrets::{SecretSource, is_provider};
 use crate::accounts::settings::CodeApproval;
-use crate::conversations::{self, Answered, ConversationStatus, PausedRun};
+use crate::conversations::{self, ConversationStatus, PausedRun};
 use crate::documents::comments;
 use crate::error::{AppError, AppResult};
 use crate::library::user_library::LibraryStore;
@@ -21,7 +21,7 @@ use crate::projects::store::Project;
 use crate::protocol::{Author, ErrorInfo, Message, new_id};
 use crate::sidecar::link::{
     AdapterInfo, CallModel, CoreFrame, DebugParts, RouteMiniMe, RunComponent, RunContext, RunFile,
-    PausedCode, RunHandOff, RunMiniMe, RunPlan, RunResume, RunTrait, SidecarFrame,
+    RunHandOff, RunMiniMe, RunPlan, RunResume, RunTrait, SidecarFrame,
 };
 use crate::code_runs::CodeRunner;
 use crate::sidecar::SidecarLog;
@@ -57,7 +57,6 @@ struct Paused {
     output: Option<String>,
     state: String,
     prompt: Option<String>,
-    code: Option<PausedCode>,
 }
 
 /// What a routing decision depends on besides the message.
@@ -231,6 +230,7 @@ pub struct Runs {
     /// Feature flags that are on.
     features: Mutex<Vec<String>>,
     code_approval: Mutex<CodeApproval>,
+    code_answers: Mutex<HashMap<Uuid, mpsc::Sender<bool>>>,
     /// What new runs collect for reply debug records.
     debug: Mutex<DebugParts>,
 }
@@ -257,6 +257,7 @@ impl Runs {
             hand_offs,
             features: Mutex::new(Vec::new()),
             code_approval: Mutex::new(CodeApproval::default()),
+            code_answers: Mutex::new(HashMap::new()),
             debug: Mutex::new(DebugParts::default()),
         }
     }
@@ -265,11 +266,11 @@ impl Runs {
         *locked(&self.debug) = parts;
     }
 
-    /// For Traits that ask during a call.
     pub fn set_code_approval(&self, approval: CodeApproval) {
         *locked(&self.code_approval) = approval;
     }
 
+    /// For Traits that ask during a call.
     pub fn set_active_features(&self, ids: Vec<String>) {
         *locked(&self.features) = ids;
     }
@@ -369,10 +370,10 @@ impl Runs {
         &self,
         project: Arc<Project>,
         conversation_id: Uuid,
-        answered: Answered,
+        paused: PausedRun,
         model: Option<CallModel>,
+        text: Option<String>,
     ) {
-        let Answered { paused, output: text, approved } = answered;
         let sink = match self.sink() {
             Ok(sink) => sink,
             Err(_) => {
@@ -407,7 +408,8 @@ impl Runs {
             );
             return;
         };
-        let resume = RunResume { state: paused.state, step_id: paused.step_id, approved, text };
+        let resume =
+            RunResume { state: paused.state, step_id: paused.step_id, approved: true, text };
         let reply = paused.message_id;
         self.launch(sink, project, conversation_id, &message, reply, saved.spec, model, Some(resume));
     }
@@ -665,7 +667,7 @@ impl Runs {
     }
 
     fn save_pause(&self, run: Run, step_id: String, paused: Paused) {
-        let Paused { output, state, prompt: written_prompt, code } = paused;
+        let Paused { output, state, prompt: written_prompt } = paused;
         if state.len() > MAX_STATE_BYTES {
             let _ = conversations::fail_reply(
                 &run.project,
@@ -675,11 +677,9 @@ impl Runs {
             );
             return;
         }
-        let asking = match (run.spec.workflow.step(&step_id).map(|s| &s.kind), code) {
-            (Some(StepKind::Trait { .. }), Some(code)) => code::asking_component(&code.code),
-            (Some(StepKind::Approval { prompt, answer, .. }), None) => {
-                let prompt = written_prompt.unwrap_or_else(|| prompt.clone());
-                conversations::approval_component(&step_id, &prompt, answer.is_some())
+        let (prompt, written) = match run.spec.workflow.step(&step_id).map(|s| &s.kind) {
+            Some(StepKind::Approval { prompt, answer, .. }) => {
+                (written_prompt.unwrap_or_else(|| prompt.clone()), answer.is_some())
             }
             _ => {
                 let _ = conversations::fail_reply(
@@ -700,7 +700,7 @@ impl Runs {
             output,
             state,
         };
-        let _ = conversations::pause_reply(&run.project, paused, asking);
+        let _ = conversations::pause_reply(&run.project, paused, &prompt, written);
     }
 
     /// Updates to a reply that has already ended are rejected by `conversations` and dropped.
@@ -737,8 +737,8 @@ impl Runs {
             SidecarFrame::StepCompleted { run_id, step_id, output } => {
                 self.step_completed(run_id, step_id, output);
             }
-            SidecarFrame::RunPaused { run_id, step_id, output, state, prompt, code } => {
-                self.paused(run_id, step_id, Paused { output, state, prompt, code });
+            SidecarFrame::RunPaused { run_id, step_id, output, state, prompt } => {
+                self.paused(run_id, step_id, Paused { output, state, prompt });
             }
             SidecarFrame::RunDone { run_id } => {
                 if let Some(run) = self.finish(run_id) {

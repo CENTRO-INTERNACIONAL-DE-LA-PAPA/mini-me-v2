@@ -20,7 +20,7 @@ use crate::protocol::new_id;
 use crate::sidecar::{Launch, hide_console};
 use crate::sync::locked;
 
-const POLL: Duration = Duration::from_millis(100);
+pub(crate) const POLL: Duration = Duration::from_millis(100);
 const STDERR_FILE: &str = "stderr.txt";
 
 pub struct OnDevice {

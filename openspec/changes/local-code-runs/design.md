@@ -65,7 +65,6 @@ See proposal.md for why. What this builds on:
    files.
 7. Reused from the parked plan: one contract; a `code` adapter offering its model one private
    run-Python tool and nothing else; a test Mini-Me with one code Trait behind a feature flag;
-   asking pauses the run as an approval Step does, the answer resuming it inside the same Step;
    up to three runs per Step; Python only, nothing installed at run time.
 
 ### Approach
@@ -73,10 +72,9 @@ See proposal.md for why. What this builds on:
 8. **Who owns what.**
    - **Sidecar:** the `code` adapter. It builds the model's material and runs the tool loop with
      the prompt adapter's code (shared, not copied), offering only run Python, which sends
-     `code.run` and returns the result to the model, up to three times. On `needs_approval` it
-     pauses the run.
+     `code.run` and returns the result to the model, up to three times.
    - **Rust core:** the `code.run` request (checks, approval, components, saving outputs), the
-     paused run and its resume, the contract and its on-device backend (folder, process, job
+     contract and its on-device backend (folder, process, job
      queue, limits, stop), and the approval setting.
    - **Runner script:** a short Python file the core starts for each run. It installs the guard,
      then runs `run.py` and writes the result. It holds nothing between runs.
@@ -130,23 +128,20 @@ See proposal.md for why. What this builds on:
     1. refuse unless the call's adapter is `code`;
     2. check the code size and that every input is an Asset the message references or an
        earlier Step of the same run attached to the reply, and their total size;
-    3. when the setting asks and the reply has no approved `code-run` component for this exact
-       code, answer `needs_approval`; otherwise use the approved component, or add one marked
-       automatic;
+    3. add the `code-run` component; when the setting asks, wait for its answer, and after Don't
+       run answer `{ declined: true }`;
     4. read the inputs through the confinement check and queue the job;
     5. save each output through `attach_generated`, applying the file limits;
     6. add the `code-output` component and answer the request.
 
-14. **Pausing inside a Step.** On `needs_approval`, the Step saves the adapter's conversation so
-    far (the model's messages, tool calls and results) into the Workflow state *before* the graph
-    interrupts, so resuming continues from that point without repeating model calls. The core
-    handles `run.paused` with `code` like an approval: it saves the run, adds the `code-run`
-    component, and on its answer sends `run.start` with `resume { approved }` for that Step. On
-    resume after Run, the adapter sends the approved code again and the core runs it; after Don't
-    run, the tool call returns "The user declined to run this code."
+14. **Waiting for approval.** The `code.run` request waits on its own thread for the answer to
+    its `code-run` component, checking every 100 ms whether the call ended, so the run never
+    pauses and nothing is saved or resumed. The answer comes through its own command,
+    `answer_code_run`, so `answer_approval` stays the path for paused runs only. Stopping the reply ends the
+    wait with `call_not_active`; a reply that ended shows the code without buttons. After Don't
+    run, the tool tells the model "The user declined to run this code."
 
-15. **Protocol.** `code.run` is a new request method; `run.paused` gains `code` and `resume`'s
-    `approved` carries a code run's answer. Both are added to
+15. **Protocol.** `code.run` is a new request method, added to
     `src-tauri/fixtures/sidecar-frames.json`, and the link protocol version rises to 23. No new
     event type: the components use `component.added` and `component.answered`.
 
@@ -194,10 +189,8 @@ Choices made while writing the specs; each changes only a value or a small behav
   checks show leftovers.
 - **[Kept folders grow]** Every run's inputs are copied and kept. → Accepted; removed with the
   Project; a clean-up can come later.
-- **[Pausing inside a Step]** If the adapter's conversation is not saved before the interrupt,
-  resuming repeats model calls, which costs money and can change the code. → Saved into the
-  Workflow state first; the in-app check approves a run after a restart and watches that no
-  earlier model call repeats.
+- **[Closing the app while a run waits]** The waiting request lives only in memory. → Accepted:
+  the reply ends as any interrupted reply does, and the user sends the message again.
 - **[Development runs]** In `tauri dev` the runner runs in the `uv` environment, whose Python
   path differs from a release's. → The guard reads the install and packages paths from
   `sys.prefix` and `sys.path` at start, not from fixed paths; one in-app check runs on a release

@@ -57,6 +57,7 @@ pub fn run() {
             ipc::send_message,
             ipc::stop_reply,
             ipc::answer_approval,
+            ipc::answer_code_run,
             ipc::list_paused_approvals,
             ipc::get_message_status,
             ipc::list_project_activity,

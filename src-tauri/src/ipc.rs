@@ -782,6 +782,18 @@ pub async fn stop_reply(
     state.stop_replies(&*state.project(project_id)?, conversation_id)
 }
 
+#[tauri::command(rename_all = "snake_case")]
+pub async fn answer_code_run(
+    state: State<'_, AppState>,
+    project_id: Uuid,
+    message_id: Uuid,
+    component_id: Uuid,
+    approved: bool,
+) -> AppResult<()> {
+    let project = state.project(project_id)?;
+    state.runs.answer_code_run(&project, message_id, component_id, approved)
+}
+
 /// Rejecting ends the reply with the output so far; every other answer resumes the run.
 #[tauri::command(rename_all = "snake_case")]
 pub async fn answer_approval(
@@ -793,22 +805,22 @@ pub async fn answer_approval(
 ) -> AppResult<()> {
     let project = state.project(project_id)?;
     // Checked first so the answer is not recorded when the run could not resume.
-    let resumes = conversations::answer_resumes(&project, message_id, component_id, &answer)?;
-    if resumes && state.sidecar.status().state != SidecarState::Ready {
+    conversations::paused_run(&project, message_id, component_id)?;
+    if answer.resumes() && state.sidecar.status().state != SidecarState::Ready {
         return Err(AppError::new(
             "sidecar_unavailable",
             "Mini-Me cannot continue yet. Wait until it is ready, then approve again.",
         ));
     }
     let answered = conversations::answer_approval(&project, message_id, component_id, &answer)?;
-    if resumes {
+    if answer.resumes() {
         let conversation_id = project
             .lock()
             .message_place(message_id)?
             .map(|(conversation, _)| conversation)
             .ok_or_else(|| AppError::not_found("Message not found"))?;
         let model = state.settings().ai.model();
-        state.runs.resume(project, conversation_id, answered, model);
+        state.runs.resume(project, conversation_id, answered.paused, model, answered.output);
     }
     Ok(())
 }

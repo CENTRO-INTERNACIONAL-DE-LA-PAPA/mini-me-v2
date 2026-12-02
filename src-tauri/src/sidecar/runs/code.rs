@@ -1,15 +1,19 @@
 //! The `code.run` request: a code Trait asking the core to run its model's Python.
 
+use std::sync::mpsc::{self, RecvTimeoutError};
+
 use serde::Deserialize;
 use serde_json::{Value, json};
 use uuid::Uuid;
 
 use crate::accounts::settings::CodeApproval;
+use crate::code_runs::on_device::POLL;
 use crate::code_runs::{self, Dropped, InputFile, Job, Outcome, TIME_LIMIT};
 use crate::conversations::{self, NewComponent};
 use crate::error::{AppError, AppResult};
 use crate::library::CODE_ADAPTER;
 use crate::projects::assets;
+use crate::projects::store::Project;
 use crate::protocol::{AssetRef, TextComponentKind};
 use crate::sync::locked;
 
@@ -40,13 +44,15 @@ impl Runs {
             ));
         }
         let inputs = read_inputs(place, &p.inputs)?;
-        self.approve(place, &p.code, *locked(&self.code_approval))?;
+        let stop = || self.lock().run_of_call(call_id).is_none();
+        if !self.approve(place, &p.code, *locked(&self.code_approval), &stop)? {
+            return Ok(json!({ "declined": true }));
+        }
         let job = Job {
             code: p.code,
             inputs,
             time_limit: TIME_LIMIT,
         };
-        let stop = || self.lock().run_of_call(call_id).is_none();
         let outcome = code_runs::run(self.code_runner.as_ref(), &place.project.paths, job, &stop)?;
         let saved = save_outputs(place, &outcome)?;
         show_output(place, &outcome, &saved).map_err(reply_ended)?;
@@ -58,42 +64,62 @@ impl Runs {
         }))
     }
 
-    fn approve(&self, place: &Place, code: &str, approval: CodeApproval) -> AppResult<()> {
+    fn approve(
+        &self,
+        place: &Place,
+        code: &str,
+        approval: CodeApproval,
+        stop: code_runs::Stop,
+    ) -> AppResult<bool> {
+        let shown = code_run_component(code, approval);
+        let step_id = Some(place.step_id.as_str());
+        let component_id =
+            conversations::add_core_component(&place.project, place.reply, step_id, shown)
+                .map_err(reply_ended)?;
         match approval {
-            CodeApproval::Ask if approved_in_reply(place, code)? => Ok(()),
-            CodeApproval::Ask => Err(AppError::new(
-                "needs_approval",
-                "The user has not approved this code yet.",
-            )),
-            CodeApproval::Automatic => {
-                let mut shown = asking_component(code);
-                shown.preview["approval"] = json!("automatic");
-                let step_id = Some(place.step_id.as_str());
-                conversations::add_core_component(&place.project, place.reply, step_id, shown)
-                    .map_err(reply_ended)?;
-                Ok(())
-            }
+            CodeApproval::Automatic => Ok(true),
+            CodeApproval::Ask => self.wait_for_answer(component_id, stop),
         }
+    }
+
+    fn wait_for_answer(&self, component_id: Uuid, stop: code_runs::Stop) -> AppResult<bool> {
+        let (sender, answers) = mpsc::channel();
+        locked(&self.code_answers).insert(component_id, sender);
+        let answer = loop {
+            match answers.recv_timeout(POLL) {
+                Ok(approved) => break Ok(approved),
+                Err(RecvTimeoutError::Timeout) if !stop() => continue,
+                Err(_) => break Err(AppError::new("call_not_active", "This Trait call has ended.")),
+            }
+        };
+        locked(&self.code_answers).remove(&component_id);
+        answer
+    }
+
+    pub fn answer_code_run(
+        &self,
+        project: &Project,
+        message_id: Uuid,
+        component_id: Uuid,
+        approved: bool,
+    ) -> AppResult<()> {
+        let waiting = locked(&self.code_answers).remove(&component_id).ok_or_else(|| {
+            AppError::new("not_waiting", "This code is no longer waiting for an answer.")
+        })?;
+        let recorded = conversations::answer_code_run(project, message_id, component_id, approved);
+        let _ = waiting.send(approved && recorded.is_ok());
+        recorded
     }
 }
 
-pub(super) fn asking_component(code: &str) -> NewComponent {
+fn code_run_component(code: &str, approval: CodeApproval) -> NewComponent {
     NewComponent {
         kind: "code-run".into(),
         version: 1,
         text: format!("Code to run:\n{code}"),
-        preview: json!({ "code": code, "approval": "ask" }),
+        preview: json!({ "code": code, "approval": approval }),
         source_asset_id: None,
     }
-}
-
-fn approved_in_reply(place: &Place, code: &str) -> AppResult<bool> {
-    let reply = place.project.lock().load_message_with(place.reply, true)?;
-    Ok(reply.is_some_and(|(_, message)| {
-        message.components.iter().any(|c| {
-            c.kind == "code-run" && c.preview["code"] == code && c.answer["approved"] == true
-        })
-    }))
 }
 
 fn read_inputs(place: &Place, ids: &[Uuid]) -> AppResult<Vec<InputFile>> {
@@ -221,7 +247,10 @@ fn cut(text: &str, max_chars: usize) -> Option<String> {
 mod tests {
     use serde_json::json;
 
-    use super::super::test_support::{error_code, quick};
+    use super::super::test_support::{STEP, error_code, quick, result};
+    use crate::code_runs::on_device::POLL;
+    use crate::sidecar::link::SidecarFrame;
+    use crate::sync::locked;
     use crate::projects::assets;
     use crate::projects::test_support::user;
 
@@ -246,11 +275,39 @@ mod tests {
     }
 
     #[test]
-    fn unapproved_code_never_runs_while_the_user_is_asked() {
+    fn code_runs_only_after_the_user_chooses_run() {
         let f = quick();
-        let (call_id, _) = f.start_call("code");
-        let run = json!({ "code": "print(1)", "inputs": [] });
-        let response = f.runs.respond("r".into(), call_id, "code.run", run);
-        assert_eq!(error_code(response).as_deref(), Some("needs_approval"));
+        let (run_id, reply) = f.start("code");
+        let ask = |answer: Option<bool>| {
+            let call_id = f.step(run_id, STEP);
+            let run = json!({ "code": "print(1)", "inputs": [] });
+            std::thread::scope(|scope| {
+                let asked = scope.spawn(|| f.runs.respond("r".into(), call_id, "code.run", run));
+                let component_id = loop {
+                    if let Some(id) = locked(&f.runs.code_answers).keys().next().copied() {
+                        break id;
+                    }
+                    std::thread::sleep(POLL);
+                };
+                match answer {
+                    Some(approved) => {
+                        f.runs.answer_code_run(&f.project, reply, component_id, approved).unwrap()
+                    }
+                    None => f.runs.handle(SidecarFrame::RunDone { run_id }),
+                }
+                asked.join().unwrap()
+            })
+        };
+
+        let runs_made = || {
+            let folder = f.project.paths.resolve("sandboxes").unwrap();
+            std::fs::read_dir(folder).map_or(0, |entries| entries.count())
+        };
+        assert_eq!(result(ask(Some(false))), json!({ "declined": true }));
+        assert_eq!(runs_made(), 0);
+        ask(Some(true));
+        assert_eq!(runs_made(), 1);
+        assert_eq!(error_code(ask(None)).as_deref(), Some("call_not_active"));
+        assert_eq!(runs_made(), 1);
     }
 }

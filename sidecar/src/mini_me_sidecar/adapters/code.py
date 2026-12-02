@@ -67,13 +67,16 @@ class PythonRuns:
             return {
                 "error": f"You have used all {MAX_RUNS} runs. Answer from what they returned."
             }
-        self.made += 1
         try:
             result = await ctx.run_code(code, inputs or [])
         except CoreRequestError as error:
             if error.code == "call_not_active":
                 raise
+            self.made += 1
             return {"error": f"I couldn't run the code: {error}"}
+        if result.get("declined"):
+            return {"declined": "The user declined to run this code."}
+        self.made += 1
         return bounded(result)
 
 
