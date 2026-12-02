@@ -64,7 +64,7 @@ See proposal.md for why. What this builds on:
 6. **Inputs are copied** into the run's folder, whatever their size; no links to the Asset
    files.
 7. Reused from the parked plan: one contract; a `code` adapter offering its model one private
-   run-Python tool and nothing else; a test Mini-Me with one code Trait behind a feature flag;
+   run-Python tool and nothing else; a Mini-Me with one code Trait;
    up to three runs per Step; Python only, nothing installed at run time.
 
 ### Approach
@@ -154,7 +154,7 @@ See proposal.md for why. What this builds on:
 
 Choices made while writing the specs; each changes only a value or a small behaviour:
 
-17. **Names:** flag `code-runs` ("Code Runs"), Mini-Me Coder (group Data), Trait *Run Python*,
+17. **Names:** Mini-Me Coder (group Data), Trait *Run Python*,
     capability `code-runs`, error code `runner_unavailable` when Python cannot start.
 18. **Limits:** code 64 KiB; inputs 200 MiB in total; 120 seconds per run; 20 saved files of at
     most 32 MiB each (the save-a-file limit); output to the model 32,000 characters (v1's value);

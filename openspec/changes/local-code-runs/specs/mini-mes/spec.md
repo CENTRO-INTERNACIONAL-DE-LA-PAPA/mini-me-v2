@@ -42,23 +42,22 @@ Mini-Me SHALL ship with nineteen Mini-Mes:
   groups, finds what goes with an outcome and checks for confounders, or follows a trend over
   time"; the Workflow described by the Diagnostic Analytics requirement below.
 - **Coder:** "Writes and runs Python on your files to answer a request"; one Step running
-  *Run Python*, a Trait whose adapter is `code`. It exists to try code runs.
+  *Run Python*, a Trait whose adapter is `code`.
 
 Exploratory Data Analysis and Diagnostic Analytics are gated behind the experimental-traits
 feature flag, and so are the eight Traits only they use: *Describe Variables*, *Find
 Correlations*, *Detect Outliers*, *Find Clusters*, *Compare Groups*, *Find Drivers*, *Check
 Confounders* and *Analyze Trends*. *Plot* and *Profile Data* are not gated, because the
-stable Plotter and Profiler share them. Coder and *Run Python* are gated behind the
-code-runs feature flag.
+stable Plotter and Profiler share them.
 
 Their colours follow DESIGN.md's Mini-Me colour family, and no two share a colour.
 
 #### Scenario: Mini-Mes available
 - **WHEN** the user types `@` in the composer
 - **THEN** Scribe, Assistant, Researcher, Theorist, Explorer, Skeptic, Planner, Inquirer,
-  Experimenter, Profiler, Validator, Curator, Linker, Plotter, CIP's Archivist and
-  Investigator are offered, with Exploratory Data Analysis and Diagnostic Analytics only
-  while the experimental-traits flag is on, and Coder only while the code-runs flag is on
+  Experimenter, Profiler, Validator, Curator, Linker, Plotter, CIP's Archivist, Investigator
+  and Coder are offered, with Exploratory Data Analysis and Diagnostic Analytics only while
+  the experimental-traits flag is on
 
 #### Scenario: General question
 - **WHEN** the user sends "@Assistant what is late blight?"
@@ -82,6 +81,6 @@ Analysis, Diagnostic Analytics and Coder.
 
 #### Scenario: Data Mini-Mes
 - **WHEN** the user types "@" alone
-- **THEN** Profiler, Validator, Curator, Linker, Plotter and CIP's Archivist are listed
+- **THEN** Profiler, Validator, Curator, Linker, Plotter, CIP's Archivist and Coder are listed
   under Data, with Exploratory Data Analysis and Diagnostic Analytics only while the
-  experimental-traits flag is on, and Coder only while the code-runs flag is on
+  experimental-traits flag is on

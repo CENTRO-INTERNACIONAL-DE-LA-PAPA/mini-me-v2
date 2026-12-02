@@ -45,6 +45,11 @@ context: |
   - The Rust core is the source of truth: persistence, filesystem access, permissions,
     secrets, and the event log. The Python sidecar only executes Traits and Mini-Mes and
     holds no durable state of its own.
+  - Model-written code runs only through the Rust core's code-run contract, in a process the
+    core starts in the run's own folder under the Project's `sandboxes/`. For now it runs on
+    the device without an OS-level sandbox: a guard inside Python refuses the network, other
+    programs, writes outside the run's folder and reads in the home and Mini-Me Data folders.
+    It stops careless code, not hostile code.
   - One event protocol everywhere: every interaction (message created/streamed/updated,
     attachments, Interactive Components, reactions, status, approvals, cancellation) is a
     typed event in a shared envelope. Rust persists events before forwarding them.
@@ -108,7 +113,7 @@ context: |
     their normal LLM usage) and must not proceed without explicit confirmation.
 
   Not in scope yet (design so it can be added later, but do not build):
-  - Code execution (Python/R) by Traits, and the OS-level sandbox it requires.
+  - An OS-level sandbox for code runs, and R code execution.
   - Collaboration between Mini-Me instances; Microsoft SSO identities.
   - Dataverse upload.
 

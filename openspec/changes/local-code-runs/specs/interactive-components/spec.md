@@ -21,7 +21,7 @@ or Not run.
 
 ### Requirement: Code output component
 After a run, the Rust core SHALL add a `code-output` version 1 component below its `code-run`,
-with preview `{ printed, error, saved: [asset_id], dropped: [{ name, reason }] }`. Printed text
+with preview `{ printed, error, saved: [{ asset_id, name }], dropped: [{ name, reason }] }`. Printed text
 longer than 20,000 characters SHALL be cut to its start and its end in the preview, and the full
 text saved as a hidden file the component links to.
 

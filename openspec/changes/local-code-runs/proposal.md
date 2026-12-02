@@ -32,7 +32,7 @@ sandboxed backend can serve later.
   its answer.
 - **Approval.** A setting chooses between asking before every run (the default) and running
   automatically. The reply always shows the code and its output.
-- **A test Mini-Me with one code Trait**, behind a new feature flag.
+- **Coder**, a Mini-Me with one code Trait.
 - The link protocol gains the request a code Trait uses to ask the core for a run.
 - `openspec/config.yaml` moves Python code execution out of "Not in scope yet" and records that
   model-written code runs only through the core's code-run contract, on the device and
@@ -53,8 +53,7 @@ sandboxed backend can serve later.
   protocol version.
 - `interactive-components`: the component kinds that show a code run and its output, which only
   the core adds.
-- `feature-flags`: the release carries the new flag.
-- `mini-mes`: the test Mini-Me among the predefined Mini-Mes, behind the new flag.
+- `mini-mes`: Coder among the predefined Mini-Mes.
 
 ## Out of scope
 
@@ -80,8 +79,7 @@ sandboxed backend can serve later.
   imports it.
 - **Sidecar:** the code adapter, sharing the prompt adapter's tool loop.
 - **UI:** the two component renderers and the approval setting.
-- **Library:** the test Mini-Me and its Trait in `builtin.json`, and the new flag in
-  `features.rs`.
+- **Library:** Coder and its Trait in `builtin.json`.
 - **No new dependency:** the bundled Python and its packages (pandas, numpy, scipy,
   scikit-learn, statsmodels, openpyxl) are already shipped for the sidecar, on Windows, macOS
   and Linux, with no system prerequisite.

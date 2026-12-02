@@ -60,7 +60,7 @@ their end, with a note saying how much was left out.
 
 ### Requirement: Approval setting
 Settings SHALL offer how code runs are approved: "Ask before each run", the default, or "Run
-automatically", only while the code-runs feature flag is on. The choice SHALL persist across
+automatically". The choice SHALL persist across
 restarts and apply to every code Trait.
 
 #### Scenario: Default

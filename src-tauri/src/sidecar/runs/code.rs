@@ -196,7 +196,8 @@ fn show_output(place: &Place, outcome: &Outcome, saved: &[AssetRef]) -> AppResul
         }
         None => (outcome.printed.clone(), None),
     };
-    let saved_ids: Vec<Uuid> = saved.iter().map(|a| a.id).collect();
+    let saved_files: Vec<Value> =
+        saved.iter().map(|a| json!({ "asset_id": a.id, "name": a.name })).collect();
     let card = NewComponent {
         kind: "code-output".into(),
         version: 1,
@@ -204,7 +205,7 @@ fn show_output(place: &Place, outcome: &Outcome, saved: &[AssetRef]) -> AppResul
         preview: json!({
             "printed": printed,
             "error": outcome.error,
-            "saved": saved_ids,
+            "saved": saved_files,
             "dropped": outcome.dropped,
         }),
         source_asset_id: full,

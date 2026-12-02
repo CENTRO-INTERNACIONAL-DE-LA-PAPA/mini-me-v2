@@ -16,11 +16,6 @@ pub const FEATURES: &[Feature] = &[
         name: "Experimental Traits",
         description: "The experimental data analytics Mini-Mes and their Traits.",
     },
-    Feature {
-        id: "code-runs",
-        name: "Code Runs",
-        description: "Mini-Mes that write and run Python on your files.",
-    },
 ];
 
 /// A flag as the UI shows it.

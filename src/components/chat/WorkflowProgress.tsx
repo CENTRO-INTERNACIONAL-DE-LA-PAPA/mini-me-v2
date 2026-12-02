@@ -79,6 +79,10 @@ export function componentPlaces(
       own.push(component);
       continue;
     }
+    if (isAskingCodeRun(component, replyStatus)) {
+      own.push(component);
+      continue;
+    }
     const step = index == null ? undefined : steps[index];
     if (index != null && step?.done) {
       byStep.set(index, [...(byStep.get(index) ?? []), component]);
@@ -88,6 +92,16 @@ export function componentPlaces(
     }
   }
   return { own, byStep };
+}
+
+function isAskingCodeRun(component: Component, replyStatus: MessageStatus): boolean {
+  const preview = component.preview as { approval?: string } | null;
+  return (
+    component.kind === "code-run" &&
+    preview?.approval === "ask" &&
+    component.answer == null &&
+    replyStatus === "streaming"
+  );
 }
 
 interface Props {

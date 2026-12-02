@@ -20,22 +20,18 @@ import { useLoad } from "../../hooks/useLoad";
 
 import type { CodeApproval, QuartoStatus } from "../../protocol/types";
 
-import { useFeatureFlags } from "../../hooks/useFeatureFlags";
 import { recheckQuarto, showQuarto, useQuarto } from "../../hooks/useQuarto";
 import { refreshUserProfile, useUserProfile } from "../../hooks/useUserProfile";
 
 import { SettingRow, SwitchRow } from "./SettingRows";
 
 export function GeneralPage() {
-  const codeRuns = useFeatureFlags().some((flag) => flag.id === "code-runs");
   return (
     <>
       <PageTitle
         className="mb-7"
         title="General"
-        description={
-          codeRuns ? "About you, how Home looks, and how code runs." : "About you, and how Home looks."
-        }
+        description="About you, how Home looks, and how code runs."
       />
       <SheetSection className="mt-7 first:mt-0"
         title="You"
@@ -52,11 +48,9 @@ export function GeneralPage() {
       >
         <QuartoRow />
       </SheetSection>
-      {codeRuns && (
-        <SheetSection className="mt-7 first:mt-0" title="Code">
-          <CodeApprovalRow />
-        </SheetSection>
-      )}
+      <SheetSection className="mt-7 first:mt-0" title="Code">
+        <CodeApprovalRow />
+      </SheetSection>
     </>
   );
 }

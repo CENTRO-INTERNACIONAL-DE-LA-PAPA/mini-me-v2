@@ -151,7 +151,7 @@ export function TraitEditor({
               disabled
             />
           </LabelledField>
-          {promptBased ? (
+          {promptBased || draft.instructions ? (
             <>
               <LabelledField label="Instructions" htmlFor="trait-instructions">
                 <Textarea

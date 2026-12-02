@@ -92,12 +92,12 @@
     },
     {
       "id": "5f0c8a2e-6d1b-4b7e-9a43-2c8e1f0d7a13",
-      "name": "Code",
-      "description": "An assistant that solves problems by writing and running code.",
+      "name": "Run Python",
+      "description": "Writes Python for a request and runs it on your files.",
       "color": "oklch(0.76 0.08 260)",
       "icon": "code",
-      "adapter": "echo",
-      "instructions": null
+      "adapter": "code",
+      "instructions": "You answer a researcher's request about their files by writing Python, running it and reporting what it found. Work out what the request needs and compute it with code rather than guessing. Answer with the numbers and findings the code printed, and say what any file it saved holds."
     },
     {
       "id": "5f0c8a2e-6d1b-4b7e-9a43-2c8e1f0d7a14",
@@ -565,6 +565,17 @@
         ]
       },
       "feature_flag": "experimental-traits"
+    },
+    {
+      "id": "5f0c8a2e-6d1b-4b7e-9a43-2c8e1f0d7b20",
+      "name": "Coder",
+      "description": "Writes and runs Python on your files to answer a request",
+      "colors": { "tint": "#FFE1E7", "solid": "#CC6781", "ink": "#823B4E" },
+      "avatar": { "base": "tot", "eyes": "sly", "mouth": "smirk", "accessory": "headphones" },
+      "group": "data",
+      "workflow": {
+        "steps": [{ "id": "run-python", "trait": "5f0c8a2e-6d1b-4b7e-9a43-2c8e1f0d7a13" }]
+      }
     }
   ]
 }
