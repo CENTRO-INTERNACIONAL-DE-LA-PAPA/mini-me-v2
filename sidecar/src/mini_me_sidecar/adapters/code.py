@@ -1,0 +1,98 @@
+from typing import Any
+
+from mini_me_sidecar.adapters.base import Adapter, AdapterInfo
+from mini_me_sidecar.adapters.model_chat import chat_model_of, converse, opening_messages
+from mini_me_sidecar.adapters.providers import PROVIDER_NAMES, chat_model
+from mini_me_sidecar.context import CallContext, CoreRequestError
+
+MAX_RUNS = 3
+
+MAX_RESULT_CHARS = 32_000
+
+CODE_RULE = (
+    "Do your task by writing Python and running it with run_python, then answer from what it "
+    "printed. Each run starts fresh in its own folder: the files you pass as `inputs` are copies "
+    "under input/<name>, and files it writes at the top of output/ are saved as new files of "
+    "your reply. It has no network and cannot start other programs. pandas, numpy, scipy, "
+    "scikit-learn, statsmodels and openpyxl are installed; keep n_jobs=1. Print what you need."
+)
+
+
+class Code(Adapter):
+    info = AdapterInfo(
+        id="code",
+        providers=tuple(PROVIDER_NAMES),
+    )
+
+    async def run(self, ctx: CallContext, input: dict[str, Any]) -> None:
+        model = chat_model_of(ctx)
+        # Imported here: the tools load pandas, which the sidecar starts without.
+        from mini_me_sidecar.tools.model import ModelTool
+
+        messages = await opening_messages(ctx, input, rule=CODE_RULE)
+        key = await ctx.secret(model.provider)
+        tool = ModelTool(
+            name="run_python",
+            description=(
+                f"Runs Python code and returns what it printed, its error and the files it "
+                f"saved. At most {MAX_RUNS} runs per reply."
+            ),
+            parameters={
+                "type": "object",
+                "properties": {
+                    "code": {"type": "string", "description": "The Python code to run."},
+                    "inputs": {
+                        "type": "array",
+                        "items": {"type": "string"},
+                        "description": "IDs of the Conversation's files the code reads.",
+                    },
+                },
+                "required": ["code"],
+            },
+            run=PythonRuns().run_python,
+        )
+        offered = {tool.name: tool}
+        chat = chat_model(model, key.reveal()).bind_tools([tool.schema()])
+        await converse(ctx, chat, messages, model, offered, key)
+
+
+class PythonRuns:
+    def __init__(self) -> None:
+        self.made = 0
+
+    async def run_python(
+        self, ctx: CallContext, code: str, inputs: list[str] | None = None
+    ) -> dict[str, Any]:
+        if self.made >= MAX_RUNS:
+            return {
+                "error": f"You have used all {MAX_RUNS} runs. Answer from what they returned."
+            }
+        self.made += 1
+        try:
+            result = await ctx.run_code(code, inputs or [])
+        except CoreRequestError as error:
+            if error.code == "call_not_active":
+                raise
+            return {"error": f"I couldn't run the code: {error}"}
+        return bounded(result)
+
+
+def bounded(result: dict[str, Any]) -> dict[str, Any]:
+    printed = str(result.get("printed") or "")
+    error = result.get("error")
+    traceback = str((error or {}).get("traceback") or "")
+    room = max(MAX_RESULT_CHARS - len(traceback), MAX_RESULT_CHARS // 2)
+    return {
+        "printed": cut(printed, room),
+        "error": {**error, "traceback": cut(traceback, MAX_RESULT_CHARS - room)} if error else None,
+        "saved": [asset.get("name") for asset in result.get("saved") or []],
+        "dropped": result.get("dropped") or [],
+    }
+
+
+def cut(text: str, limit: int) -> str:
+    if len(text) <= limit:
+        return text
+    half = limit // 2
+    left_out = len(text) - 2 * half
+    return f"{text[:half]}\n… {left_out:,} characters left out …\n{text[-half:]}"

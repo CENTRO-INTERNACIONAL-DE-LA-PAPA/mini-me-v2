@@ -92,7 +92,7 @@ declined. Model calls made before the pause SHALL NOT be repeated.
 #### Scenario: Only the approved code runs
 - **WHEN** the run resumes after Run and the code it sends differs from the code the user
   approved
-- **THEN** the core refuses to run it
+- **THEN** the core does not run it, and asks for approval of that code instead
 
 #### Scenario: App closed while waiting
 - **WHEN** the app closes while a run waits for approval, and reopens

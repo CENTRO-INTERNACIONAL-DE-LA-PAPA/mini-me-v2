@@ -4,7 +4,7 @@ import json
 
 import pytest
 
-from mini_me_sidecar.adapters.prompt import _run_tool
+from mini_me_sidecar.adapters.model_chat import run_tool
 from mini_me_sidecar.tools import DEFAULT_TOOLS, MODEL_TOOL_NAMES
 from mini_me_sidecar.tools.base import ToolError
 from mini_me_sidecar.tools.files import check_file
@@ -85,7 +85,7 @@ def test_wrong_arguments_and_faults_in_a_tool_are_told_apart():
         name="fails", description="", parameters={"type": "object", "properties": {}}, run=broken
     )
     offered = {"needs": needs, "fails": fails}
-    wrong = asyncio.run(_run_tool(None, offered, {"name": "needs", "args": {}}))
-    fault = asyncio.run(_run_tool(None, offered, {"name": "fails", "args": {}}))
+    wrong = asyncio.run(run_tool(None, offered, {"name": "needs", "args": {}}))
+    fault = asyncio.run(run_tool(None, offered, {"name": "fails", "args": {}}))
     assert json.loads(wrong)["error"] and json.loads(fault)["error"]
     assert json.loads(wrong)["error"] != json.loads(fault)["error"]
