@@ -56,10 +56,18 @@ See proposal.md for why. What this builds on:
    survives a restart, and the answer resumes the run inside the same Step.
 8. **Up to three runs per Step.**
 9. **Python only, one fixed package set**, nothing installed at run time.
-10. **Decided in the first task:** how the CSP reaches the sandbox page and its worker (a
-    `<meta>` policy with a `blob:` worker, or the policy on the responses Tauri serves), from
-    what holds on all three webviews; and the Pyodide release, the newest stable one that ships
-    all six packages (openpyxl added as a wheel if absent).
+10. **Decided in the first task:** how the CSP reaches the sandbox page and its worker: a
+    `<meta>` policy on `sandbox.html`, and a worker started from a `blob:` script that imports
+    the worker module, since a `blob:` worker takes its page's policy and a worker loaded from a
+    URL takes none (checked on macOS; Windows and Linux in the in-app checks). The policy is
+    `default-src 'none'; script-src 'self' 'unsafe-eval' 'wasm-unsafe-eval'; worker-src blob:;
+    connect-src 'self'`: Pyodide evaluates the JavaScript that compiled packages carry, and
+    fetches its bundled files from the app's own origin, which holds only the app's static
+    files. `ipc:` is not allowed, so Tauri's IPC falls back to `postMessage`, which the worker
+    cannot reach. And the Pyodide release: 314.0.8 (Python 3.14), the
+    newest stable one, shipping pandas 3.0.2, numpy 2.4.6, scipy 1.18.0, scikit-learn 1.8.0 and
+    statsmodels 0.14.6. It does not ship openpyxl, so openpyxl 3.1.5 and et_xmlfile 2.0.0 are
+    added as wheels from PyPI.
 
 ### Approach
 
@@ -81,7 +89,8 @@ See proposal.md for why. What this builds on:
     implements it. Nothing outside the module knows Pyodide exists.
 
 13. **The sandbox window.** A second webview, label `sandbox`, created hidden on the first job
-    and kept for the app's life. It loads `sandbox.html`, a second Vite entry, under a content
+    and kept for the app's life, with background throttling disabled: WebKit otherwise suspends
+    a hidden window's page within seconds (Tauri's setting covers macOS 14 and later only). It loads `sandbox.html`, a second Vite entry, under a content
     security policy that allows its own scripts and WebAssembly and no network
     (`connect-src 'none'`), plus only what Pyodide needs to load its bundled files.
 
@@ -120,8 +129,13 @@ See proposal.md for why. What this builds on:
     run, the tool call returns "The user declined to run this code."
 
 18. **Packages.** Pyodide and the wheels of the six packages, pinned to one Pyodide release, are
-    copied into the sandbox page's assets at build time from the npm `pyodide` package. They load
-    from the bundled copy, so a run never needs the network. `micropip` is not shipped.
+    put into the sandbox page's assets (`public/pyodide/`) at build time by
+    `scripts/fetch-pyodide.mjs`, run before `vite` in `npm run dev` and `npm run build`. Pyodide
+    itself comes from the npm `pyodide` package, pinned exactly; that package holds no wheels, so
+    the script downloads them from Pyodide's CDN, checking each against the SHA-256 in the
+    release's `pyodide-lock.json`, and openpyxl and et_xmlfile from PyPI against pinned
+    hashes. The wheels are those of the six packages and their dependencies. They load from the
+    bundled copy, so a run never needs the network. `micropip` is not shipped.
 
 19. **Protocol.** `code.run` is a new request method; `run.paused` gains `code` and `resume`'s
     `approved` carries a code run's answer. Both are added to
@@ -165,11 +179,21 @@ Choices made while writing the specs; each changes only a value or a small behav
   a screen. → Generate the list from the `invoke_handler`, and open every screen once.
 - **[Memory]** WebAssembly memory is capped at about 2 GB. → The 200 MiB input limit, and a
   failed run, not a crashed app, when memory runs out.
-- **[Bundle size and load time]** Pyodide and the packages add an estimated 40–70 MB, and a fresh
-  worker reloads them on each run. → Both measured in the first task, before the rest is built.
-- **[Package versions differ from the sidecar's]** Pyodide's pandas or scipy may not match the
-  sidecar's pins. → Acceptable while only the test Mini-Me uses it; matters when data Traits
+- **[Bundle size and load time]** Pyodide and the packages add 47 MB (Pyodide 12 MB, 14
+  wheels 35 MB), and a fresh worker reloads them on each run. Measured on macOS for a snippet
+  importing all six packages: 7 s while the window is frontmost, about 41 s for every run in the
+  hidden window (Pyodide 6 s, packages 7 s, imports and run 28 s), the same for the first run and
+  later ones. WebKit runs a window that is not in front more slowly even with throttling
+  disabled. → Code that imports fewer packages loads fewer.
+- **[Package versions differ from the sidecar's]** Pyodide's are older than the sidecar's pins
+  (pandas 3.0.2 against 3.0.6, scikit-learn 1.8.0 against 1.9.1, statsmodels 0.14.6 against
+  0.15.0). → Acceptable while only the test Mini-Me uses it; matters when data Traits
   move over.
+- **[`connect-src 'self'` in development]** In `tauri dev` the app's origin is Vite's dev
+  server, which also serves the repository's files, so sandboxed code can read them there. →
+  Development builds only; a release serves only the built files.
+- **[Hidden windows on Windows and Linux]** Tauri cannot disable background throttling there.
+  → Checked in the in-app tests on each OS; a pending Web Lock is Tauri's suggested workaround.
 - **[Testing on every OS]** Windows and Linux checks need machines with them. → The in-app checks
   list what to try on each.
 

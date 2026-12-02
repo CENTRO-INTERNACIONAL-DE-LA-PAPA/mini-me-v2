@@ -2,9 +2,9 @@
 
 ## 1. Prove the sandbox window
 
-- [ ] 1.1 Pin the Pyodide release (the newest stable one shipping pandas, numpy, scipy, scikit-learn and statsmodels; openpyxl as a wheel if absent) and copy it with the six packages into the sandbox page's assets at build time. Verify: the build output holds them, and the added size is recorded in design.md.
-- [ ] 1.2 Add `sandbox.html` as a second Vite entry with its page script and Web Worker, opened by the core as a hidden `sandbox` window, running a fixed snippet that imports the six packages and prints a result. Verify: in the app on macOS, the snippet's output reaches the core log, and the first-run and later load times are recorded in design.md.
-- [ ] 1.3 Apply the sandbox CSP to the page and the worker (choosing the `<meta>` + `blob:` worker or the served-response approach) and record the choice in design.md. Verify: in the app, a fixed snippet's `fetch`, Python HTTP request and socket all fail inside the worker on macOS, and on Windows and Linux when the user can run them.
+- [x] 1.1 Pin the Pyodide release (the newest stable one shipping pandas, numpy, scipy, scikit-learn and statsmodels; openpyxl as a wheel if absent) and copy it with the six packages into the sandbox page's assets at build time. Verify: the build output holds them, and the added size is recorded in design.md.
+- [x] 1.2 Add `sandbox.html` as a second Vite entry with its page script and Web Worker, opened by the core as a hidden `sandbox` window, running a fixed snippet that imports the six packages and prints a result. Verify: in the app on macOS, the snippet's output reaches the core log, and the first-run and later load times are recorded in design.md.
+- [x] 1.3 Apply the sandbox CSP to the page and the worker (choosing the `<meta>` + `blob:` worker or the served-response approach) and record the choice in design.md. Verify: in the app, a fixed snippet's `fetch`, Python HTTP request and socket all fail inside the worker on macOS, and on Windows and Linux when the user can run them.
 
 ## 2. Restrict the sandbox window
 
@@ -14,7 +14,7 @@
 ## 3. The sandbox in the core
 
 - [ ] 3.1 Add the `src-tauri/src/sandbox/` contract (job, outcome, error, stop) and the local backend: a one-at-a-time job queue served by `sandbox_job`, `sandbox_input` and `sandbox_result`, each checking the calling window and the current job. Verify: `cargo test` compiles; the end-to-end check is 7.1, once Coder exists.
-- [ ] 3.2 Run each job in a fresh worker; return printed text, the error with its traceback, and the files under `/output/`; end a run on time-out (120 s) or stop by terminating the worker; turn running out of memory into a failed run. Verify: `cargo test` compiles; time-out, out-of-memory and fresh interpreters are checked in 7.4.
+- [ ] 3.2 Run each job in a fresh worker; return printed text, the error with its traceback, and the files under `/output/`; end a run on time-out (120 s) or stop by terminating the worker; turn running out of memory into a failed run; make a `fetch` the policy refuses fail with an error rather than hang (WebKit's rejection is not an exception Pyodide can raise). Verify: `cargo test` compiles; time-out, out-of-memory and fresh interpreters are checked in 7.4, a refused fetch in 7.1.
 - [ ] 3.3 Apply the size limits: refuse code over 64 KiB or inputs over 200 MiB in total; keep at most 20 saved files of at most 32 MiB each and report the dropped ones. Verify: `cargo test` compiles; checked in 7.2 with a run saving 25 files.
 
 ## 4. The code-run request

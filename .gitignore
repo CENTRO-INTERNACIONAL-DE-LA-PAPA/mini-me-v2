@@ -27,3 +27,6 @@ sidecar/.venv
 sidecar/build/
 __pycache__/
 src-tauri/resources/
+
+# Code sandbox
+public/pyodide/

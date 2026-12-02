@@ -78,9 +78,8 @@ Traits is a later change.
 - **Sidecar:** the code adapter.
 - **Library:** the test Mini-Me and its Trait in `builtin.json`, and the new flag in
   `features.rs`.
-- **New dependency:** Pyodide and the wheels of the six packages, shipped with the app (an
-  estimated 40–70 MB, measured in the first task). It runs in WebView2, WebKit and WebKitGTK
-  with no system-level prerequisite.
+- **New dependency:** Pyodide and the wheels of the six packages, shipped with the app (about
+  47 MB). It runs in WebView2, WebKit and WebKitGTK with no system-level prerequisite.
 - **No new external service, credential or cost.** A run costs only the model calls the reply
   already makes.
 - **Security:** the first time the app runs code a model wrote. The sandbox window's content

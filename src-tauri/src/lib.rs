@@ -35,6 +35,12 @@ pub fn run() {
             tauri::WebviewWindowBuilder::from_config(app.handle(), &window)?
                 .devtools(developer_mode)
                 .build()?;
+            let sandbox = tauri::WebviewUrl::App("sandbox.html".into());
+            tauri::WebviewWindowBuilder::new(app, "sandbox", sandbox)
+                .visible(false)
+                .background_throttling(tauri::utils::config::BackgroundThrottlingPolicy::Disabled)
+                .devtools(developer_mode)
+                .build()?;
             Ok(())
         })
         .on_window_event(|window, event| {
@@ -138,6 +144,7 @@ pub fn run() {
             ipc::ai2_sign_out,
             ipc::subscribe_update_status,
             ipc::restart_to_update,
+            ipc::sandbox_result,
         ])
         .build(tauri::generate_context!())
         .expect("error while building tauri application")

@@ -5,8 +5,8 @@
   "license": "GPL-3.0-or-later",
   "type": "module",
   "scripts": {
-    "dev": "vite",
-    "build": "tsc && vite build",
+    "dev": "npm run fetch-pyodide && vite",
+    "build": "npm run fetch-pyodide && tsc && vite build",
     "preview": "vite preview",
     "tauri": "tauri",
     "tauri:dev": "tauri dev --config src-tauri/tauri.canary.conf.json",
@@ -15,6 +15,7 @@
     "third-party": "node scripts/third-party.mjs",
     "check-version": "node scripts/check-version.mjs",
     "sync-version": "node scripts/sync-version.mjs",
+    "fetch-pyodide": "node scripts/fetch-pyodide.mjs",
     "test": "vitest run"
   },
   "dependencies": {
@@ -46,6 +47,7 @@
     "cn": "^0.4.0",
     "lucide-react": "^1.57.0",
     "matter-js": "^0.20.0",
+    "pyodide": "314.0.8",
     "react": "^19.1.0",
     "react-dom": "^19.1.0",
     "react-markdown": "^10.1.0",

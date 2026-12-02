@@ -1303,6 +1303,11 @@ pub async fn open_sidecar_log(app: AppHandle) -> AppResult<()> {
         .map_err(|e| AppError::new("open_failed", e.to_string()))
 }
 
+#[tauri::command(rename_all = "snake_case")]
+pub async fn sandbox_result(run: String, printed: String, error: Option<String>, seconds: f64) {
+    eprintln!("[sandbox] {run} run, {seconds:.1} s: {printed}{}", error.unwrap_or_default());
+}
+
 /// `third-party.json` written by `scripts/third-party.mjs`; `None` in dev builds.
 #[tauri::command(rename_all = "snake_case")]
 pub async fn get_third_party(app: AppHandle) -> AppResult<Option<Value>> {

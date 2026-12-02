@@ -19,6 +19,20 @@ export default defineConfig(() => ({
   // dev server from answering that import with "Outdated Optimize Dep" when it first appears.
   optimizeDeps: {
     include: ["@observablehq/plot"],
+    exclude: ["pyodide"],
+  },
+
+  build: {
+    rolldownOptions: {
+      input: {
+        main: fileURLToPath(new URL("./index.html", import.meta.url)),
+        sandbox: fileURLToPath(new URL("./sandbox.html", import.meta.url)),
+      },
+    },
+  },
+
+  worker: {
+    format: "es",
   },
 
   // Vite options tailored for Tauri development and only applied in `tauri dev` or `tauri build`
