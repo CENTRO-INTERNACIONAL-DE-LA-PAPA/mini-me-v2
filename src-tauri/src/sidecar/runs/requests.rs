@@ -29,7 +29,7 @@ use super::{CallKind, Runs};
 pub const ASSET_CHUNK_BYTES: u64 = 1024 * 1024;
 
 /// The largest file a Trait may write with `asset.write`.
-const MAX_WRITE_BYTES: usize = 32 * 1024 * 1024;
+pub const MAX_WRITE_BYTES: usize = 32 * 1024 * 1024;
 
 #[derive(Deserialize)]
 struct ComponentAddParams {

@@ -29,6 +29,7 @@ pub mod asks;
 pub mod hand_offs;
 mod keys;
 mod requests;
+pub use requests::MAX_WRITE_BYTES;
 
 use asks::{DraftEvent, Pending, RouteAnswers};
 use hand_offs::{HandOff, HandedOff};
