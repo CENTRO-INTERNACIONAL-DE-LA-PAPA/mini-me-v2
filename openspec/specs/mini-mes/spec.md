@@ -124,7 +124,7 @@ parts SHALL NOT be offered, and an unknown part id SHALL draw nothing for its la
 - **THEN** no Held item is offered when picking a Mini-Me's avatar
 
 ### Requirement: Predefined Mini-Mes
-Mini-Me SHALL ship with eighteen Mini-Mes:
+Mini-Me SHALL ship with nineteen Mini-Mes:
 - **Scribe:** "Summarizes your messages and the files you reference"; one Step running
   *Summarize*.
 - **Assistant:** "Answers general questions and requests that no other Mini-Me specializes
@@ -164,6 +164,8 @@ Mini-Me SHALL ship with eighteen Mini-Mes:
 - **Diagnostic Analytics:** "Looks into why something happened in a data table: compares
   groups, finds what goes with an outcome and checks for confounders, or follows a trend over
   time"; the Workflow described by the Diagnostic Analytics requirement below.
+- **Coder:** "Writes and runs Python on your files to answer a request"; one Step running
+  *Run Python*, a Trait whose adapter is `code`.
 
 Exploratory Data Analysis and Diagnostic Analytics are gated behind the experimental-traits
 feature flag, and so are the eight Traits only they use: *Describe Variables*, *Find
@@ -176,9 +178,9 @@ Their colours follow DESIGN.md's Mini-Me colour family, and no two share a colou
 #### Scenario: Mini-Mes available
 - **WHEN** the user types `@` in the composer
 - **THEN** Scribe, Assistant, Researcher, Theorist, Explorer, Skeptic, Planner, Inquirer,
-  Experimenter, Profiler, Validator, Curator, Linker, Plotter, CIP's Archivist and
-  Investigator are offered, with Exploratory Data Analysis and Diagnostic Analytics only
-  while the experimental-traits flag is on
+  Experimenter, Profiler, Validator, Curator, Linker, Plotter, CIP's Archivist, Investigator
+  and Coder are offered, with Exploratory Data Analysis and Diagnostic Analytics only while
+  the experimental-traits flag is on
 
 #### Scenario: General question
 - **WHEN** the user sends "@Assistant what is late blight?"
@@ -355,11 +357,11 @@ line typed with Shift+Enter SHALL be sent as a line break.
 The predefined Mini-Mes SHALL have these groups: Thinking for Assistant, Scribe, Explorer,
 Skeptic, Planner, Inquirer, Experimenter and Investigator; Literature for Researcher and
 Theorist; Data for Profiler, Validator, Curator, Linker, Plotter, CIP's Archivist, Exploratory Data
-Analysis and Diagnostic Analytics.
+Analysis, Diagnostic Analytics and Coder.
 
 #### Scenario: Data Mini-Mes
 - **WHEN** the user types "@" alone
-- **THEN** Profiler, Validator, Curator, Linker, Plotter and CIP's Archivist are listed
+- **THEN** Profiler, Validator, Curator, Linker, Plotter, CIP's Archivist and Coder are listed
   under Data, with Exploratory Data Analysis and Diagnostic Analytics only while the
   experimental-traits flag is on
 

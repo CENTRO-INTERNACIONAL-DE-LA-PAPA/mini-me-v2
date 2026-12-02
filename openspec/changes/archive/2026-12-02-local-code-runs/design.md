@@ -150,9 +150,9 @@ See proposal.md for why. What this builds on:
     model-written code runs only through the core's code-run contract, in a process the core
     starts, on the device and unsandboxed for now.
 
-### Drafted, to confirm
+### Values
 
-Choices made while writing the specs; each changes only a value or a small behaviour:
+Each changes only a value or a small behaviour:
 
 17. **Names:** Mini-Me Coder (group Data), Trait *Run Python*,
     capability `code-runs`, error code `runner_unavailable` when Python cannot start.

@@ -48,6 +48,7 @@ impl Runs {
         if !self.approve(place, &p.code, *locked(&self.code_approval), &stop)? {
             return Ok(json!({ "declined": true }));
         }
+        let _ = conversations::append_progress(&place.project, place.reply, "Running code", None);
         let job = Job {
             code: p.code,
             inputs,
@@ -78,7 +79,11 @@ impl Runs {
                 .map_err(reply_ended)?;
         match approval {
             CodeApproval::Automatic => Ok(true),
-            CodeApproval::Ask => self.wait_for_answer(component_id, stop),
+            CodeApproval::Ask => {
+                let waiting = "Waiting for you to approve the code";
+                let _ = conversations::append_progress(&place.project, place.reply, waiting, None);
+                self.wait_for_answer(component_id, stop)
+            }
         }
     }
 
