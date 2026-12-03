@@ -26,27 +26,13 @@ extensions:
 prompts:
   - "{{message}}"
 
+defaultTest:
+  assert:
+    - type: javascript
+      value: >-
+        (context.vars.reaches || '').split(',').filter(Boolean).every(id => output.path.includes(id))
+        && !(context.vars.avoids || '').split(',').filter(Boolean).some(id => output.path.includes(id))
+
 tests:
-  - description: EDA follows its built-in Workflow on a messy table
-    vars:
-      mini_me: Exploratory Data Analysis
-      message: "Explore #field-trial.csv"
-      files: sidecar/fixtures/data/field-trial.csv
-    assert:
-      - type: javascript
-        value: >-
-          output.end === 'run.done' && ['profile-data', 'describe-variables',
-          'find-correlations', 'detect-outliers', 'clustering', 'extra-chart']
-          .every(id => output.path.includes(id))
-  - description: Diagnostic Analytics asks when the question is unclear, then compares groups
-    vars:
-      mini_me: Diagnostic Analytics
-      message: "Something is off in #field-trial.csv, can you look into it?"
-      files: sidecar/fixtures/data/field-trial.csv
-      answer: >-
-        The outcome is yield_t_ha. Compare it between the varieties. I want to know whether they
-        differ, not what causes it.
-    assert:
-      - type: javascript
-        value: >-
-          output.questions.length === 1 && output.path.includes('compare-groups')
+  - file://cases/eda.yaml
+  - file://cases/diagnostic.yaml
