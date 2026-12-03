@@ -59,7 +59,7 @@ no model. On Windows, npm and npx are run as `npm.cmd` and `npx.cmd`.
       *Plot* a code Trait with instructions for that Step's analysis (design decision 17). Verify: an EDA case under the code variant
       shows `code.run` requests and their output for each analysis Step, and the same branches as
       the fixed variant.
-- [ ] 4.2 Add the Statistician and Data Visualization Engineer texts to `texts/` with their source
+- [x] 4.2 Add the Statistician and Data Visualization Engineer texts to `texts/` with their source
       repository, commit and MIT notice. Verify: the files open with the source and license at the
       top.
 - [ ] 4.3 Build the persona variant: the Statistician in every analysis Step and the summary, the
