@@ -1,10 +1,12 @@
 //! The per-Project Asset registry. Asset files live in `assets/<asset-id>/<file name>`.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
 use rusqlite::{OptionalExtension, params};
 use serde::{Deserialize, Serialize};
+use unicode_normalization::UnicodeNormalization;
+use unicode_normalization::char::is_combining_mark;
 use uuid::Uuid;
 
 use crate::conversations;
@@ -182,6 +184,69 @@ pub fn check_name(name: &str) -> AppResult<()> {
     Ok(())
 }
 
+fn split_extension(name: &str) -> (&str, Option<&str>) {
+    match name.rfind('.') {
+        Some(dot) if dot > 0 => (&name[..dot], Some(&name[dot + 1..])),
+        _ => (name, None),
+    }
+}
+
+fn ascii_words(text: &str) -> String {
+    let mut words = String::new();
+    for c in text.nfd().filter(|c| !is_combining_mark(*c)) {
+        if c.is_ascii_alphanumeric() {
+            words.push(c.to_ascii_lowercase());
+        } else if !words.is_empty() && !words.ends_with('_') {
+            words.push('_');
+        }
+    }
+    words.trim_end_matches('_').to_string()
+}
+
+pub fn generated_name(name: &str) -> String {
+    let (stem, extension) = split_extension(name.trim());
+    let stem = match ascii_words(stem) {
+        words if words.is_empty() => "file".to_string(),
+        words => words,
+    };
+    match extension.map(ascii_words).filter(|e| !e.is_empty()) {
+        Some(extension) => format!("{stem}.{extension}"),
+        None => stem,
+    }
+}
+
+fn taken_names(state: &ProjectState, hidden: bool, except: Option<Uuid>) -> AppResult<HashSet<String>> {
+    let mut stmt = state.conn.prepare("SELECT id, name FROM assets WHERE hidden = ?1")?;
+    let rows = stmt.query_map(params![hidden], |row| {
+        Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+    })?;
+    let except = except.map(|id| id.to_string());
+    let mut names = HashSet::new();
+    for row in rows {
+        let (id, name) = row?;
+        if except.as_deref() != Some(id.as_str()) {
+            names.insert(name.to_lowercase());
+        }
+    }
+    Ok(names)
+}
+
+pub fn free_name(state: &ProjectState, name: &str, hidden: bool) -> AppResult<String> {
+    let taken = taken_names(state, hidden, None)?;
+    if !taken.contains(&name.to_lowercase()) {
+        return Ok(name.to_string());
+    }
+    let (stem, extension) = split_extension(name);
+    let numbered = |n: u32| match extension {
+        Some(extension) => format!("{stem}-{n}.{extension}"),
+        None => format!("{stem}-{n}"),
+    };
+    Ok((1..)
+        .map(numbered)
+        .find(|candidate| !taken.contains(&candidate.to_lowercase()))
+        .expect("an unbounded range always yields a free name"))
+}
+
 /// Stores a file the app made, such as a Trait's output, as a `generated` Asset. An empty
 /// `media_type` is guessed from the name. A `hidden` Asset is never listed to the user.
 pub fn write_generated(
@@ -194,7 +259,7 @@ pub fn write_generated(
 ) -> AppResult<AssetRef> {
     store(
         project,
-        name,
+        &generated_name(name),
         media_type,
         bytes,
         (AssetSource::Generated, author),
@@ -237,7 +302,7 @@ pub fn table_file_name(title: &str) -> String {
     format!("{stem}.csv")
 }
 
-/// The clipboard's file name when usable, else `Pasted image` with `media_type`'s usual extension.
+/// The clipboard's file name when usable, else `pasted_image` with `media_type`'s usual extension.
 pub fn pasted_name(clipboard_name: &str, media_type: &str) -> String {
     let clipboard_name = clipboard_name.trim();
     if !clipboard_name.is_empty() && check_name(clipboard_name).is_ok() {
@@ -248,8 +313,8 @@ pub fn pasted_name(clipboard_name: &str, media_type: &str) -> String {
         other => mime_guess::get_mime_extensions_str(other).and_then(|e| e.first().copied()),
     };
     match extension {
-        Some(extension) => format!("Pasted image.{extension}"),
-        None => "Pasted image".to_string(),
+        Some(extension) => format!("pasted_image.{extension}"),
+        None => "pasted_image".to_string(),
     }
 }
 
@@ -300,7 +365,7 @@ fn renamed(current: &str, typed: &str) -> String {
 
 /// Keeps the extension and the ID, so references to the file keep working.
 pub fn rename(project: &Project, id: Uuid, typed: &str) -> AppResult<AssetRef> {
-    let current = find(&project.lock(), id)?;
+    let (current, hidden) = find_with_hidden(&project.lock(), id)?;
     let name = renamed(&current.name, typed);
     // Nothing typed, or only the extension, would leave a hidden file with no name.
     if typed.trim().is_empty() || (name.starts_with('.') && !current.name.starts_with('.')) {
@@ -310,6 +375,9 @@ pub fn rename(project: &Project, id: Uuid, typed: &str) -> AppResult<AssetRef> {
         return Ok(current);
     }
     check_name(&name)?;
+    if taken_names(&project.lock(), hidden, Some(id))?.contains(&name.to_lowercase()) {
+        return Err(AppError::invalid_input(format!("Another file is already named \"{name}\".")));
+    }
     let from = file_path(project, id)?;
     let rel_path = format!("assets/{id}/{name}");
     let to = project.paths.resolve(&rel_path)?;
@@ -325,35 +393,12 @@ pub fn rename(project: &Project, id: Uuid, typed: &str) -> AppResult<AssetRef> {
     Ok(AssetRef { name, ..current })
 }
 
-/// The first of "<stem> copy", "<stem> copy 2", ... not in `taken`, with `extension`. A stem that
-/// already ends in " copy" or " copy N" is not extended again.
-fn copy_name(stem: &str, extension: Option<&str>, taken: &[String]) -> String {
-    let base = match stem.rsplit_once(" copy") {
-        Some((base, rest)) if rest.is_empty() || rest.trim().parse::<u32>().is_ok() => base,
-        _ => stem,
-    };
-    let with_extension = |label: String| match extension {
-        Some(extension) => format!("{label}.{extension}"),
-        None => label,
-    };
-    (1..)
-        .map(|n| match n {
-            1 => with_extension(format!("{base} copy")),
-            _ => with_extension(format!("{base} copy {n}")),
-        })
-        .find(|name| !taken.contains(name))
-        .expect("an unbounded range always yields a free name")
-}
-
-/// Adds "<name> copy", numbered when taken. Only the bytes are copied: a document's comment threads
-/// stay with the original.
+/// Adds a copy named with the next free suffix. Only the bytes are copied: a document's comment
+/// threads stay with the original.
 pub fn duplicate(project: &Project, id: Uuid, user: &Author) -> AppResult<AssetRef> {
     let asset = find(&project.lock(), id)?;
     let bytes = std::fs::read(file_path(project, id)?)?;
-    let path = Path::new(&asset.name);
-    let stem = path.file_stem().and_then(|s| s.to_str()).unwrap_or(&asset.name);
-    let taken: Vec<String> = list(project, None)?.into_iter().map(|a| a.name).collect();
-    let name = copy_name(stem, path.extension().and_then(|e| e.to_str()), &taken);
+    let name = free_name(&project.lock(), &asset.name, false)?;
     import_bytes(project, &name, &asset.media_type, &bytes, user)
 }
 
@@ -702,11 +747,6 @@ mod tests {
         );
     }
 
-    fn assets_folder_entries(project: &Project) -> usize {
-        let folder = project.paths.resolve("assets").unwrap();
-        std::fs::read_dir(folder).map(|entries| entries.count()).unwrap_or(0)
-    }
-
     #[test]
     fn names_that_could_leave_the_folder_or_fail_on_windows_are_refused() {
         let (dir, project) = temp_project();
@@ -716,12 +756,10 @@ mod tests {
             "nul.txt", "Com1.json", "con .txt", &long,
         ];
         for name in names {
-            let err =
-                write_generated(&project, name, "text/plain", b"x", &user(), false).unwrap_err();
-            assert_eq!(err.code, "invalid_input", "{name}");
+            assert_eq!(check_name(name).unwrap_err().code, "invalid_input", "{name}");
         }
-        assert_eq!(assets_folder_entries(&project), 0);
-        assert!(list(&project, None).unwrap().is_empty());
+        let escaped = write_generated(&project, "../../notes.txt", "", b"x", &user(), false).unwrap();
+        assert_eq!(escaped.name, "notes.txt");
 
         let downloaded = dir.path().join("download-4311.tmp");
         std::fs::write(&downloaded, "plot,yield\n1,20\n").unwrap();

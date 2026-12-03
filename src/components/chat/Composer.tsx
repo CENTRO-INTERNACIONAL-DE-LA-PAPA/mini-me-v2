@@ -90,7 +90,7 @@ const SIGNS: Array<[string, ReferenceKind]> = [
 ];
 
 /** A pasted image without the name browsers give any pasted bitmap (`image.png`), so the
- * core names it `Pasted image`; a copied file keeps its own name. */
+ * core names it `pasted_image`; a copied file keeps its own name. */
 function pastedFile(image: File): File {
   return /^image\.[a-z]+$/i.test(image.name) ? new File([image], "", { type: image.type }) : image;
 }
