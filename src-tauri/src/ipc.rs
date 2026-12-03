@@ -41,7 +41,7 @@ use crate::protocol::{
     AssetRef, Author, AuthorKind, Event, Message, MessageStatus, OpenedConversation, new_id,
     now_ms,
 };
-use crate::sidecar::link::{ApiFormat, SummaryKind};
+use crate::sidecar::link::{ApiFormat, CallModel, SummaryKind};
 use crate::sidecar::routing::{REACTION_CHANCE, ROUTE_TIMEOUT, Routing};
 use crate::sidecar::runs::asks::DraftEvent;
 use crate::sidecar::runs::{self, CANCEL_TIMEOUT, RouteSettings, RunningReply, Runs};
@@ -61,6 +61,14 @@ const MODEL_TEST_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(6
 
 /// How long a draft may go without new text before it is stopped.
 const DRAFT_IDLE: std::time::Duration = std::time::Duration::from_secs(90);
+
+/// Extra time for a Custom provider, often a local server that loads the model into its GPU on
+/// the first request after unloading it (about four minutes measured).
+const CUSTOM_LOAD_ALLOWANCE: std::time::Duration = std::time::Duration::from_secs(300);
+
+fn model_wait(model: &CallModel, cloud_wait: std::time::Duration) -> std::time::Duration {
+    if model.provider == "custom" { cloud_wait + CUSTOM_LOAD_ALLOWANCE } else { cloud_wait }
+}
 
 /// The key account Jev's routing uses.
 
@@ -313,8 +321,9 @@ pub async fn name_conversation(
         return Ok(None);
     };
     let runs = Arc::clone(&state.runs);
+    let wait = model_wait(&model, TITLE_TIMEOUT);
     let written = blocking("title_failed", move || {
-        runs.summarize(model, material, SummaryKind::Title, TITLE_TIMEOUT)
+        runs.summarize(model, material, SummaryKind::Title, wait)
     })
     .await?;
     let Ok(title) = written else {
@@ -700,8 +709,9 @@ pub async fn test_model(
         .model()
         .ok_or_else(|| AppError::invalid_input("Type a model ID first."))?;
     let runs = Arc::clone(&state.runs);
+    let wait = model_wait(&model, MODEL_TEST_TIMEOUT);
     blocking("summary_failed", move || {
-        runs.summarize(model, String::new(), SummaryKind::Test, MODEL_TEST_TIMEOUT)
+        runs.summarize(model, String::new(), SummaryKind::Test, wait)
     })
     .await??;
     Ok(())
@@ -1108,8 +1118,9 @@ pub async fn update_overview_summary(
         return Err(AppError::invalid_input("There are no messages to summarise yet."));
     }
     let runs = Arc::clone(&state.runs);
+    let wait = model_wait(&model, SUMMARY_TIMEOUT);
     let text = blocking("summary_failed", move || {
-        runs.summarize(model, material, SummaryKind::Overview, SUMMARY_TIMEOUT)
+        runs.summarize(model, material, SummaryKind::Overview, wait)
     })
     .await??;
     overview::save_summary(&project, &text, now_ms())?;
@@ -1214,8 +1225,9 @@ pub async fn draft_document(
     }
     let header = documents::read(&project, asset_id)?;
     let runs = Arc::clone(&state.runs);
+    let idle = model_wait(&model, DRAFT_IDLE);
     let (body, ending) = blocking("draft_failed", move || {
-        runs.draft(draft_id, model, title, material, DRAFT_IDLE, |event| {
+        runs.draft(draft_id, model, title, material, idle, |event| {
             let _ = on_event.send(event.clone());
         })
     })

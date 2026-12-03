@@ -80,7 +80,11 @@ function ModelRow({ settings, onSaved }: { settings: AiSettings; onSaved: () => 
   /** Tests the model in the fields, saved or not, and says how it went. */
   async function testModel() {
     setTesting(true);
-    setTested("Testing the model…");
+    setTested(
+      provider === "custom"
+        ? "Testing the model… A local server may take a few minutes to load it."
+        : "Testing the model…",
+    );
     try {
       await api.testModel(provider, model, custom);
       setTested("This model works with Mini-Me.");
