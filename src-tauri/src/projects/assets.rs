@@ -381,7 +381,16 @@ fn taken_names(state: &ProjectState, hidden: bool, except: Option<Uuid>) -> AppR
 }
 
 pub fn free_name(state: &ProjectState, name: &str, hidden: bool) -> AppResult<String> {
-    let taken = taken_names(state, hidden, None)?;
+    free_name_except(state, name, hidden, None)
+}
+
+fn free_name_except(
+    state: &ProjectState,
+    name: &str,
+    hidden: bool,
+    except: Option<Uuid>,
+) -> AppResult<String> {
+    let taken = taken_names(state, hidden, except)?;
     if !taken.contains(&name.to_lowercase()) {
         return Ok(name.to_string());
     }
@@ -543,6 +552,81 @@ pub fn rename(project: &Project, id: Uuid, typed: &str) -> AppResult<AssetRef> {
         return Err(error.into());
     }
     Ok(AssetRef { name, ..current })
+}
+
+pub fn relink(project: &Project, id: Uuid, picked: &Path) -> AppResult<AssetRef> {
+    let (asset, hidden) = find_with_hidden(&project.lock(), id)?;
+    if file_path(project, id).is_ok_and(|path| path.is_file()) {
+        return Err(AppError::invalid_input(format!("{} is not missing.", asset.name)));
+    }
+    let picked_name = picked
+        .file_name()
+        .map(|n| n.to_string_lossy().to_string())
+        .filter(|n| !n.is_empty() && picked.is_file())
+        .ok_or_else(|| AppError::invalid_input("The selected item is not a file."))?;
+    if used_by_another(project, id, picked)? {
+        return Err(AppError::invalid_input(format!(
+            "{picked_name} is already in the Project as another file."
+        )));
+    }
+    let name = if in_folder(project, picked, hidden)? {
+        adopt(project, id, picked_name, hidden)?
+    } else {
+        copy_for(project, id, picked, &picked_name, hidden)?
+    };
+    let rel_path = rel_path(&name, hidden);
+    let size_bytes = std::fs::metadata(project.paths.resolve(&rel_path)?)?.len() as i64;
+    let media_type = media_type_of(&name);
+    project.lock().conn.execute(
+        "UPDATE assets SET name = ?1, rel_path = ?2, media_type = ?3, size_bytes = ?4 WHERE id = ?5",
+        params![name, rel_path, media_type, size_bytes, id.to_string()],
+    )?;
+    Ok(AssetRef { id: asset.id, name, media_type, size_bytes })
+}
+
+fn used_by_another(project: &Project, id: Uuid, picked: &Path) -> AppResult<bool> {
+    let picked = std::fs::canonicalize(picked)?;
+    let state = project.lock();
+    let mut stmt = state.conn.prepare("SELECT rel_path FROM assets WHERE id != ?1")?;
+    let rows = stmt.query_map(params![id.to_string()], |row| row.get::<_, String>(0))?;
+    for rel_path in rows {
+        let Ok(path) = project.paths.resolve(&rel_path?) else { continue };
+        if std::fs::canonicalize(path).is_ok_and(|path| path == picked) {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
+fn in_folder(project: &Project, picked: &Path, hidden: bool) -> AppResult<bool> {
+    let folder = project.paths.resolve(if hidden { "assets/.hidden" } else { "assets" })?;
+    let (Some(parent), Ok(folder)) = (picked.parent(), std::fs::canonicalize(folder)) else {
+        return Ok(false);
+    };
+    Ok(std::fs::canonicalize(parent).is_ok_and(|parent| parent == folder))
+}
+
+fn adopt(project: &Project, id: Uuid, name: String, hidden: bool) -> AppResult<String> {
+    if taken_names(&project.lock(), hidden, Some(id))?.contains(&name.to_lowercase()) {
+        return Err(AppError::invalid_input(format!("Another file is already named \"{name}\".")));
+    }
+    Ok(name)
+}
+
+fn copy_for(
+    project: &Project,
+    id: Uuid,
+    picked: &Path,
+    name: &str,
+    hidden: bool,
+) -> AppResult<String> {
+    let name = free_name_except(&project.lock(), name, hidden, Some(id))?;
+    let destination = project.paths.resolve(&rel_path(&name, hidden))?;
+    if let Some(parent) = destination.parent() {
+        std::fs::create_dir_all(parent)?;
+    }
+    std::fs::copy(picked, destination)?;
+    Ok(name)
 }
 
 /// Adds a copy named with the next free suffix. Only the bytes are copied: a document's comment

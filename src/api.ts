@@ -107,6 +107,8 @@ export const api = {
   importAssets: (project_id: Uuid) => invoke<Imported>("import_assets", { project_id }),
   resolveImport: (project_id: Uuid, pending_id: Uuid, choice: TakenChoice) =>
     invoke<AssetRef | null>("resolve_import", { project_id, pending_id, choice }),
+  relinkAsset: (project_id: Uuid, asset_id: Uuid) =>
+    invoke<AssetRef | null>("relink_asset", { project_id, asset_id }),
   listAssets: (project_id: Uuid, query: string) =>
     invoke<AssetRef[]>("list_assets", { project_id, query }),
   /** Imports an image pasted into the composer, sent as raw bytes. */

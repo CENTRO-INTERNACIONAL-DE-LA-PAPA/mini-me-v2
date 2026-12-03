@@ -1365,6 +1365,24 @@ pub async fn rename_asset(
     assets::rename(&*state.project(project_id)?, asset_id, &name)
 }
 
+#[tauri::command(rename_all = "snake_case")]
+pub async fn relink_asset(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    project_id: Uuid,
+    asset_id: Uuid,
+) -> AppResult<Option<AssetRef>> {
+    let project = state.project(project_id)?;
+    let assets_folder = project.paths.resolve("assets")?;
+    let picked = blocking("storage", move || {
+        app.dialog().file().set_directory(assets_folder).blocking_pick_file()
+    })
+    .await?;
+    let Some(file) = picked else { return Ok(None) };
+    let path = file.into_path().map_err(|e| AppError::invalid_input(e.to_string()))?;
+    assets::relink(&project, asset_id, &path).map(Some)
+}
+
 /// Adds a copy of the file `asset_id` named "<name> copy".
 #[tauri::command(rename_all = "snake_case")]
 pub async fn duplicate_asset(

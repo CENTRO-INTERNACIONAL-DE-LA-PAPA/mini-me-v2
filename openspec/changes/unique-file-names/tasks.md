@@ -23,12 +23,12 @@
 
 ## 5. Choosing a new file for a missing one
 
-- [ ] 5.1 Add `relink_asset` in `src-tauri/src/ipc.rs` and `assets.rs`: run the picker, adopt an unused file in `assets/` by name, copy any other file in under `free_name`, refuse a file another Asset uses; verify with `cargo test`.
-- [ ] 5.2 Make "(Missing)" attachment and `#` chips clickable to call it and refresh the Project's files; verify with `npx tsc --noEmit`.
+- [x] 5.1 Add `relink_asset` in `src-tauri/src/ipc.rs` and `assets.rs`: run the picker, adopt an unused file in `assets/` by name, copy any other file in under `free_name`, refuse a file another Asset uses; verify with `cargo test`.
+- [x] 5.2 Make "(Missing)" attachment and `#` chips clickable to call it and refresh the Project's files; verify with `npx tsc --noEmit`.
 
 ## 6. Check in the app
 
-- [ ] 6.1 User check: clicking "(Missing)" relinks to a file renamed in the file manager, or to one from the computer, and refuses a file Files already lists; files sit in `assets/` under their names and hidden ones in `assets/.hidden/`; deleting a file (in Mini-Me or in the file manager) shows "(Missing)" where it was used, and uploading it again brings it back; attaching, dropping, uploading and downloading a taken name asks, and each choice does what it says; Rename to a taken name (also in another case) is refused; Duplicate gives `-1`, `-2`; a second screenshot is `pasted_image-1.png`; Start blank twice gives `untitled_document.qmd` and `untitled_document-1.qmd`; exporting twice keeps one PDF; a Mini-Me saving the same file twice gives `-1`.
+- [x] 6.1 User check: clicking "(Missing)" relinks to a file renamed in the file manager, or to one from the computer, and refuses a file Files already lists; files sit in `assets/` under their names and hidden ones in `assets/.hidden/`; deleting a file (in Mini-Me or in the file manager) shows "(Missing)" where it was used, and uploading it again brings it back; attaching, dropping, uploading and downloading a taken name asks, and each choice does what it says; Rename to a taken name (also in another case) is refused; Duplicate gives `-1`, `-2`; a second screenshot is `pasted_image-1.png`; Start blank twice gives `untitled_document.qmd` and `untitled_document-1.qmd`; exporting twice keeps one PDF; a Mini-Me saving the same file twice gives `-1`.
 
 ## Workflow follow-up
 
