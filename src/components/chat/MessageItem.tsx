@@ -341,12 +341,12 @@ function ReactionPills({
   );
 }
 
-/** A file attached to a message: it opens the file, or says that the file was removed. */
+/** A file attached to a message: it opens the file, or says that the file is missing. */
 function AttachmentChip({ asset, onOpen }: { asset: AssetRef; onOpen: () => void }) {
   if (!useFileExists(asset.id)) {
     return (
-      <ReferenceChip title="This file was deleted" className="text-muted-foreground">
-        {asset.name} (Deleted)
+      <ReferenceChip title="This file is missing" className="text-muted-foreground">
+        {asset.name} (Missing)
       </ReferenceChip>
     );
   }

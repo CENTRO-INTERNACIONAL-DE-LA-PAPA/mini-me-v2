@@ -168,7 +168,8 @@ pub fn pdf_name(name: &str) -> String {
     assets::generated_name(&format!("{stem}.pdf"))
 }
 
-/// Stores it as a generated Asset added by whoever added the document, else by `user`.
+/// Stores it as a generated Asset added by whoever added the document, else by `user`, replacing an
+/// earlier PDF of the same name.
 pub fn store_pdf(
     project: &Project,
     id: Uuid,
@@ -177,14 +178,7 @@ pub fn store_pdf(
     user: &Author,
 ) -> AppResult<AssetRef> {
     let author = assets::added_by(project, id)?.unwrap_or_else(|| user.clone());
-    assets::write_generated(
-        project,
-        &pdf_name(name),
-        "application/pdf",
-        pdf,
-        &author,
-        false,
-    )
+    assets::replace_or_write_generated(project, &pdf_name(name), "application/pdf", pdf, &author)
 }
 
 /// The file of the Asset `id`, which must be a document of this Project.

@@ -22,8 +22,8 @@ export function TextComponentChip({
   }
   if (!exists) {
     return (
-      <ReferenceChip title="This file was deleted" className="text-muted-foreground">
-        {children} (Deleted)
+      <ReferenceChip title="This file is missing" className="text-muted-foreground">
+        {children} (Missing)
       </ReferenceChip>
     );
   }

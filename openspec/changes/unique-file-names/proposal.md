@@ -27,6 +27,8 @@ makes a name identify one file in a Project.
   with their own unique names and suffix. IDs stay, and everything still points to files by ID.
 - A file is missing whenever no file exists under its name: deleting a file in Mini-Me or outside
   it makes every reference show "(Missing)", and a file under that name brings it back.
+- Clicking "(Missing)" lets the user pick a new file for it: the missing file takes the picked
+  file's name and keeps its ID, so every reference follows; a file another Asset uses is refused.
 - Rename refuses a name another file has, missing or not.
 - Duplicate names the copy with the suffix (`field-trial-1.csv`) instead of "copy".
 

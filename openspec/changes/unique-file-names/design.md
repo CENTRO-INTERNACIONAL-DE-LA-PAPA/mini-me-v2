@@ -62,6 +62,14 @@ keeps the row. Storing a file under a missing row's name writes it at that row's
 the row works again with its ID. `free_name` and Rename treat every row's name as taken, missing
 or not, so two rows never point to one file.
 
+**Choosing a new file renames the missing Asset.** A new `relink_asset { project_id, asset_id }`
+command runs the native picker in the core, like `import_assets`. A picked file directly in
+`assets/` that no row points to is adopted by setting the missing row's `name` and `rel_path` to it;
+any other file is copied in under `free_name`, and the row takes that name. A file another row
+points to is refused, so one file never has two rows. The ID stays, so every reference follows.
+Alternatives: a pointer from the missing row to another Asset, or rewriting references to a new
+ID, which changes the event log.
+
 **Nobody to ask means a suffix.** Files Mini-Mes save, visible or hidden, pasted images and new
 documents take `free_name` when their name is taken. A space per Conversation was ruled out:
 these files belong to a run, not to a Conversation.

@@ -108,6 +108,27 @@ file under a missing Asset's name SHALL store it as that Asset, keeping its ID, 
 - **WHEN** `test_file.csv` is missing and the user renames `trial.csv` to `test_file`
 - **THEN** the rename is refused, saying another file has that name
 
+### Requirement: Choosing a new file for a missing one
+Clicking a "(Missing)" reference SHALL open the system's file picker and give the missing Asset the
+picked file, keeping its ID: a file in the Project's `assets` folder that no other Asset uses SHALL
+become the Asset's file by taking its name; any other file SHALL be copied into `assets` under its
+name, or its suffix name when taken, which the Asset takes. A file another Asset uses SHALL be
+refused, and nothing SHALL change.
+
+#### Scenario: Renamed outside Mini-Me
+- **WHEN** the user renamed `test_file.csv` to `test_v2.csv` in the system's file manager, clicks
+  `test_file.csv (Missing)` and picks `test_v2.csv` in the Project's `assets` folder
+- **THEN** the reference shows `test_v2.csv` and opens it, and nothing is copied
+
+#### Scenario: A file from the computer
+- **WHEN** the user clicks `test_file.csv (Missing)` and picks `trial-2026.csv` from their Desktop
+- **THEN** `trial-2026.csv` is copied into `assets`, and every reference to the missing file shows
+  and opens `trial-2026.csv`
+
+#### Scenario: A file another Asset uses
+- **WHEN** the user clicks `test_file.csv (Missing)` and picks `field-trial.csv`, which Files lists
+- **THEN** the choice is refused, saying the file is already in the Project as another file
+
 ## MODIFIED Requirements
 
 ### Requirement: Asset files stay inside the Project
