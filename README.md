@@ -88,6 +88,28 @@ To contribute:
 Canary builds and releases, and [docs/architecture.md](docs/architecture.md) explains how the
 parts work together.
 
+## Citing Mini-Me
+
+If you use Mini-Me in your project, please cite it. If you make a report with Mini-Me, please
+cite Mini-Me inside that report as well.
+
+> International Potato Center (CIP). (2026). *Mini-Me* [Computer software].
+> https://github.com/CENTRO-INTERNACIONAL-DE-LA-PAPA/mini-me-v2
+
+<details>
+<summary>BibTeX</summary>
+
+```bibtex
+@software{cip2026minime,
+  author = {{International Potato Center (CIP)}},
+  title  = {Mini-Me},
+  year   = {2026},
+  url    = {https://github.com/CENTRO-INTERNACIONAL-DE-LA-PAPA/mini-me-v2}
+}
+```
+
+</details>
+
 ## License
 
 Mini-Me is free software, released under the
