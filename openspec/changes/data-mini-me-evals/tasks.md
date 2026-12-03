@@ -31,7 +31,7 @@ no model. On Windows, npm and npx are run as `npm.cmd` and `npx.cmd`.
       case when it is unset. Verify: with the variable unset the run stops and names it; with it
       set, a `prompt` Trait answers, and a *Search Dataverse* Step reaches `dataverse.search` and
       is reported failed, naming that method.
-- [ ] 2.5 Answer `code.run` with `src-tauri/runner/run_code.py`: a run folder inside the case's
+- [x] 2.5 Answer `code.run` with `src-tauri/runner/run_code.py`: a run folder inside the case's
       folder, inputs copied in, an emptied environment, the app's limits, outputs saved as files
       of the reply. Verify by hand, with no new test: a code case whose code tries to open a file
       the case did not declare is refused, and code that prints its environment variables shows

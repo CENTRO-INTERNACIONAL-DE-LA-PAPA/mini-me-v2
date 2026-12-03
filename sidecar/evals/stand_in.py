@@ -8,7 +8,7 @@ import mimetypes
 import os
 import uuid
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
@@ -20,6 +20,8 @@ from mini_me_sidecar.link import PROTOCOL
 from mini_me_sidecar.routing import Router
 from mini_me_sidecar.runs import Runs
 from mini_me_sidecar.summary import Summarizer
+
+from code_runs import CodeRunRefused, run_code
 
 Frame = dict[str, Any]
 
@@ -106,6 +108,11 @@ class Asset:
             "hidden": self.hidden,
         }
 
+    def reference(self) -> Frame:
+        """The Asset as `asset.write` and `code.run` return it."""
+        listed = self.listed()
+        return {k: listed[k] for k in ("id", "name", "media_type", "size_bytes")}
+
 
 @dataclass
 class Component:
@@ -115,6 +122,17 @@ class Component:
     preview: Any
     text: str
     source_asset_id: str | None
+
+
+@dataclass
+class CodeRun:
+    code: str
+    inputs: list[str]
+    folder: Path
+    printed: str = ""
+    error: dict[str, Any] | None = None
+    saved: list[str] = field(default_factory=list)
+    dropped: list[dict[str, str]] = field(default_factory=list)
 
 
 class Inbox:
@@ -145,6 +163,7 @@ class StandIn:
         self.folder = folder
         self.assets: dict[str, Asset] = {}
         self.components: list[Component] = []
+        self.code_runs: list[CodeRun] = []
         self._methods: dict[str, Callable[[Frame], Frame]] = {
             "features.active": lambda params: {"features": []},
             "conversation.history": lambda params: {"messages": [], "truncated": False},
@@ -154,6 +173,7 @@ class StandIn:
             "component.add": self._add_component,
             "component.read": self._read_component,
             "secret.get": self._secret,
+            "code.run": self._run_code,
         }
         self.declared = [
             self._keep(file.name, file.read_bytes(), "input", hidden=False) for file in files
@@ -193,15 +213,30 @@ class StandIn:
             stop=lambda: None,
         )
         handle["run.start"](start)
+        # Code runs take up to two minutes, so they are answered in a thread while the loop
+        # keeps answering the run's other requests, as the core does.
+        code_runs: set[asyncio.Task[None]] = set()
+
+        async def answer_in_thread(request: Frame) -> None:
+            handle["core.response"](await asyncio.to_thread(self.answer, request))
+
         try:
             while True:
                 frame = await inbox.next()
                 check_shape(frame, fields)
                 if frame["type"] in END_FRAMES:
                     return inbox.sent
-                if frame["type"] == "core.request":
+                if frame["type"] != "core.request":
+                    continue
+                if frame.get("method") == "code.run":
+                    task = asyncio.create_task(answer_in_thread(frame))
+                    code_runs.add(task)
+                    task.add_done_callback(code_runs.discard)
+                else:
                     handle["core.response"](self.answer(frame))
         finally:
+            for task in code_runs:
+                task.cancel()
             await runs.close()
 
     def _keep(self, name: str, data: bytes, kind: str, hidden: bool) -> Asset:
@@ -249,8 +284,7 @@ class StandIn:
         asset = self._keep(
             str(params.get("name", "")), data, "written", hidden=bool(params.get("hidden"))
         )
-        listed = asset.listed()
-        return {"asset": {k: listed[k] for k in ("id", "name", "media_type", "size_bytes")}}
+        return {"asset": asset.reference()}
 
     def _add_component(self, params: Frame) -> Frame:
         component = Component(
@@ -273,6 +307,48 @@ class StandIn:
                 "secret_unavailable", f"The evaluation has no {provider} key, only Anthropic's."
             )
         return {"value": anthropic_key()}
+
+    def _run_code(self, params: Frame) -> Frame:
+        """Runs with the app's runner and limits, approved without asking. Inputs are limited to
+        the case's files and files this run wrote."""
+        inputs = [self._input(str(i)) for i in params.get("inputs") or []]
+        record = CodeRun(
+            code=str(params.get("code", "")),
+            inputs=[a.name for a in inputs],
+            folder=self.folder / "sandboxes" / str(uuid.uuid4()),
+        )
+        self.code_runs.append(record)
+        try:
+            outcome = run_code(
+                record.folder,
+                record.code,
+                [(a.name, a.path.read_bytes()) for a in inputs],
+                private=self.folder.parent,
+            )
+        except CodeRunRefused as refused:
+            record.error = {"type": refused.code, "message": str(refused), "traceback": ""}
+            raise CoreError(refused.code, str(refused)) from None
+        saved = [
+            self._keep(f.name, f.path.read_bytes(), "written", hidden=False)
+            for f in outcome.saved
+        ]
+        record.printed, record.error = outcome.printed, outcome.error
+        record.saved, record.dropped = [a.name for a in saved], outcome.dropped
+        return {
+            "printed": outcome.printed,
+            "error": outcome.error,
+            "saved": [a.reference() for a in saved],
+            "dropped": outcome.dropped,
+        }
+
+    def _input(self, asset_id: str) -> Asset:
+        asset = self.assets.get(asset_id)
+        if asset is None:
+            raise CoreError(
+                "input_not_available",
+                f"The file {asset_id} is not referenced by the message or made by this reply.",
+            )
+        return asset
 
     def _read_component(self, params: Frame) -> Frame:
         wanted = params.get("component_id")
