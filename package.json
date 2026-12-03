@@ -15,6 +15,7 @@
     "third-party": "node scripts/third-party.mjs",
     "check-version": "node scripts/check-version.mjs",
     "sync-version": "node scripts/sync-version.mjs",
+    "drive": "node scripts/app-driver/drive.mjs",
     "test": "vitest run"
   },
   "dependencies": {
@@ -66,6 +67,7 @@
     "tailwindcss": "^4.3.3",
     "typescript": "~6.0.3",
     "vite": "^8.0.16",
-    "vitest": "^5.0.4"
+    "vitest": "^5.0.4",
+    "webdriverio": "^10.2.0"
   }
 }
