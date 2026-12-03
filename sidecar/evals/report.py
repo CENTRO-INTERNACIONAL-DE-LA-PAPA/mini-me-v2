@@ -16,6 +16,8 @@ from pathlib import Path
 from typing import Any
 
 VARIANT_ORDER = ["fixed", "code", "persona", "files"]
+REPO = Path(__file__).parents[2]
+PREVIEW_LINES = 8
 
 
 @dataclass
@@ -25,6 +27,7 @@ class Answer:
     output: dict[str, Any]
     score: float | None
     checks: list[dict[str, Any]]
+    vars: dict[str, Any]
 
 
 def answers(eval_file: Path) -> list[Answer]:
@@ -37,6 +40,7 @@ def answers(eval_file: Path) -> list[Answer]:
             output=(row.get("response") or {}).get("output") or {},
             score=grading.get("score"),
             checks=grading.get("componentResults") or [],
+            vars=row.get("vars") or {},
         ))
     return found
 
@@ -77,6 +81,39 @@ def check_lines(checks: list[dict[str, Any]]) -> str:
     return "<ul>" + "".join(lines) + "</ul>"
 
 
+def preview(path: Path) -> str:
+    """The first lines of a text table; other files are only linked."""
+    try:
+        with path.open(encoding="utf-8", errors="replace") as table:
+            lines = [next(table, "") for _ in range(PREVIEW_LINES)]
+    except OSError:
+        return ""
+    return f"<pre>{html.escape(''.join(lines))}</pre>" if path.suffix in (".csv", ".txt") else ""
+
+
+def context(case: str, case_vars: dict[str, Any], page: Path) -> str:
+    """What the case asked, of which Mini-Me, with which table, and how it is judged."""
+    parts = [f"<b>{html.escape(case)}</b>",
+             f"<p><i>{html.escape(case_vars.get('mini_me', ''))}</i></p>",
+             f"<p>Message: <q>{html.escape(case_vars.get('message', ''))}</q></p>"]
+    if case_vars.get("answer"):
+        parts.append(f"<p>Answer to its questions: <q>{html.escape(case_vars['answer'])}</q></p>")
+    for name in (case_vars.get("files") or "").splitlines():
+        if name.strip():
+            table = REPO / name.strip()
+            parts.append(f"<details><summary>Table {link(table, page, table.name)}</summary>"
+                         f"{preview(table)}</details>")
+    expected = [f"reaches {case_vars['reaches']}" if case_vars.get("reaches") else "",
+                f"avoids {case_vars['avoids']}" if case_vars.get("avoids") else ""]
+    if any(expected):
+        parts.append(f"<p><small>Steps: {html.escape('; '.join(e for e in expected if e))}"
+                     "</small></p>")
+    if case_vars.get("rubric"):
+        parts.append(f"<details><summary>Rubric</summary><pre>"
+                     f"{html.escape(case_vars['rubric'])}</pre></details>")
+    return "".join(parts)
+
+
 def cell(answer: Answer | None, earlier: Answer | None, page: Path) -> str:
     if answer is None:
         return "<td>not run</td>"
@@ -111,7 +148,8 @@ def page(current: list[Answer], earlier: list[Answer], path: Path) -> str:
     rows = []
     for case in cases:
         cells = "".join(cell(now.get((case, v)), before.get((case, v)), path) for v in variants)
-        rows.append(f"<tr><th>{html.escape(case)}</th>{cells}</tr>")
+        first = next(a for a in current if a.case == case)
+        rows.append(f"<tr><th>{context(case, first.vars, path)}</th>{cells}</tr>")
     means = "".join(
         f"<td><b>{mean_score(current, v):.2f}</b> mean score</td>" for v in variants)
     header = "".join(f"<th>{html.escape(v)}</th>" for v in variants)
@@ -120,6 +158,7 @@ def page(current: list[Answer], earlier: list[Answer], path: Path) -> str:
 <style>
 body {{ font-family: system-ui, sans-serif; margin: 1rem; }}
 table {{ border-collapse: collapse; table-layout: fixed; width: 100%; }}
+tbody th {{ font-weight: normal; width: 18rem; }}
 th, td {{ border: 1px solid #ccc; padding: .5rem; vertical-align: top; text-align: left; }}
 thead th {{ position: sticky; top: 0; background: #f4f4f4; }}
 pre {{ white-space: pre-wrap; max-height: 30rem; overflow: auto; font-size: .8rem; }}
