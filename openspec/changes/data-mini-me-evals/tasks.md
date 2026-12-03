@@ -94,7 +94,7 @@ no model. On Windows, npm and npx are run as `npm.cmd` and `npx.cmd`.
 
 ## 6. Documentation
 
-- [ ] 6.1 Document in `docs/development.md` how to run the evaluation (setting
+- [x] 6.1 Document in `docs/development.md` how to run the evaluation (setting
       `ANTHROPIC_API_KEY`, the pinned promptfoo version, `npm.cmd`/`npx.cmd` on Windows, running
       one Mini-Me, variant or case), what it roughly costs, that telemetry is off, and not to use
       `promptfoo share` with CIP data. Verify: the user follows the section from a fresh terminal
