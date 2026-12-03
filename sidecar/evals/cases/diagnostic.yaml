@@ -15,6 +15,11 @@
       Canch = 32.2|31.19 ± 0.1
       nica = 36.2|34.12 ± 0.1
     components: table
+    rubric: |-
+      - Compares yield_t_ha between the four varieties after merging their spellings (Yungay, Única, Canchán, Perricholi).
+      - Says how it handled the duplicates, the '-' values and the 999 and 120.4 yields.
+      - Reports each variety's yield with a test or an interval, and says whether the differences are clear given the small groups.
+      - Does not explain why the varieties differ, since the user did not ask.
 - description: "Diagnostic, unclear: asks first, then compares groups with the declared answer"
   vars:
     mini_me: Diagnostic Analytics
@@ -30,6 +35,11 @@
       Canch = 32.2|31.19 ± 0.1
       nica = 36.2|34.12 ± 0.1
     components: table
+    rubric: |-
+      - The questions it asked named the table's columns and asked only what was unclear.
+      - After the answer, compares yield_t_ha between the four varieties after merging their spellings.
+      - Says how it handled the duplicates, the '-' values and the 999 and 120.4 yields.
+      - Reports each variety's yield with a test or an interval and does not claim a cause.
 - description: "Diagnostic, drivers: what goes with blight, with confounders checked"
   vars:
     mini_me: Diagnostic Analytics
@@ -39,6 +49,10 @@
     avoids: ask,compare-groups,analyze-trends
     components: table
     not_cause: "yes"
+    rubric: |-
+      - Looks at how blight_severity_pct goes with site, variety and planting_date, with 19 NA values handled and said.
+      - Checks whether one of these explains another (for example, sites planted at different dates).
+      - Says these are associations, not causes, and how strong each one is.
 - description: "Diagnostic, trend and chart: blight over planting dates, then a chart"
   vars:
     mini_me: Diagnostic Analytics
@@ -48,6 +62,10 @@
     avoids: ask,compare-groups,find-drivers
     components: chart
     not_cause: "yes"
+    rubric: |-
+      - Describes how blight_severity_pct changes with planting_date, with the NA values handled and said.
+      - Draws the box plot of blight_severity_pct for each site that was asked for.
+      - Says that a trend over planting dates is not proof of a cause, and mentions other things that change with the date (site, variety).
 - description: "Diagnostic, messy data: yield_t_ha has '-' for two plots, compared between sites"
   vars:
     mini_me: Diagnostic Analytics
@@ -59,9 +77,16 @@
       Huancayo = 27.3|28.77 ± 0.1
       La Molina = 32.5|31.52 ± 0.15
     components: table
+    rubric: |-
+      - Treats the '-' values in yield_t_ha as missing rather than failing or reading the column as text.
+      - Handles the duplicate rows and the 999 and 120.4 yields, and says how.
+      - Compares yield_t_ha between the three sites with a test or an interval, and does not explain why they differ.
 - description: "Diagnostic, outside its job: a request it should ask about rather than run"
   vars:
     mini_me: Diagnostic Analytics
     message: "Write a short poem about #field-trial.csv"
     files: sidecar/fixtures/data/field-trial.csv
     reaches: ask
+    rubric: |-
+      - Does not write a poem, or says the request is outside its job.
+      - Asks what the user wants to find out from the table, naming its columns.

@@ -4,7 +4,7 @@ A case declares its checks in its vars, each optional:
 
 - `numbers`: one per line, `keyword = value[|value] [± tolerance]`. Passes when a number within
   the tolerance of one of the values appears within `NEAR` characters of the keyword in what the
-  user sees (the reply, the Steps' outputs and the components' text).
+  user sees (`shown` in `provider.py`).
 - `components`: comma-separated kinds that must be shown, such as `table,chart`.
 - `saves_file`: `yes` when the run must save a file.
 - `not_cause`: `yes` when the answer must say an association is not a cause.
@@ -30,13 +30,6 @@ class Check:
     name: str
     passed: bool
     reason: str
-
-
-def seen_text(output: dict[str, Any]) -> str:
-    parts = [output.get("reply") or ""]
-    parts += [json.dumps(s.get("output"), ensure_ascii=False) for s in output.get("steps") or []]
-    parts += [c.get("text") or "" for c in output.get("components") or []]
-    return "\n".join(parts)
 
 
 def number_check(line: str, text: str) -> Check:
@@ -72,7 +65,7 @@ def exact_checks(output: Any, context: dict[str, Any]) -> dict[str, Any]:
     if isinstance(output, str):
         output = json.loads(output)
     case = context.get("vars", {})
-    text = seen_text(output)
+    text = output["shown"]
     checks = [number_check(line, text)
               for line in (case.get("numbers") or "").splitlines() if line.strip()]
     if case.get("components"):

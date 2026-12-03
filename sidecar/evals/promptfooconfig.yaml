@@ -27,6 +27,9 @@ prompts:
   - "{{message}}"
 
 defaultTest:
+  options:
+    # The grader, the same for every variant (design decision 11).
+    provider: anthropic:messages:claude-opus-5-5
   assert:
     - type: javascript
       value: >-
@@ -34,6 +37,15 @@ defaultTest:
         && !(context.vars.avoids || '').split(',').filter(Boolean).some(id => output.path.includes(id))
     - type: python
       value: file://graders.py:exact_checks
+    - type: llm-rubric
+      transform: output.shown
+      value: |-
+        You grade one answer from a data analysis assistant. The researcher wrote: "{{message}}",
+        with a table attached. The answer below is everything the researcher saw: questions the
+        assistant asked, each Step's output, the tables and charts it showed, files it saved, any
+        error, and its reply. Pass it only if it meets every point of this rubric, and give a
+        score from 0 to 1 for how many points it meets and how well:
+        {{rubric}}
 
 tests:
   - file://cases/eda.yaml

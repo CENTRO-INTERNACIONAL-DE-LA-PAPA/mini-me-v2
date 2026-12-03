@@ -111,6 +111,23 @@ def collect(stand_in: StandIn, frames: list[dict], seconds: float) -> dict[str, 
     }
 
 
+def shown(result: dict[str, Any]) -> str:
+    """What the user would see of the run, as one text: what the rubric grader reads and what
+    the exact checks search."""
+    parts = [f"Questions asked: {q}" for q in result["questions"]]
+    for step in result["steps"]:
+        output = step["output"]
+        text = output if isinstance(output, str) else json.dumps(output, ensure_ascii=False)
+        parts.append(f"Step {step['name']}:\n{text}")
+    parts += [f"Shown {c['kind']}:\n{c['text']}" for c in result["components"]]
+    if result["files"]:
+        parts.append(f"Saved files: {', '.join(result['files'])}")
+    if result["error"]:
+        parts.append(f"The run stopped with an error: {json.dumps(result['error'])}")
+    parts.append(f"Reply:\n{result['reply']}")
+    return "\n\n".join(parts)
+
+
 @contextmanager
 def summary_prompt(preface: str) -> Iterator[None]:
     """The app's Workflow summary prompt with `preface` before it, in this process only, until
@@ -137,6 +154,7 @@ def call_api(prompt: str, options: dict[str, Any], context: dict[str, Any]) -> d
     with summary_prompt(plan.summary_preface):
         frames = asyncio.run(drive(stand_in, start, case.get("answer")))
     result = collect(stand_in, frames, time.monotonic() - began)
+    result["shown"] = shown(result)
     stand_in.folder.mkdir(parents=True, exist_ok=True)
     (stand_in.folder / "result.json").write_text(
         json.dumps(result, indent=2, ensure_ascii=False), encoding="utf-8"

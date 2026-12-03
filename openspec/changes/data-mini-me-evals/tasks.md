@@ -86,7 +86,7 @@ no model. On Windows, npm and npx are run as `npm.cmd` and `npx.cmd`.
       component kinds, saved files, "association, not cause") with expected values worked out by
       hand from the fixtures. Verify: a fixed-variant run passes the checks its built-in Traits
       should pass. (It fails the 999 and 120.4 outliers: its Traits read `yield_t_ha` as text.)
-- [ ] 5.4 Add the rubric per case and the Anthropic grader, the same for all variants, keeping the
+- [x] 5.4 Add the rubric per case and the Anthropic grader, the same for all variants, keeping the
       score and reason. Verify: the promptfoo report shows a score and reason for each answer.
 - [ ] 5.5 Write the report: the four variants side by side per case, with links to the saved
       replies, files and code runs in `results/`. Verify: the user opens the report of a full run
