@@ -22,7 +22,7 @@ import type { AiSettings, ApiFormat, ProviderId } from "../../protocol/types";
 
 import { sendsUnencrypted } from "./endpoint";
 
-import { KeyRow, providerName, PROVIDERS } from "./AccountsPage";
+import { accountName, KeyRow } from "./AccountsPage";
 import { SettingRow } from "./SettingRows";
 
 const API_FORMATS: { id: ApiFormat; name: string }[] = [
@@ -39,10 +39,11 @@ export function ModelsPage({ settings, onChanged }: { settings: AiSettings; onCh
       />
       <SheetSection className="mt-7 first:mt-0" title="Providers">
         <ul className="grid gap-2">
-          {PROVIDERS.map((provider) => (
+          {settings.providers.map((provider) => (
             <KeyRow
               key={provider.id}
               account={provider.id}
+              name={provider.name}
               saved={settings.saved_keys.includes(provider.id)}
               hint={
                 provider.id === "custom"
@@ -127,10 +128,10 @@ function ModelRow({ settings, onSaved }: { settings: AiSettings; onSaved: () => 
           }}
         >
           <SelectTrigger aria-label="Provider" className="w-36">
-            <SelectValue>{(value: ProviderId) => providerName(value)}</SelectValue>
+            <SelectValue>{(value: ProviderId) => accountName(settings, value)}</SelectValue>
           </SelectTrigger>
           <SelectContent>
-            {PROVIDERS.map((p) => (
+            {settings.providers.map((p) => (
               <SelectItem key={p.id} value={p.id}>
                 {p.name}
               </SelectItem>
