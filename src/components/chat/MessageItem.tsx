@@ -16,7 +16,8 @@ import { MiniMeAvatar } from "../minime/MiniMeAvatar";
 import { MiniMePill } from "../minime/MiniMePill";
 import { MiniMeSurface } from "../minime/MiniMeSurface";
 import { ReferenceChip } from "./ReferenceChip";
-import { useFileExists } from "./existingFiles";
+import { useProjectFile } from "./existingFiles";
+import { MissingFileChip } from "./MissingFileChip";
 import { TextComponentChip } from "./TextComponentChip";
 import { useDeveloperMode } from "../../hooks/useDeveloperMode";
 import { useJevDebug } from "../../hooks/useJevDebug";
@@ -341,18 +342,17 @@ function ReactionPills({
   );
 }
 
-/** A file attached to a message: it opens the file, or says that the file was removed. */
+/** A file attached to a message, under its current name: it opens the file, or lets the user
+ * choose a new file when it is missing. */
 function AttachmentChip({ asset, onOpen }: { asset: AssetRef; onOpen: () => void }) {
-  if (!useFileExists(asset.id)) {
-    return (
-      <ReferenceChip title="This file was deleted" className="text-muted-foreground">
-        {asset.name} (Deleted)
-      </ReferenceChip>
-    );
+  const current = useProjectFile(asset.id);
+  if (!current.exists) {
+    return <MissingFileChip relink={current.relink}>{asset.name}</MissingFileChip>;
   }
+  const file = current.file ?? asset;
   return (
     <ReferenceChip title="Open file" onOpen={onOpen}>
-      {asset.name} ({formatSize(asset.size_bytes)})
+      {file.name} ({formatSize(file.size_bytes)})
     </ReferenceChip>
   );
 }

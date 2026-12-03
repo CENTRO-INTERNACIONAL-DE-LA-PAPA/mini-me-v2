@@ -68,6 +68,8 @@ pub fn run() {
             ipc::dataverse_download,
             ipc::import_pasted_image,
             ipc::import_dropped,
+            ipc::resolve_import,
+            ipc::relink_asset,
             ipc::read_image_asset,
             ipc::list_assets,
             ipc::list_project_files,

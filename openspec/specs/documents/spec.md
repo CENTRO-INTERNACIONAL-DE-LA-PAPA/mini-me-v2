@@ -88,13 +88,18 @@ sidecar SHALL get the key with `secret.get` using `draft_id` as the `call_id`, s
 - **THEN** the sidecar stops calling the model and answers `draft.done`
 
 ### Requirement: Starting a blank document
-Start blank SHALL create a document named "Untitled document.qmd", titled "Untitled document", with
-the user's name as author when they have one, and open it in the document view. It SHALL be
-available only while Quarto is found.
+Start blank SHALL create a document named `untitled_document.qmd`, or the suffix name when that
+is taken, titled "Untitled document", with the user's name as author when they have one, and open
+it in the document view. It SHALL be available only while Quarto is found.
 
 #### Scenario: Blank document
 - **WHEN** the user's name is "Ana Pérez" and they click Start blank
-- **THEN** a document titled "Untitled document" by Ana Pérez opens, and Files lists it
+- **THEN** a document titled "Untitled document" by Ana Pérez opens, and Files lists it as
+  `untitled_document.qmd`
+
+#### Scenario: A second blank document
+- **WHEN** the Project holds `untitled_document.qmd` and the user clicks Start blank
+- **THEN** the new document is `untitled_document-1.qmd`
 
 ### Requirement: Opening a document from Files
 Open from Files SHALL list the Project's documents, most recently edited first, each with its name and
@@ -181,12 +186,17 @@ the previous version whole.
 
 ### Requirement: Exporting a PDF
 Export PDF SHALL save the document's current source, rendered by Quarto as described in
-`quarto-rendering`, as a PDF Asset named after the document (`<name>.pdf`), listed in Files, and offer
-to open it. A failed export SHALL say why and save nothing.
+`quarto-rendering`, as a PDF Asset named after the document's file (`<name>.pdf`), listed in Files,
+and offer to open it. When the Project already holds a PDF of that name, the export SHALL replace
+its content, keeping its ID. A failed export SHALL say why and save nothing.
 
 #### Scenario: Export
-- **WHEN** the user exports "Huancayo 2025 report.qmd"
-- **THEN** Files lists "Huancayo 2025 report.pdf" and the view offers to open it
+- **WHEN** the user exports `huancayo_2025_report.qmd`
+- **THEN** Files lists `huancayo_2025_report.pdf` and the view offers to open it
+
+#### Scenario: Export again
+- **WHEN** the user exports `huancayo_2025_report.qmd` a second time
+- **THEN** Files still lists one `huancayo_2025_report.pdf`, holding the new export
 
 #### Scenario: A Python cell
 - **WHEN** the document holds a ```` ```{python} ```` cell and is exported

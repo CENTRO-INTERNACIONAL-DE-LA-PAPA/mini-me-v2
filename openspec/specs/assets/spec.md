@@ -30,8 +30,9 @@ The original file SHALL NOT be modified or moved. Picked and dropped files SHALL
 from the operating system's file picker or drop, never from a path the UI names: the core
 SHALL import a dropped file only when its path is one the operating system reported for the
 latest drop on the window. A pasted image SHALL be stored from its bytes, named after its
-file name when the clipboard gives one and otherwise `Pasted image` with the extension of its
-media type. Folders SHALL NOT be imported.
+file name when the clipboard gives one and otherwise `pasted_image` with the extension of its
+media type. Folders SHALL NOT be imported. A file whose name is taken SHALL be handled as
+"Adding a file whose name is taken" and "Taken names nobody is asked about" describe.
 
 #### Scenario: Attach a file
 - **WHEN** the user attaches `field-trial.csv` while writing a message
@@ -40,12 +41,12 @@ media type. Folders SHALL NOT be imported.
 - **AND** the original `field-trial.csv` is unchanged
 
 #### Scenario: Same file name twice
-- **WHEN** the user imports two different files both named `data.csv`
-- **THEN** both are stored without overwriting each other and each has its own Asset ID
+- **WHEN** the user imports a file named `data.csv` into a Project that holds `data.csv`
+- **THEN** the app asks whether to Replace it or Keep both before anything is stored
 
 #### Scenario: Pasting a screenshot
 - **WHEN** the user copies a screenshot and pastes it into the composer
-- **THEN** it is stored as `Pasted image.png` in the Project's `assets` folder and shows as
+- **THEN** it is stored as `pasted_image.png` in the Project's `assets` folder and shows as
   an attachment in the composer
 
 #### Scenario: Pasting text
@@ -61,12 +62,17 @@ media type. Folders SHALL NOT be imported.
 - **THEN** the request is refused and nothing is imported
 
 ### Requirement: Asset files stay inside the Project
-Asset files SHALL be stored only inside the Project's `assets` folder, and resolving an
-Asset ID to a file SHALL follow the Project-folder confinement rule.
+Asset files SHALL be stored only inside the Project's `assets` folder: a visible Asset as
+`assets/<name>` and a hidden Asset as `assets/.hidden/<name>`. Resolving an Asset ID to a file
+SHALL follow the Project-folder confinement rule.
 
 #### Scenario: Stored location
-- **WHEN** an Asset is imported
-- **THEN** its file path resolves inside `<Project folder>/assets`
+- **WHEN** `field-trial.csv` is imported
+- **THEN** its file is `<Project folder>/assets/field-trial.csv`
+
+#### Scenario: Hidden file location
+- **WHEN** Find Papers saves a hidden `papers.json`
+- **THEN** its file is `<Project folder>/assets/.hidden/papers.json`
 
 ### Requirement: Attachments on messages
 A message's attachments SHALL be Asset IDs from the same Project. `attachment.added` with
@@ -130,12 +136,12 @@ saved), import files with Upload, and open an Asset when its row is clicked.
 - **THEN** the Files screen shows `field-trial.csv` as added by You and used in 2 conversations
 
 #### Scenario: A file a Mini-Me saved
-- **WHEN** Curator saves `trial-cleaned.csv` and attaches it to its reply
-- **THEN** the Files screen shows `trial-cleaned.csv` under Mini-Me outputs, added by Curator
+- **WHEN** Curator saves `trial_cleaned.csv` and attaches it to its reply
+- **THEN** the Files screen shows `trial_cleaned.csv` under Mini-Me outputs, added by Curator
 
 #### Scenario: A drafted report and its PDF
-- **WHEN** Scribe drafts "Trial design.qmd" from a Conversation and the user exports it
-- **THEN** the Files screen shows both "Trial design.qmd" and "Trial design.pdf" as added by
+- **WHEN** Scribe drafts `trial_design.qmd` from a Conversation and the user exports it
+- **THEN** the Files screen shows both `trial_design.qmd` and `trial_design.pdf` as added by
   Scribe
 
 #### Scenario: A file from Dataverse
@@ -182,23 +188,29 @@ through the Project-folder confinement rule and refuse any other media type.
 ### Requirement: File actions
 Each file row in Files, and wherever a file row appears such as the Overview's outputs, SHALL have a
 "…" menu with Rename, Delete, Open, Show in folder and Duplicate. Rename SHALL keep the extension and
-change only the name stored for the file's ID. Duplicate SHALL add a copy named "<name> copy".
+change only the name stored for the file's ID, and SHALL refuse a name another file of the Project
+has, compared ignoring case. Duplicate SHALL add a copy named with the suffix for a taken name.
 
 #### Scenario: Rename
 - **WHEN** the user renames `field-trial.csv` to `trial-2025`
 - **THEN** the file is `trial-2025.csv`, and messages that referenced it still refer to it
 
+#### Scenario: Rename to a taken name
+- **WHEN** the Project holds `trial-2025.csv` and the user renames `field-trial.csv` to
+  `Trial-2025`
+- **THEN** the rename is refused, saying another file has that name, and nothing changes
+
 #### Scenario: Duplicate
 - **WHEN** the user duplicates `field-trial.csv`
-- **THEN** Files lists `field-trial copy.csv` as a new file
+- **THEN** Files lists `field-trial-1.csv` as a new file
 
 #### Scenario: Show in folder
 - **WHEN** the user picks Show in folder
 - **THEN** the system's file manager opens at the file
 
 ### Requirement: Deleting a file
-Delete SHALL ask first, and after confirmation SHALL remove the file's record and its folder in the
-Project. References to it in messages SHALL show as a chip with "(Deleted)" after its name.
+Delete SHALL ask first, and after confirmation SHALL remove the file from the Project's folder,
+keeping its record, so the file is missing as "Missing files" describes.
 
 #### Scenario: Delete
 - **WHEN** the user confirms deleting `field-trial.csv`
@@ -206,7 +218,7 @@ Project. References to it in messages SHALL show as a chip with "(Deleted)" afte
 
 #### Scenario: A reference to a deleted file
 - **WHEN** a message references a file that was deleted
-- **THEN** the reference shows as a chip with "(Deleted)" after its name and opens nothing
+- **THEN** the reference shows as a chip with "(Missing)" after its name and opens nothing
 
 ### Requirement: Hidden files are hidden from the user only
 A hidden Asset SHALL be stored and confined to its Project like any other Asset. The UI SHALL
@@ -233,3 +245,130 @@ application shows its current size. A missing file SHALL leave the registry unch
 - **WHEN** the user opens `field-trial-cleaned.csv`, adds rows in Excel and saves, then opens
   the Files screen
 - **THEN** the file's row shows its new size
+
+### Requirement: File names are unique in a Project
+No two visible Assets of a Project SHALL share a name, and no two hidden Assets SHALL share a
+name, compared ignoring case; a visible and a hidden Asset MAY share one. A missing Asset's name
+SHALL count as taken. Every way an Asset is created or renamed SHALL keep this true: importing,
+pasting, dropping, Upload in Files, Rename, Duplicate, starting or exporting a document,
+downloading from Dataverse and files saved by Mini-Mes.
+
+#### Scenario: Names that differ only in case
+- **WHEN** the Project holds `Data.csv` and a file named `data.csv` is added
+- **THEN** `data.csv` counts as a taken name
+
+#### Scenario: Hidden files
+- **WHEN** two replies of Find Papers each save a hidden `papers.json`
+- **THEN** the second is stored as `papers-1.json`
+
+### Requirement: A suffix for a taken name
+When a file is kept beside another of the same name, it SHALL be named `<stem>-<n>` followed by
+the extension, with `n` the smallest number from 1 whose name is not taken. A file without an
+extension SHALL be named `<name>-<n>`.
+
+#### Scenario: First suffix
+- **WHEN** the Project holds `data.csv` and a second `data.csv` is kept beside it
+- **THEN** the new file is named `data-1.csv`
+
+#### Scenario: Next free number
+- **WHEN** the Project holds `data.csv` and `data-1.csv` and another `data.csv` is kept
+- **THEN** the new file is named `data-2.csv`
+
+### Requirement: Generated file names
+A name the app or a Mini-Me gives a file SHALL be lowercase ASCII: accented letters SHALL become
+their plain letter, every run of characters that are not a letter or digit SHALL become one `_`,
+with no `_` at the start or end, the extension SHALL be kept in lowercase, and a name left empty
+SHALL be `file`.
+
+#### Scenario: A Mini-Me's file name
+- **WHEN** a model saves a file named `Año Café (final).CSV`
+- **THEN** it is stored as `ano_cafe_final.csv`
+
+### Requirement: Which names are generated
+The generated file name format SHALL apply to files Mini-Mes save, hidden files, pasted images
+without a clipboard name, new documents and exported PDFs. Files the user brings, pasted images
+with a clipboard name and Dataverse downloads SHALL keep their names.
+
+#### Scenario: An uploaded file
+- **WHEN** the user uploads `Field Trial 2025.xlsx`
+- **THEN** it is stored as `Field Trial 2025.xlsx`
+
+### Requirement: Adding a file whose name is taken
+When the user picks, drops or uploads a file, or downloads one from Dataverse, whose name is
+taken, the app SHALL ask, naming the file, whether to Replace the existing file or Keep both, and
+SHALL offer Cancel. Keep both SHALL import the new file under the suffix name. Cancel SHALL import
+nothing for that file. Files whose names are free SHALL be imported without asking.
+
+#### Scenario: Keep both
+- **WHEN** the Project holds `field-trial.csv`, the user attaches another `field-trial.csv` and
+  picks Keep both
+- **THEN** the Project holds `field-trial.csv` and `field-trial-1.csv`, and the new one is
+  attached
+
+#### Scenario: Cancel
+- **WHEN** the user drops `plots.csv` and `field.jpg`, `plots.csv` is taken, and the user picks
+  Cancel
+- **THEN** only `field.jpg` is imported
+
+### Requirement: Replace keeps the file
+Replace SHALL put the new content in the existing file, keeping its ID, name and author, so every
+message that attaches or references the file shows the new content. The question SHALL say so
+before the user picks Replace.
+
+#### Scenario: Replace
+- **WHEN** the Project holds `field-trial.csv`, attached to an earlier message, and the user
+  uploads another `field-trial.csv` in Files and picks Replace
+- **THEN** the Project holds one `field-trial.csv`, with the new content, and the earlier
+  message's attachment opens the new content
+
+### Requirement: Taken names nobody is asked about
+A file a Mini-Me saves, visible or hidden, a pasted image and a new document whose name is taken
+SHALL be stored under the suffix name without asking.
+
+#### Scenario: A Mini-Me saves again
+- **WHEN** the Project holds `trial_cleaned.csv` and Curator saves `trial_cleaned.csv` again
+- **THEN** the new file is `trial_cleaned-1.csv`, and the earlier file is unchanged
+
+#### Scenario: A second screenshot
+- **WHEN** the Project holds `pasted_image.png` and the user pastes another screenshot
+- **THEN** it is stored as `pasted_image-1.png`
+
+### Requirement: Missing files
+An Asset SHALL be missing whenever no file exists under its name in its folder, however the file
+went. A missing Asset SHALL NOT be listed in Files, and every reference to it (attachments, `#`
+references, component sources) SHALL show "(Missing)" after its name and open nothing. Adding a
+file under a missing Asset's name SHALL store it as that Asset, keeping its ID, without asking.
+
+#### Scenario: Deleted outside Mini-Me
+- **WHEN** the user deletes `test_file.csv` from the Project's folder in the system's file
+  manager
+- **THEN** Files no longer lists it, and a chart made from it shows `test_file.csv (Missing)`
+
+#### Scenario: Back under its name
+- **WHEN** `test_file.csv` is missing and the user uploads a file named `test_file.csv`
+- **THEN** it is stored as the missing Asset, and the chart's source opens the new file
+
+#### Scenario: Renaming to a missing file's name
+- **WHEN** `test_file.csv` is missing and the user renames `trial.csv` to `test_file`
+- **THEN** the rename is refused, saying another file has that name
+
+### Requirement: Choosing a new file for a missing one
+Clicking a "(Missing)" reference SHALL open the system's file picker and give the missing Asset the
+picked file, keeping its ID: a file in the Project's `assets` folder that no other Asset uses SHALL
+become the Asset's file by taking its name; any other file SHALL be copied into `assets` under its
+name, or its suffix name when taken, which the Asset takes. A file another Asset uses SHALL be
+refused, and nothing SHALL change.
+
+#### Scenario: Renamed outside Mini-Me
+- **WHEN** the user renamed `test_file.csv` to `test_v2.csv` in the system's file manager, clicks
+  `test_file.csv (Missing)` and picks `test_v2.csv` in the Project's `assets` folder
+- **THEN** the reference shows `test_v2.csv` and opens it, and nothing is copied
+
+#### Scenario: A file from the computer
+- **WHEN** the user clicks `test_file.csv (Missing)` and picks `trial-2026.csv` from their Desktop
+- **THEN** `trial-2026.csv` is copied into `assets`, and every reference to the missing file shows
+  and opens `trial-2026.csv`
+
+#### Scenario: A file another Asset uses
+- **WHEN** the user clicks `test_file.csv (Missing)` and picks `field-trial.csv`, which Files lists
+- **THEN** the choice is refused, saying the file is already in the Project as another file

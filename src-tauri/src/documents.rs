@@ -15,7 +15,6 @@ use crate::library::SCRIBE;
 use crate::projects::assets;
 use crate::projects::paths::write_atomic;
 use crate::projects::store::Project;
-use crate::projects;
 use crate::protocol::{AssetRef, Author, AuthorKind};
 
 pub const EXTENSION: &str = ".qmd";
@@ -27,9 +26,8 @@ pub fn is_document(name: &str) -> bool {
     name.to_lowercase().ends_with(EXTENSION)
 }
 
-/// `title` with characters no file system allows replaced, plus `.qmd`.
 pub fn file_name(title: &str) -> String {
-    format!("{}{EXTENSION}", projects::folder_name(title))
+    assets::generated_name(&format!("{title}{EXTENSION}"))
 }
 
 /// A YAML header with `title` and, when given, `author`. Values are JSON strings, which YAML
@@ -167,10 +165,11 @@ fn only_header(text: &str) -> bool {
 /// The name of the PDF exported from the document `name`: `report.qmd` gives `report.pdf`.
 pub fn pdf_name(name: &str) -> String {
     let stem = if is_document(name) { &name[..name.len() - EXTENSION.len()] } else { name };
-    format!("{stem}.pdf")
+    assets::generated_name(&format!("{stem}.pdf"))
 }
 
-/// Stores it as a generated Asset added by whoever added the document, else by `user`.
+/// Stores it as a generated Asset added by whoever added the document, else by `user`, replacing an
+/// earlier PDF of the same name.
 pub fn store_pdf(
     project: &Project,
     id: Uuid,
@@ -179,14 +178,7 @@ pub fn store_pdf(
     user: &Author,
 ) -> AppResult<AssetRef> {
     let author = assets::added_by(project, id)?.unwrap_or_else(|| user.clone());
-    assets::write_generated(
-        project,
-        &pdf_name(name),
-        "application/pdf",
-        pdf,
-        &author,
-        false,
-    )
+    assets::replace_or_write_generated(project, &pdf_name(name), "application/pdf", pdf, &author)
 }
 
 /// The file of the Asset `id`, which must be a document of this Project.
