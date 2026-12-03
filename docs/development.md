@@ -83,6 +83,43 @@ cd src-tauri && cargo test                        # Rust core
 CI ([`ci.yml`](../.github/workflows/ci.yml)) runs the frontend, sidecar and Rust tests on
 every pull request into `dev` or `main`.
 
+## Evaluating the data Mini-Mes
+
+[`sidecar/evals/`](../sidecar/evals) compares four variants of Exploratory Data Analysis and
+Diagnostic Analytics (fixed, code, persona and harness files) on the cases in
+[`sidecar/evals/cases/`](../sidecar/evals/cases), with [promptfoo](https://www.promptfoo.dev)
+pinned to 0.127.0. It calls real Anthropic models, so it is run by hand, never in CI or with the
+tests. Runs use Claude Sonnet 5.5 and the grader uses Claude Opus 5.5.
+
+From the repository root, in PowerShell, after running `uv sync` in `sidecar/` once:
+
+```powershell
+$env:ANTHROPIC_API_KEY = "<your key>"         # or set it once as a user environment variable
+$env:PROMPTFOO_PYTHON = "$PWD\sidecar\.venv\Scripts\python.exe"
+$env:PROMPTFOO_DISABLE_TELEMETRY = "1"
+npx.cmd promptfoo@0.127.0 eval -c sidecar/evals/promptfooconfig.yaml --no-cache -o sidecar/evals/results/<name>.json
+sidecar\.venv\Scripts\python.exe sidecar/evals/report.py sidecar/evals/results/<name>.json
+```
+
+On Windows use `npx.cmd`, not `npx`: PowerShell's execution policy blocks `npx.ps1`. On macOS
+and Linux, use `export` for the variables, `npx`, and `sidecar/.venv/bin/python`.
+
+- **One variant:** add `--filter-providers "^code$"` (`fixed`, `code`, `persona` or `files`).
+- **One Mini-Me or case:** add `--filter-pattern "Diagnostic"`, or part of a case's description.
+- **Compare with an earlier run:** pass its output as a second file to `report.py`.
+
+Before the first case it prints how many runs and graded answers it will bill, and it stops if
+the key is missing or the sidecar's protocol version is not the one the stand-in speaks. Each
+run's files, code and `result.json` are kept in `sidecar/evals/results/runs/`; the report is
+`results/<name>.html`. `results/` is ignored by git.
+
+**Cost:** about $0.01–0.05 per answer for the fixed variant, $0.10–0.40 for the code, persona and
+harness-files variants, and about $0.01 per graded answer, so roughly $5–10 for a full run of
+every case and variant.
+
+Results stay on your computer. Do not use `promptfoo share` or upload results anywhere: the
+answers can contain CIP data.
+
 ## Canary builds
 
 Every push to `dev` that changes more than Markdown files, `docs/` or `openspec/` builds Mini-Me
