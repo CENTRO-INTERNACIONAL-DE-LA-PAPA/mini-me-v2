@@ -76,6 +76,19 @@ Decided with the user:
 10. **Personas by job.** The Statistician is added to every analysis Step and to the summary; the
     Data Visualization Engineer is added to the Steps that choose or draw a chart (*Plot*, and
     code Steps whose task includes a chart). Rejected: both everywhere.
+11. **Models.** Runs use Claude Sonnet 5.5 (`claude-sonnet-5-5`), the tier a researcher would
+    typically choose; grading uses Claude Opus 5.5 (`claude-opus-5-5`). Either can be changed in
+    the config.
+12. **One answer per case and variant** on a full run, with an option to repeat a case a set
+    number of times.
+13. **The grader is calibrated once:** the developer grades 5 answers by hand and compares them
+    with the grader's scores (task 7.2).
+14. **Persona texts are used verbatim**, with their source and license, so the personas are tested
+    as they are.
+15. **promptfoo is pinned** in `docs/development.md` and run with `npx.cmd promptfoo@0.127.0`, not
+    added to `package.json`.
+16. **CLAUDE.md's Tests section gets one line** saying evaluations use real models, are not tests,
+    and are run by hand.
 
 How each process takes part:
 
@@ -131,19 +144,4 @@ The cost count, the missing-key stop and the protocol check run before the first
 
 ## Open Questions
 
-Choices made while drafting, each with a recommendation, for the user to settle. None changes the
-specs or the task breakdown; each changes a value or a line of documentation.
-
-1. **Models.** Runs: Claude Sonnet 5.5 (`claude-sonnet-5-5`), the tier a researcher would
-   typically choose. Grading: Claude Opus 5.5 (`claude-opus-5-5`). Recommended; any pair can be
-   set in the config.
-2. **Repeats.** One answer per case and variant on a full run (recommended for cost), with an
-   option to repeat a case a set number of times.
-3. **Calibrating the grader.** The developer grades 5 answers by hand once and compares with the
-   grader's scores (recommended), or skip.
-4. **Persona text: verbatim or trimmed.** Verbatim with source and license (recommended: it tests
-   the personas as they are), or trimmed to the rules that apply to tables.
-5. **promptfoo version.** Pinned in `docs/development.md` and run with `npx.cmd promptfoo@<version>`
-   (recommended), rather than added to `package.json`, which every developer installs.
-6. **CLAUDE.md's Tests section.** Add one line saying evaluations use real models, are not tests,
-    and are run by hand (recommended), or leave it unchanged.
+None open.
