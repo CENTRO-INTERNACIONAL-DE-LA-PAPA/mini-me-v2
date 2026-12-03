@@ -332,11 +332,9 @@ mod tests {
     fn assets_are_read_in_chunks_within_the_project() {
         let f = quick();
         let (call_id, _) = f.start_call("echo");
-        let source_dir = tempfile::tempdir().unwrap();
-        let source = source_dir.path().join("trial.bin");
         let content: Vec<u8> = (0..(ASSET_CHUNK_BYTES * 5 / 2)).map(|i| (i % 251) as u8).collect();
-        std::fs::write(&source, &content).unwrap();
-        let asset = assets::import(&f.project, &source, &user()).unwrap();
+        let store = |project| assets::import_bytes(project, "trial.bin", "", &content, &user()).unwrap();
+        let asset = store(&f.project);
 
         let mut read = Vec::new();
         let mut responses = 0;
@@ -357,7 +355,7 @@ mod tests {
         assert_eq!(read, content);
 
         let (_other_dir, other) = temp_project();
-        let foreign = assets::import(&other, &source, &user()).unwrap();
+        let foreign = store(&other);
         let response = f.runs.respond(
             "r".into(),
             call_id,

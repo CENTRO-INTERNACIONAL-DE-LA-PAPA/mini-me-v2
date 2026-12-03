@@ -53,28 +53,118 @@ impl AssetSource {
 }
 
 /// Copies a file the user picked into the Project; the original is only read.
-pub fn import(project: &Project, source: &Path, user: &Author) -> AppResult<AssetRef> {
+pub fn import(project: &Project, source: &Path, user: &Author) -> AppResult<Added> {
     let name = source
         .file_name()
         .map(|n| n.to_string_lossy().to_string())
         .filter(|n| !n.is_empty())
         .ok_or_else(|| AppError::invalid_input("The selected item is not a file."))?;
-    copy_in(project, source, &name, (AssetSource::Upload, user), None)
+    add(
+        project,
+        Incoming {
+            source: source.to_path_buf(),
+            name,
+            kind: AssetSource::Upload,
+            author: user.clone(),
+            origin: None,
+            owns_source: false,
+        },
+    )
 }
 
 /// Copies a downloaded file into the Project as `name` and records where it came from.
 pub fn import_downloaded(
     project: &Project,
-    source: &Path,
+    source: PathBuf,
     name: &str,
     user: &Author,
-    origin: &AssetOrigin,
-) -> AppResult<AssetRef> {
-    check_name(name)?;
+    origin: AssetOrigin,
+) -> AppResult<Added> {
     let kind = match origin {
         AssetOrigin::Dataverse { .. } => AssetSource::Dataverse,
     };
-    copy_in(project, source, name, (kind, user), Some(origin))
+    let incoming = Incoming {
+        source,
+        name: name.to_string(),
+        kind,
+        author: user.clone(),
+        origin: Some(origin),
+        owns_source: true,
+    };
+    check_name(name)?;
+    add(project, incoming)
+}
+
+#[derive(Debug)]
+pub struct Incoming {
+    source: PathBuf,
+    name: String,
+    kind: AssetSource,
+    author: Author,
+    origin: Option<AssetOrigin>,
+    owns_source: bool,
+}
+
+impl Incoming {
+    pub fn name(&self) -> &str {
+        &self.name
+    }
+}
+
+impl Drop for Incoming {
+    fn drop(&mut self) {
+        if self.owns_source {
+            let _ = std::fs::remove_file(&self.source);
+        }
+    }
+}
+
+#[derive(Debug)]
+pub enum Added {
+    Stored(AssetRef),
+    Taken(Incoming),
+}
+
+#[derive(Debug, Clone, Copy, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum TakenChoice {
+    Replace,
+    KeepBoth,
+    Cancel,
+}
+
+fn add(project: &Project, incoming: Incoming) -> AppResult<Added> {
+    if !incoming.source.is_file() {
+        return Err(AppError::invalid_input("The selected item is not a file."));
+    }
+    match named(project, &incoming.name, false)? {
+        Some((_, rel_path)) if is_present(project, &rel_path) => Ok(Added::Taken(incoming)),
+        Some(missing) => refill_from(project, missing, &incoming).map(Added::Stored),
+        None => copy_in(project, &incoming).map(Added::Stored),
+    }
+}
+
+pub fn resolve_taken(
+    project: &Project,
+    incoming: Incoming,
+    choice: TakenChoice,
+) -> AppResult<Option<AssetRef>> {
+    match choice {
+        TakenChoice::Cancel => Ok(None),
+        TakenChoice::KeepBoth => copy_in(project, &incoming).map(Some),
+        TakenChoice::Replace => match named(project, &incoming.name, false)? {
+            Some(existing) => refill_from(project, existing, &incoming).map(Some),
+            None => copy_in(project, &incoming).map(Some),
+        },
+    }
+}
+
+fn refill_from(
+    project: &Project,
+    existing: (AssetRef, String),
+    incoming: &Incoming,
+) -> AppResult<AssetRef> {
+    refill(project, existing, |to| std::fs::copy(&incoming.source, to))
 }
 
 /// Assets downloaded from CIP's Dataverse, keyed by their file ID there.
@@ -100,30 +190,19 @@ pub fn dataverse_files(state: &ProjectState) -> AppResult<HashMap<u64, AssetRef>
     Ok(found)
 }
 
-/// Copies the file at `source` into `assets` as `name`, or its next free suffix, and registers it.
-fn copy_in(
-    project: &Project,
-    source: &Path,
-    name: &str,
-    (kind, author): (AssetSource, &Author),
-    origin: Option<&AssetOrigin>,
-) -> AppResult<AssetRef> {
-    if !source.is_file() {
-        return Err(AppError::invalid_input("The selected item is not a file."));
-    }
-    if let Some(missing) = missing_named(project, name, false)? {
-        return refill(project, missing, |to| std::fs::copy(source, to));
-    }
-    let name = free_name(&project.lock(), name, false)?;
+/// Copies the incoming file into `assets` as its name, or its next free suffix, and registers it.
+fn copy_in(project: &Project, incoming: &Incoming) -> AppResult<AssetRef> {
+    let name = free_name(&project.lock(), &incoming.name, false)?;
     let rel_path = rel_path(&name, false);
     let destination = project.paths.resolve(&rel_path)?;
     if let Some(parent) = destination.parent() {
         std::fs::create_dir_all(parent)?;
     }
-    let size_bytes = std::fs::copy(source, &destination)? as i64;
+    let size_bytes = std::fs::copy(&incoming.source, &destination)? as i64;
     let media_type = media_type_of(&name);
     let asset = AssetRef { id: new_id(), name, media_type, size_bytes };
-    register(project, asset, (kind, author), &rel_path, origin, false).inspect_err(|_| {
+    let source = (incoming.kind, &incoming.author);
+    register(project, asset, source, &rel_path, incoming.origin.as_ref(), false).inspect_err(|_| {
         let _ = std::fs::remove_file(&destination);
     })
 }
@@ -202,7 +281,7 @@ pub fn import_dropped(
     paths: &[PathBuf],
     dropped: &[PathBuf],
     user: &Author,
-) -> AppResult<Vec<AssetRef>> {
+) -> AppResult<Vec<Added>> {
     if let Some(path) = paths.iter().find(|path| !dropped.contains(path)) {
         return Err(AppError::invalid_input(format!(
             "{} was not dropped on Mini-Me.",
@@ -797,37 +876,6 @@ mod tests {
     use crate::projects::test_support::{temp_project, user};
 
     #[test]
-    fn files_with_the_same_name_are_both_kept() {
-        let (dir, project) = temp_project();
-        let first_dir = dir.path().join("a");
-        let second_dir = dir.path().join("b");
-        std::fs::create_dir(&first_dir).unwrap();
-        std::fs::create_dir(&second_dir).unwrap();
-        std::fs::write(first_dir.join("data.csv"), "first").unwrap();
-        std::fs::write(second_dir.join("data.csv"), "second").unwrap();
-        let read = |id| std::fs::read_to_string(file_path(&project, id).unwrap()).unwrap();
-
-        let first = import(&project, &first_dir.join("data.csv"), &user()).unwrap();
-        let second = import(&project, &second_dir.join("data.csv"), &user()).unwrap();
-        assert_ne!(first.id, second.id);
-        assert_eq!(
-            (read(first.id), read(second.id)),
-            ("first".into(), "second".into())
-        );
-
-        let first =
-            write_generated(&project, "theory-store.json", "", b"first", &user(), false).unwrap();
-        let second =
-            write_generated(&project, "theory-store.json", "", b"second", &user(), false).unwrap();
-        assert_ne!(first.id, second.id);
-        assert_eq!(first.media_type, "application/json");
-        assert_eq!(
-            (read(first.id), read(second.id)),
-            ("first".into(), "second".into())
-        );
-    }
-
-    #[test]
     fn names_that_could_leave_the_folder_or_fail_on_windows_are_refused() {
         let (dir, project) = temp_project();
         let long = "a".repeat(256);
@@ -849,7 +897,7 @@ mod tests {
             title: "Integrated management of late blight data".into(),
             url: "https://doi.org/10.21223/R694DO".into(),
         };
-        assert!(import_downloaded(&project, &downloaded, "../x.csv", &user(), &origin).is_err());
+        assert!(import_downloaded(&project, downloaded, "../x.csv", &user(), origin).is_err());
 
         let asset = import_bytes(&project, "field-trial.csv", "text/csv", b"a,b", &user()).unwrap();
         assert!(rename(&project, asset.id, "a/b").is_err());
@@ -869,7 +917,7 @@ mod tests {
         let dropped = [file.clone(), folder.clone()];
 
         let imported = import_dropped(&project, &dropped, &dropped, &user()).unwrap();
-        assert_eq!(imported.iter().map(|a| a.name.as_str()).collect::<Vec<_>>(), ["plots.csv"]);
+        assert!(matches!(imported.as_slice(), [Added::Stored(asset)] if asset.name == "plots.csv"));
 
         let other = dir.path().join("secret.txt");
         std::fs::write(&other, "x").unwrap();

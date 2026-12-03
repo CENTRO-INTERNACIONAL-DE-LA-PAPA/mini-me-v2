@@ -277,12 +277,25 @@ export interface DatasetFile {
   asset: AssetRef | null;
 }
 
-/** What became of one file of a download: the Asset it is now, or why it failed. */
+/** What became of one file of a download: the Asset it is now, a taken name, or why it failed. */
 export interface Downloaded {
   file_id: number;
   asset?: AssetRef;
+  taken?: TakenName;
   error?: string;
 }
+
+export interface TakenName {
+  pending_id: Uuid;
+  name: string;
+}
+
+export interface Imported {
+  assets: AssetRef[];
+  taken: TakenName[];
+}
+
+export type TakenChoice = "replace" | "keep_both" | "cancel";
 
 /** A comment thread on a document passage: a Conversation shown only in the document view.
  * `start`/`end` are UTF-16 offsets in the source; `quote` is the passage when last anchored. */

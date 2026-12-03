@@ -32,7 +32,7 @@ use crate::error::{AppError, AppResult};
 use crate::library::user_library::{LibraryStore, Skipped, TraitDraft};
 use crate::library::{MiniMe, MiniMeSummary, TraitSummary};
 use crate::projects::approvals::{self, PausedApproval};
-use crate::projects::assets::{self, AssetOrigin};
+use crate::projects::assets::{self, Added, AssetOrigin, Incoming, TakenChoice};
 use crate::projects::overview;
 use crate::projects::project_activity::{self, ProjectActivity};
 use crate::projects::store::{EventSink, Project};
@@ -84,6 +84,12 @@ pub struct AppState {
     ai2: Arc<Ai2>,
     /// The latest drop's paths, as the operating system reported them.
     dropped: Mutex<Vec<PathBuf>>,
+    pending_imports: Mutex<HashMap<Uuid, PendingImport>>,
+}
+
+struct PendingImport {
+    project_id: Uuid,
+    incoming: Incoming,
 }
 
 impl AppState {
@@ -182,12 +188,35 @@ impl AppState {
             updates,
             ai2,
             dropped: Mutex::new(Vec::new()),
+            pending_imports: Mutex::new(HashMap::new()),
         })
     }
 
     /// Replaces the previous drop's paths.
     pub fn record_drop(&self, paths: Vec<PathBuf>) {
         *locked(&self.dropped) = paths;
+    }
+
+    fn start_import(&self) {
+        locked(&self.pending_imports).clear();
+    }
+
+    fn hold(&self, project_id: Uuid, incoming: Incoming) -> TakenName {
+        let pending_id = new_id();
+        let name = incoming.name().to_string();
+        locked(&self.pending_imports).insert(pending_id, PendingImport { project_id, incoming });
+        TakenName { pending_id, name }
+    }
+
+    fn sort_added(&self, project_id: Uuid, added: Vec<Added>) -> Imported {
+        let mut imported = Imported::default();
+        for added in added {
+            match added {
+                Added::Stored(asset) => imported.assets.push(asset),
+                Added::Taken(incoming) => imported.taken.push(self.hold(project_id, incoming)),
+            }
+        }
+        imported
     }
 
     /// Whether developer options and the web inspector are available.
@@ -952,6 +981,8 @@ pub struct Downloaded {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub asset: Option<AssetRef>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    pub taken: Option<TakenName>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub error: Option<String>,
 }
 
@@ -965,6 +996,7 @@ pub async fn dataverse_download(
 ) -> AppResult<Vec<Downloaded>> {
     let project = state.project(project_id)?;
     let user = state.user();
+    state.start_import();
     let mut results = Vec::new();
     for file in files {
         let origin = AssetOrigin::Dataverse {
@@ -975,14 +1007,20 @@ pub async fn dataverse_download(
         };
         // Downloaded outside the Project first, so a failed download leaves nothing in it.
         let temporary = std::env::temp_dir().join(format!("mini-me-dataverse-{}", new_id()));
-        let stored = dataverse::download(file.id, &temporary).and_then(|()| {
-            assets::import_downloaded(&project, &temporary, &file.name, &user, &origin)
-        });
-        let _ = std::fs::remove_file(&temporary);
-        results.push(match stored {
-            Ok(asset) => Downloaded { file_id: file.id, asset: Some(asset), error: None },
-            Err(error) => Downloaded { file_id: file.id, asset: None, error: Some(error.message) },
-        });
+        let added = match dataverse::download(file.id, &temporary) {
+            Ok(()) => assets::import_downloaded(&project, temporary, &file.name, &user, origin),
+            Err(error) => {
+                let _ = std::fs::remove_file(&temporary);
+                Err(error)
+            }
+        };
+        let mut result = Downloaded { file_id: file.id, asset: None, taken: None, error: None };
+        match added {
+            Ok(Added::Stored(asset)) => result.asset = Some(asset),
+            Ok(Added::Taken(incoming)) => result.taken = Some(state.hold(project_id, incoming)),
+            Err(error) => result.error = Some(error.message),
+        }
+        results.push(result);
     }
     Ok(results)
 }
@@ -993,7 +1031,7 @@ pub async fn import_assets(
     app: AppHandle,
     state: State<'_, AppState>,
     project_id: Uuid,
-) -> AppResult<Vec<AssetRef>> {
+) -> AppResult<Imported> {
     let project = state.project(project_id)?;
     let picked = blocking("storage", move || {
         app.dialog().file().blocking_pick_files()
@@ -1001,14 +1039,41 @@ pub async fn import_assets(
     .await?
     .unwrap_or_default();
 
-    let mut imported = Vec::new();
+    state.start_import();
+    let mut added = Vec::new();
     for file in picked {
         let path = file
             .into_path()
             .map_err(|e| AppError::invalid_input(e.to_string()))?;
-        imported.push(assets::import(&project, &path, &state.user())?);
+        added.push(assets::import(&project, &path, &state.user())?);
     }
-    Ok(imported)
+    Ok(state.sort_added(project_id, added))
+}
+
+#[derive(Debug, Default, Serialize)]
+pub struct Imported {
+    pub assets: Vec<AssetRef>,
+    pub taken: Vec<TakenName>,
+}
+
+#[derive(Debug, Serialize)]
+pub struct TakenName {
+    pub pending_id: Uuid,
+    pub name: String,
+}
+
+#[tauri::command(rename_all = "snake_case")]
+pub async fn resolve_import(
+    state: State<'_, AppState>,
+    project_id: Uuid,
+    pending_id: Uuid,
+    choice: TakenChoice,
+) -> AppResult<Option<AssetRef>> {
+    let pending = locked(&state.pending_imports)
+        .remove(&pending_id)
+        .filter(|pending| pending.project_id == project_id)
+        .ok_or_else(|| AppError::not_found("This file is no longer waiting to be added."))?;
+    assets::resolve_taken(&*state.project(project_id)?, pending.incoming, choice)
 }
 
 /// Raw body bytes; headers carry `project-id`, `media-type` and a percent-encoded `name`.
@@ -1038,9 +1103,11 @@ pub async fn import_dropped(
     state: State<'_, AppState>,
     project_id: Uuid,
     paths: Vec<PathBuf>,
-) -> AppResult<Vec<AssetRef>> {
+) -> AppResult<Imported> {
     let dropped = locked(&state.dropped).clone();
-    assets::import_dropped(&*state.project(project_id)?, &paths, &dropped, &state.user())
+    state.start_import();
+    let added = assets::import_dropped(&*state.project(project_id)?, &paths, &dropped, &state.user())?;
+    Ok(state.sort_added(project_id, added))
 }
 
 /// The bytes of an image Asset, for its thumbnail in the composer.

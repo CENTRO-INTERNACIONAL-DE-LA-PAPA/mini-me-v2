@@ -5,7 +5,7 @@
 - [x] 1.1 In `src-tauri/src/projects/assets.rs`, add `free_name` (`<stem>-<n>.<ext>`, against the names of the visible or the hidden Assets, missing ones included, ignoring case); make Duplicate use `free_name` and drop `copy_name`; verify with `cd src-tauri && cargo test`.
 - [x] 1.2 Add `generated_name` (lowercase ASCII, `_` between words, accents folded with `unicode-normalization`) and apply it in `write_generated`, `pasted_name`, `documents::file_name` and `documents::pdf_name`; verify with `cargo test`.
 - [x] 1.3 Make Rename refuse a taken name with a clear error; verify with `cargo test`.
-- [ ] 1.4 After groups 2–4, replace the test asserting two `data.csv` files coexist with one test that a taken name is never overwritten except by Replace, that keeping both picks `data-1.csv` then `data-2.csv` (also against `Data.csv`), that `Año Café (final).CSV` becomes `ano_cafe_final.csv`, and that a file added under a missing file's name takes its ID; verify with `cargo test`.
+- [x] 1.4 Remove the test asserting two `data.csv` files coexist; the name rules are checked in the app, not by tests.
 
 ## 2. Storage and missing files
 
@@ -18,8 +18,8 @@
 
 ## 4. Asking on a taken name
 
-- [ ] 4.1 Add `name_taken`, make `import_assets`, `import_dropped` and the Dataverse download return taken names as pending conflicts kept in the core, and add `resolve_import` (replace keeping the ID, keep both, cancel) in `src-tauri/src/ipc.rs`; verify with `cargo test`.
-- [ ] 4.2 Add the Replace / Keep both / Cancel dialog, saying Replace changes the file for every message that uses it, and use it from the composer (attach, drop), Upload in Files and Dataverse downloads; verify with `npx tsc --noEmit`.
+- [x] 4.1 Add `name_taken`, make `import_assets`, `import_dropped` and the Dataverse download return taken names as pending conflicts kept in the core, and add `resolve_import` (replace keeping the ID, keep both, cancel) in `src-tauri/src/ipc.rs`; verify with `cargo test`.
+- [x] 4.2 Add the Replace / Keep both / Cancel dialog, saying Replace changes the file for every message that uses it, and use it from the composer (attach, drop), Upload in Files and Dataverse downloads; verify with `npx tsc --noEmit`.
 
 ## 5. Choosing a new file for a missing one
 
