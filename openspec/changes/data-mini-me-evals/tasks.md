@@ -1,7 +1,8 @@
 # Tasks
 
 Commands that build, test or call a model are run by the user, who pastes the output back
-(CLAUDE.md, Builds and tests). On Windows, npm and npx are run as `npm.cmd` and `npx.cmd`.
+(CLAUDE.md, Builds and tests). The exception: Claude may run promptfoo itself when the run calls
+no model. On Windows, npm and npx are run as `npm.cmd` and `npx.cmd`.
 
 ## 1. Scaffolding
 
@@ -13,11 +14,11 @@ Commands that build, test or call a model are run by the user, who pastes the ou
 
 ## 2. Stand-in for the core
 
-- [ ] 2.1 Write the stand-in's request loop in `stand_in.py`, growing from `test_frames.py`: drive
+- [x] 2.1 Write the stand-in's request loop in `stand_in.py`, growing from `test_frames.py`: drive
       the sidecar's frame handlers in-process, answer `features.active`, `conversation.history`
       and `conversation.results`, and answer any other method with an error naming it. Verify: an
-      `echo` Trait run through the provider returns its text, and a Step sending
-      `dataverse.search` is reported failed, naming the method.
+      `echo` Trait run through the provider returns its text, and a Step sending a request the
+      stand-in does not answer yet (`secret.get`) is reported failed, naming the method.
 - [ ] 2.2 Check the protocol version against the sidecar's and the frame shapes against
       `src-tauri/fixtures/sidecar-frames.json`. Verify: changing the stand-in's expected version
       by hand stops the run before the first case, naming both versions.
@@ -28,7 +29,8 @@ Commands that build, test or call a model are run by the user, who pastes the ou
       is refused.
 - [ ] 2.4 Answer `secret.get` for `anthropic` from `ANTHROPIC_API_KEY`, and stop before the first
       case when it is unset. Verify: with the variable unset the run stops and names it; with it
-      set, a `prompt` Trait answers.
+      set, a `prompt` Trait answers, and a *Search Dataverse* Step reaches `dataverse.search` and
+      is reported failed, naming that method.
 - [ ] 2.5 Answer `code.run` with `src-tauri/runner/run_code.py`: a run folder inside the case's
       folder, inputs copied in, an emptied environment, the app's limits, outputs saved as files
       of the reply. Verify by hand, with no new test: a code case whose code tries to open a file

@@ -9,9 +9,17 @@ prompts:
   - "{{message}}"
 
 tests:
-  - description: The provider runs in the sidecar's environment
+  - description: An echo Trait returns its text
     vars:
-      message: ping
+      message: The plots in block 2 had the most blight.
+      adapter: echo
+    assert:
+      - type: equals
+        value: The plots in block 2 had the most blight.
+  - description: A request the stand-in does not answer fails the run, naming the method
+    vars:
+      message: Find datasets on late blight in Peru.
+      adapter: cip-dataverse
     assert:
       - type: contains
-        value: "pong (sidecar protocol"
+        value: "run.error unknown_method: The core has no request method called 'secret.get'."
