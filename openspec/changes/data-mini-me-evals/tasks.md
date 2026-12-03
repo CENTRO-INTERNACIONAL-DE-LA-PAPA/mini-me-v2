@@ -39,11 +39,11 @@ no model. On Windows, npm and npx are run as `npm.cmd` and `npx.cmd`.
 
 ## 3. Provider and the fixed variant
 
-- [ ] 3.1 Build the fixed variant's `run.start` from `builtin.json` at run time: the Mini-Me's
+- [x] 3.1 Build the fixed variant's `run.start` from `builtin.json` at run time: the Mini-Me's
       Workflow, its Traits' instructions and adapters, the case's message with its `#` reference,
       and the model. Verify: one EDA case runs end to end and its Steps match the built-in
       Workflow.
-- [ ] 3.2 Collect the result: reply text from `run.delta`, Step outputs from `step.completed`,
+- [x] 3.2 Collect the result: reply text from `run.delta`, Step outputs from `step.completed`,
       components, files and code runs, the end frame, time and tokens where available. Verify: the
       promptfoo output for the EDA case shows all of them.
 - [ ] 3.3 Resume Workflow approvals with the case's declared answer and record the questions; a

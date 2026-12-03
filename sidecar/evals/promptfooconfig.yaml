@@ -4,6 +4,8 @@ description: Data Mini-Me variants
 providers:
   - id: file://provider.py
     label: fixed
+    config:
+      variant: fixed
 
 extensions:
   - file://provider.py:extension_hook
@@ -12,35 +14,14 @@ prompts:
   - "{{message}}"
 
 tests:
-  - description: An echo Trait returns its text
+  - description: EDA follows its built-in Workflow on a messy table
     vars:
-      message: The plots in block 2 had the most blight.
-      adapter: echo
-    assert:
-      - type: javascript
-        value: output.reply === 'The plots in block 2 had the most blight.'
-  - description: A request the stand-in does not answer fails the run, naming the method
-    vars:
-      message: Find datasets on late blight in Peru.
-      adapter: cip-dataverse
-    assert:
-      - type: javascript
-        value: output.error.message === "The core has no request method called 'dataverse.search'."
-  - description: A prompt Trait answers with the evaluation's key
-    vars:
-      message: In one word, which crop is CIP best known for?
-      adapter: prompt
-      instructions: Answer in one word.
-    assert:
-      - type: javascript
-        value: output.error === null && /potato/i.test(output.reply)
-  - description: Profile Data reads a declared file and shows its table
-    vars:
-      message: "Profile #field-trial.csv"
-      adapter: data-profile
+      mini_me: Exploratory Data Analysis
+      message: "Explore #field-trial.csv"
       files: sidecar/fixtures/data/field-trial.csv
     assert:
       - type: javascript
         value: >-
-          output.error === null && output.components.includes('table')
-          && !output.reply.includes('newest table')
+          output.end === 'run.done' && ['profile-data', 'describe-variables',
+          'find-correlations', 'detect-outliers', 'clustering', 'extra-chart']
+          .every(id => output.path.includes(id))

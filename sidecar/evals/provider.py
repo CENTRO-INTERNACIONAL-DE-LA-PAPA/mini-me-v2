@@ -1,17 +1,27 @@
-"""The promptfoo provider for the data Mini-Me evaluation: runs each case through the sidecar with
-`stand_in.StandIn` playing the core."""
+"""The promptfoo provider for the data Mini-Me evaluation: runs one case against one variant
+through the sidecar, with `stand_in.StandIn` playing the core, and returns what the run made."""
 
 import asyncio
+import json
+import time
 import uuid
 from pathlib import Path
 from typing import Any
 
+from library import Plan
 from stand_in import Asset, StandIn, anthropic_key, check_protocol
+from variants import plan_for
 
-MODEL = {"provider": "anthropic", "model": "claude-sonnet-5-5"}
+RUN_MODEL = {"provider": "anthropic", "model": "claude-sonnet-5-5"}
+
+# USD per million tokens, input then output.
+PRICES = {"claude-sonnet-5-5": (2.0, 10.0), "claude-opus-5-5": (4.0, 20.0)}
 
 REPO = Path(__file__).parents[2]
 RUNS = Path(__file__).parent / "results" / "runs"
+
+# Asks the sidecar for each model call's model and token counts, which carry no prompt text.
+DEBUG = {"input": False, "details": True, "tools": True}
 
 
 def extension_hook(hook_name: str, context: dict[str, Any]) -> None:
@@ -35,30 +45,87 @@ def message(text: str, assets: list[Asset]) -> dict[str, Any]:
     return {"content": text, "attachments": [], "text_components": references}
 
 
+def run_start(run_id: str, plan: Plan, text: str, context: dict[str, Any]) -> dict[str, Any]:
+    return {
+        "type": "run.start",
+        "run_id": run_id,
+        "mini_me": plan.mini_me,
+        "workflow": plan.workflow,
+        "traits": plan.traits,
+        "input": {"text": text},
+        "context": context,
+        "model": RUN_MODEL,
+    }
+
+
+async def drive(stand_in: StandIn, start: dict[str, Any], answer: str | None) -> list[dict]:
+    """Every frame of the run. An approval is answered with the case's `answer`; without one
+    the run stops at its first pause."""
+    frames = await stand_in.run(start)
+    while frames[-1]["type"] == "run.paused" and answer is not None:
+        paused = frames[-1]
+        resume = {"state": paused["state"], "step_id": paused["step_id"], "approved": True,
+                  "text": answer}
+        frames += await stand_in.run({**start, "resume": resume})
+        answer = None
+    return frames
+
+
+def cost(calls: list[dict[str, Any]]) -> float:
+    total = 0.0
+    for call in calls:
+        price_in, price_out = PRICES.get(call.get("model") or "", (0.0, 0.0))
+        total += (call.get("tokens_in") or 0) * price_in + (call.get("tokens_out") or 0) * price_out
+    return total / 1_000_000
+
+
+def collect(stand_in: StandIn, frames: list[dict], seconds: float) -> dict[str, Any]:
+    """What the run made, from its frames and from what the stand-in kept."""
+    names = {f["step_id"]: f["name"] for f in frames if f["type"] == "step.started"}
+    calls = [f["entry"] for f in frames
+             if f["type"] == "run.debug" and f["entry"].get("type") == "model_call"]
+    end = frames[-1]
+    return {
+        "reply": "".join(f["text"] for f in frames if f["type"] == "run.delta"),
+        "steps": [{"id": f["step_id"], "name": names.get(f["step_id"]), "output": f["output"]}
+                  for f in frames if f["type"] == "step.completed"],
+        "path": [f["step_id"] for f in frames if f["type"] == "step.started"],
+        "questions": [f["prompt"] for f in frames if f["type"] == "run.paused"],
+        "components": [{"kind": c.kind, "text": c.text} for c in stand_in.components],
+        "files": [a.name for a in stand_in.assets.values()
+                  if a not in stand_in.declared and not a.hidden],
+        "code_runs": [{"code": r.code, "inputs": r.inputs, "printed": r.printed,
+                       "error": r.error, "saved": r.saved, "dropped": r.dropped}
+                      for r in stand_in.code_runs],
+        "end": end["type"],
+        "error": end.get("error"),
+        "seconds": round(seconds, 1),
+        "tokens_in": sum(c.get("tokens_in") or 0 for c in calls),
+        "tokens_out": sum(c.get("tokens_out") or 0 for c in calls),
+        "cost_usd": round(cost(calls), 4),
+        "folder": str(stand_in.folder),
+    }
+
+
 def call_api(prompt: str, options: dict[str, Any], context: dict[str, Any]) -> dict[str, Any]:
     case = context.get("vars", {})
-    adapter = case.get("adapter", "echo")
+    plan = plan_for(options.get("config", {}).get("variant", "fixed"), case["mini_me"])
     run_id = str(uuid.uuid4())
     # One repo-relative path per line: promptfoo would turn a list into one case per item.
     files = [REPO / line.strip() for line in case.get("files", "").splitlines() if line.strip()]
     stand_in = StandIn(RUNS / run_id, files)
-    start = {
-        "type": "run.start",
-        "run_id": run_id,
-        "workflow": {"steps": [{"id": "only", "trait": "t"}]},
-        "traits": [{"id": "t", "name": adapter, "adapter": adapter,
-                    "instructions": case.get("instructions")}],
-        "input": {"text": prompt},
-        "context": {"message": message(prompt, stand_in.declared)},
-        "model": MODEL,
-    }
-    frames = asyncio.run(stand_in.run(start))
-    end = frames[-1]
+    start = run_start(run_id, plan, prompt,
+                      {"message": message(prompt, stand_in.declared), "debug": DEBUG})
+    began = time.monotonic()
+    frames = asyncio.run(drive(stand_in, start, case.get("answer")))
+    result = collect(stand_in, frames, time.monotonic() - began)
+    stand_in.folder.mkdir(parents=True, exist_ok=True)
+    (stand_in.folder / "result.json").write_text(
+        json.dumps(result, indent=2, ensure_ascii=False), encoding="utf-8"
+    )
     return {
-        "output": {
-            "reply": "".join(f["text"] for f in frames if f["type"] == "run.delta"),
-            "error": end.get("error"),
-            "components": [c.kind for c in stand_in.components],
-            "folder": str(stand_in.folder),
-        }
+        "output": result,
+        "cost": result["cost_usd"],
+        "tokenUsage": {"prompt": result["tokens_in"], "completion": result["tokens_out"],
+                       "total": result["tokens_in"] + result["tokens_out"]},
     }
