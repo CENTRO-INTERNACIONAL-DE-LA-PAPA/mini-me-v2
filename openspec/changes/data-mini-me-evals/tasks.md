@@ -19,12 +19,12 @@ no model. On Windows, npm and npx are run as `npm.cmd` and `npx.cmd`.
       and `conversation.results`, and answer any other method with an error naming it. Verify: an
       `echo` Trait run through the provider returns its text, and a Step sending a request the
       stand-in does not answer yet (`secret.get`) is reported failed, naming the method.
-- [ ] 2.2 Check the protocol version against the sidecar's and the frame shapes against
+- [x] 2.2 Check the protocol version against the sidecar's and the frame shapes against
       `src-tauri/fixtures/sidecar-frames.json`. Verify: changing the stand-in's expected version
       by hand stops the run before the first case, naming both versions.
-- [ ] 2.3 Serve declared files and save written ones: `asset.read` from a fresh copy of the case's
+- [x] 2.3 Serve declared files and save written ones: `asset.read` from a fresh copy of the case's
       files in its run folder under `results/`, `asset.write`, `component.add` and
-      `component.read` kept for the report; `asset_not_found` for any other asset ID. Verify:
+      `component.read` kept for the report; the core's `not_found` for any other asset ID. Verify:
       *Profile Data* on `field-trial.csv` returns its table component, and an undeclared asset ID
       is refused.
 - [ ] 2.4 Answer `secret.get` for `anthropic` from `ANTHROPIC_API_KEY`, and stop before the first

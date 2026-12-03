@@ -5,6 +5,9 @@ providers:
   - id: file://provider.py
     label: fixed
 
+extensions:
+  - file://provider.py:extension_hook
+
 prompts:
   - "{{message}}"
 
@@ -14,12 +17,22 @@ tests:
       message: The plots in block 2 had the most blight.
       adapter: echo
     assert:
-      - type: equals
-        value: The plots in block 2 had the most blight.
+      - type: javascript
+        value: output.reply === 'The plots in block 2 had the most blight.'
   - description: A request the stand-in does not answer fails the run, naming the method
     vars:
       message: Find datasets on late blight in Peru.
       adapter: cip-dataverse
     assert:
-      - type: contains
-        value: "run.error unknown_method: The core has no request method called 'secret.get'."
+      - type: javascript
+        value: output.error.message === "The core has no request method called 'secret.get'."
+  - description: Profile Data reads a declared file and shows its table
+    vars:
+      message: "Profile #field-trial.csv"
+      adapter: data-profile
+      files: sidecar/fixtures/data/field-trial.csv
+    assert:
+      - type: javascript
+        value: >-
+          output.error === null && output.components.includes('table')
+          && !output.reply.includes('newest table')

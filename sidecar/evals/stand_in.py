@@ -2,26 +2,107 @@
 handlers, in this process, and answers the requests the run sends to the core."""
 
 import asyncio
+import base64
+import json
+import mimetypes
+import uuid
 from collections.abc import Callable
+from dataclasses import dataclass
+from pathlib import Path
 from typing import Any
 
 from mini_me_sidecar.adapters import load_adapters
 from mini_me_sidecar.app import frame_handlers
 from mini_me_sidecar.context import Requests
 from mini_me_sidecar.documents import Documents
+from mini_me_sidecar.link import PROTOCOL
 from mini_me_sidecar.routing import Router
 from mini_me_sidecar.runs import Runs
 from mini_me_sidecar.summary import Summarizer
 
 Frame = dict[str, Any]
 
+# The protocol version whose requests and frame shapes this stand-in answers.
+STAND_IN_PROTOCOL = 23
+
+FIXTURE = Path(__file__).parents[2] / "src-tauri" / "fixtures" / "sidecar-frames.json"
+
 END_FRAMES = {"run.done", "run.paused", "run.error", "run.cancelled"}
+
+ASSET_CHUNK_BYTES = 1024 * 1024
+
+# Python's own table only: the module-level functions also read the Windows registry, which
+# calls a CSV file `application/vnd.ms-excel` on machines with Excel.
+MEDIA_TYPES = mimetypes.MimeTypes()
 
 
 class CoreError(Exception):
     def __init__(self, code: str, message: str) -> None:
         super().__init__(message)
         self.code = code
+
+
+class HarnessError(Exception):
+    """The evaluation itself is out of step with the sidecar, so no answer can be trusted."""
+
+
+def check_protocol() -> None:
+    if STAND_IN_PROTOCOL != PROTOCOL:
+        raise HarnessError(
+            f"The stand-in answers protocol {STAND_IN_PROTOCOL}, but the sidecar speaks protocol "
+            f"{PROTOCOL}. Update sidecar/evals/stand_in.py to the sidecar's protocol."
+        )
+
+
+def fixture_fields() -> dict[str, set[str]]:
+    """The fields each frame type the sidecar sends may carry, from the fixture the core and the
+    sidecar's tests share."""
+    frames = json.loads(FIXTURE.read_text(encoding="utf-8"))
+    fields: dict[str, set[str]] = {}
+    for example in frames["sidecar_to_core"]:
+        fields.setdefault(example["type"], set()).update(example)
+    return fields
+
+
+def check_shape(frame: Frame, fields: dict[str, set[str]]) -> None:
+    allowed = fields.get(frame["type"])
+    if allowed is None:
+        raise HarnessError(f"The sidecar sent {frame['type']}, which {FIXTURE.name} lacks.")
+    unknown = set(frame) - allowed
+    if unknown:
+        raise HarnessError(
+            f"The sidecar sent {frame['type']} with {sorted(unknown)}, not in {FIXTURE.name}."
+        )
+
+
+@dataclass
+class Asset:
+    id: str
+    name: str
+    media_type: str
+    path: Path
+    hidden: bool
+
+    def listed(self) -> Frame:
+        return {
+            "id": self.id,
+            "name": self.name,
+            "media_type": self.media_type,
+            "size_bytes": self.path.stat().st_size,
+            "message_id": "",
+            "current": True,
+            "hidden": self.hidden,
+        }
+
+
+@dataclass
+class Component:
+    id: str
+    kind: str
+    version: int
+    preview: Any
+    text: str
+    source_asset_id: str | None
 
 
 class Inbox:
@@ -44,12 +125,26 @@ class Inbox:
 
 
 class StandIn:
-    def __init__(self) -> None:
+    """Plays the core for one run. Serves only the files the case declares, from fresh copies in
+    `folder`, and keeps what the run writes there too, so nothing outside `folder` is read or
+    written."""
+
+    def __init__(self, folder: Path, files: list[Path]) -> None:
+        self.folder = folder
+        self.assets: dict[str, Asset] = {}
+        self.components: list[Component] = []
         self._methods: dict[str, Callable[[Frame], Frame]] = {
             "features.active": lambda params: {"features": []},
             "conversation.history": lambda params: {"messages": [], "truncated": False},
-            "conversation.results": lambda params: {"assets": [], "components": []},
+            "conversation.results": self._results,
+            "asset.read": self._read_asset,
+            "asset.write": self._write_asset,
+            "component.add": self._add_component,
+            "component.read": self._read_component,
         }
+        self.declared = [
+            self._keep(file.name, file.read_bytes(), "input", hidden=False) for file in files
+        ]
 
     def answer(self, request: Frame) -> Frame:
         """The `core.response` to a `core.request`; an unknown method is an error naming it, in
@@ -69,7 +164,8 @@ class StandIn:
 
     async def run(self, start: Frame) -> list[Frame]:
         """Every frame the sidecar sent for the `run.start` frame `start`, ending with its end
-        frame."""
+        frame. Raises `HarnessError` when a frame does not match the shared fixture."""
+        fields = fixture_fields()
         inbox = Inbox(asyncio.get_running_loop())
         requests = Requests(inbox)
         adapters = load_adapters()
@@ -85,9 +181,84 @@ class StandIn:
         )
         handle["run.start"](start)
         try:
-            while (frame := await inbox.next())["type"] not in END_FRAMES:
+            while True:
+                frame = await inbox.next()
+                check_shape(frame, fields)
+                if frame["type"] in END_FRAMES:
+                    return inbox.sent
                 if frame["type"] == "core.request":
                     handle["core.response"](self.answer(frame))
         finally:
             await runs.close()
-        return inbox.sent
+
+    def _keep(self, name: str, data: bytes, kind: str, hidden: bool) -> Asset:
+        """Saves `data` under `folder/kind/` as a new Asset. The name is reduced to its last
+        part, so a written name cannot leave the folder."""
+        asset_id = str(uuid.uuid4())
+        safe_name = Path(name).name or "file"
+        path = self.folder / kind / asset_id / safe_name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(data)
+        media_type = MEDIA_TYPES.guess_type(safe_name)[0] or "application/octet-stream"
+        asset = Asset(asset_id, safe_name, media_type, path, hidden)
+        self.assets[asset_id] = asset
+        return asset
+
+    def _asset(self, asset_id: str) -> Asset:
+        asset = self.assets.get(asset_id)
+        if asset is None:
+            raise CoreError("not_found", "That file is not part of this Project.")
+        return asset
+
+    def _results(self, params: Frame) -> Frame:
+        return {
+            "assets": [a.listed() for a in reversed(self.assets.values())],
+            "components": [
+                {"id": c.id, "kind": c.kind, "version": c.version, "message_id": "",
+                 "author": "mini_me"}
+                for c in reversed(self.components)
+            ],
+        }
+
+    def _read_asset(self, params: Frame) -> Frame:
+        data = self._asset(str(params.get("asset_id"))).path.read_bytes()
+        offset = min(int(params.get("offset", 0)), len(data))
+        length = min(int(params.get("length", ASSET_CHUNK_BYTES)), ASSET_CHUNK_BYTES)
+        chunk = data[offset : offset + length]
+        return {
+            "data": base64.b64encode(chunk).decode(),
+            "size_bytes": len(data),
+            "eof": offset + len(chunk) >= len(data),
+        }
+
+    def _write_asset(self, params: Frame) -> Frame:
+        data = base64.b64decode(str(params.get("data", "")))
+        asset = self._keep(
+            str(params.get("name", "")), data, "written", hidden=bool(params.get("hidden"))
+        )
+        listed = asset.listed()
+        return {"asset": {k: listed[k] for k in ("id", "name", "media_type", "size_bytes")}}
+
+    def _add_component(self, params: Frame) -> Frame:
+        component = Component(
+            id=str(uuid.uuid4()),
+            kind=str(params.get("kind")),
+            version=int(params.get("version", 1)),
+            preview=params.get("preview"),
+            text=str(params.get("text", "")),
+            source_asset_id=params.get("source_asset_id"),
+        )
+        self.components.append(component)
+        return {"component_id": component.id}
+
+    def _read_component(self, params: Frame) -> Frame:
+        wanted = params.get("component_id")
+        for component in self.components:
+            if component.id == wanted:
+                return {
+                    "kind": component.kind,
+                    "version": component.version,
+                    "text": component.text,
+                    "source_asset_id": component.source_asset_id,
+                }
+        raise CoreError("not_found", "That component is not part of this Conversation.")
