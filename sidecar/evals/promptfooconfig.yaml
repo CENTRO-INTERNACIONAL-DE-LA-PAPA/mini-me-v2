@@ -14,6 +14,10 @@ providers:
     label: persona
     config:
       variant: persona
+  - id: file://provider.py
+    label: files
+    config:
+      variant: files
 
 extensions:
   - file://provider.py:extension_hook

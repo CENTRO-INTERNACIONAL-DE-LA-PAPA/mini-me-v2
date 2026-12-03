@@ -67,7 +67,7 @@ no model. On Windows, npm and npx are run as `npm.cmd` and `npx.cmd`.
       changed only in the evaluation's process and restored after each run. Verify: a debug run
       shows the persona text in the Step and summary prompts, and a fixed-variant run right after
       shows the app's summary prompt.
-- [ ] 4.4 Write variant 4's identity, soul, user and memory texts for a made-up researcher, with no
+- [x] 4.4 Write variant 4's identity, soul, user and memory texts for a made-up researcher, with no
       real person's data, and build the file variant on top of the persona variant. Verify: two
       cases run in a row see the same texts.
 
