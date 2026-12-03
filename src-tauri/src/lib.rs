@@ -79,6 +79,7 @@ pub fn run() {
             ipc::test_model,
             ipc::open_asset,
             ipc::save_table_csv,
+            ipc::save_chart_svg,
             ipc::rename_asset,
             ipc::duplicate_asset,
             ipc::delete_asset,

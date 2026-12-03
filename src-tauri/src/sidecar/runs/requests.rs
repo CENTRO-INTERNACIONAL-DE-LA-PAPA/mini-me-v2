@@ -54,6 +54,12 @@ struct ComponentReadParams {
 }
 
 #[derive(Deserialize)]
+struct DocumentWriteParams {
+    title: String,
+    body: String,
+}
+
+#[derive(Deserialize)]
 struct AssetWriteParams {
     name: String,
     media_type: String,
@@ -239,6 +245,7 @@ impl Runs {
             "dataverse.search" => search_dataverse(parse_params(params)?),
             "secret.get" => self.secret(adapter, place.provider.as_deref(), parse_params(params)?),
             "asset.write" => self.write_asset(&place, parse_params(params)?),
+            "document.write" => self.write_document(&place, parse_params(params)?),
             "conversation.results" => self.conversation_results(&place),
             "component.read" => read_component(&place, parse_params(params)?),
             "component.add" => add_component(&place, parse_params(params)?),
@@ -287,6 +294,15 @@ impl Runs {
             p.hidden,
         )
         .map_err(reply_ended)?;
+        Ok(json!({ "asset": asset }))
+    }
+
+    fn write_document(&self, place: &Place, p: DocumentWriteParams) -> AppResult<Value> {
+        self.document_allowed()?;
+        let document = (p.title.as_str(), p.body.as_str());
+        let asset =
+            conversations::attach_document(&place.project, place.reply, &place.author, document)
+                .map_err(reply_ended)?;
         Ok(json!({ "asset": asset }))
     }
 

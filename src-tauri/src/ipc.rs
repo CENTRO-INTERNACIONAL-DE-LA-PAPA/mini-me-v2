@@ -1260,7 +1260,7 @@ pub async fn create_document(
 ) -> AppResult<AssetRef> {
     require_quarto(&state).await?;
     let author = state.profile.current().name;
-    documents::create(&*state.project(project_id)?, &title, author.as_deref(), &state.user())
+    documents::create(&*state.project(project_id)?, &title, author.as_deref(), "", &state.user())
 }
 
 /// Streams text to `on_event`; what was written is saved after the header however the draft ends.
@@ -1319,6 +1319,7 @@ pub async fn preview_document(
 ) -> AppResult<Vec<String>> {
     let program = require_quarto(&state).await?;
     let project = state.project(project_id)?;
+    documents::keep_references(&project, &source, &state.user())?;
     let known = Arc::clone(&state.quarto);
     blocking("preview_failed", move || {
         looked_again(&known, quarto::preview_pages(&project, &program, &source))
@@ -1337,6 +1338,7 @@ pub async fn export_document_pdf(
     let project = state.project(project_id)?;
     let name = assets::find(&project.lock(), asset_id)?.name;
     let source = documents::read(&project, asset_id)?;
+    documents::keep_references(&project, &source, &state.user())?;
     let rendered = Arc::clone(&project);
     let known = Arc::clone(&state.quarto);
     let pdf = blocking("export_failed", move || {
@@ -1496,6 +1498,18 @@ pub async fn save_table_csv(
     let project = state.project(project_id)?;
     let name = assets::table_file_name(&title);
     assets::import_bytes(&project, &name, "text/csv", csv.as_bytes(), &state.user())
+}
+
+#[tauri::command(rename_all = "snake_case")]
+pub async fn save_chart_svg(
+    state: State<'_, AppState>,
+    project_id: Uuid,
+    title: String,
+    svg: String,
+) -> AppResult<AssetRef> {
+    let project = state.project(project_id)?;
+    let name = assets::chart_file_name(&title);
+    assets::import_bytes(&project, &name, "image/svg+xml", svg.as_bytes(), &state.user())
 }
 
 /// On `start..end`, which reads `quote`; comments go through `send_message` on its Conversation.
