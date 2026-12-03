@@ -55,8 +55,8 @@ no model. On Windows, npm and npx are run as `npm.cmd` and `npx.cmd`.
 
 ## 4. Variants
 
-- [ ] 4.1 Build the code variant from the fixed one: same Workflows, each data Trait Step a code
-      Trait with instructions for that Step's analysis. Verify: an EDA case under the code variant
+- [x] 4.1 Build the code variant from the fixed one: same Workflows, each data Trait Step except
+      *Plot* a code Trait with instructions for that Step's analysis (design decision 17). Verify: an EDA case under the code variant
       shows `code.run` requests and their output for each analysis Step, and the same branches as
       the fixed variant.
 - [ ] 4.2 Add the Statistician and Data Visualization Engineer texts to `texts/` with their source

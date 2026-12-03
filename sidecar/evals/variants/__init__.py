@@ -3,9 +3,11 @@
 from collections.abc import Callable
 
 from library import Plan, builtin_plan
+from variants.code import code_plan
 
 VARIANTS: dict[str, Callable[[str], Plan]] = {
     "fixed": builtin_plan,
+    "code": code_plan,
 }
 
 

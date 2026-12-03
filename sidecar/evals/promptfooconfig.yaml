@@ -6,6 +6,10 @@ providers:
     label: fixed
     config:
       variant: fixed
+  - id: file://provider.py
+    label: code
+    config:
+      variant: code
 
 extensions:
   - file://provider.py:extension_hook

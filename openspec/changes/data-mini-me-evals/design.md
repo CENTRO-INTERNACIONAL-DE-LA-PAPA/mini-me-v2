@@ -89,6 +89,11 @@ Decided with the user:
     added to `package.json`.
 16. **CLAUDE.md's Tests section gets one line** saying evaluations use real models, are not tests,
     and are run by hand.
+17. **Plot stays the app's chart Trait in variants 2 to 4.** The app's code runner has no
+    plotting library, so a code Step cannot draw a chart; *Plot* keeps its data Trait and gets the
+    Data Visualization Engineer, and every other data Step becomes code. This refines decisions 8
+    and 10. Rejected: code for *Plot* too (no charts at all), and a plotting library in the
+    evaluation's runner only (a Coder the app does not have).
 
 How each process takes part:
 
