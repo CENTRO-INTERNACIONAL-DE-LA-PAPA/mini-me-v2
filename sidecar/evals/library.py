@@ -15,6 +15,8 @@ class Plan:
     mini_me: dict[str, str]
     workflow: dict[str, Any]
     traits: list[dict[str, Any]]
+    # Text set before the app's Workflow summary prompt for this run only; empty keeps the app's.
+    summary_preface: str = ""
 
 
 def all_steps(steps: list[dict[str, Any]]) -> list[dict[str, Any]]:

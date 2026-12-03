@@ -62,7 +62,7 @@ no model. On Windows, npm and npx are run as `npm.cmd` and `npx.cmd`.
 - [x] 4.2 Add the Statistician and Data Visualization Engineer texts to `texts/` with their source
       repository, commit and MIT notice. Verify: the files open with the source and license at the
       top.
-- [ ] 4.3 Build the persona variant: the Statistician in every analysis Step and the summary, the
+- [x] 4.3 Build the persona variant: the Statistician in every analysis Step and the summary, the
       Data Visualization Engineer in the Steps that choose or draw a chart; the summary's prompt
       changed only in the evaluation's process and restored after each run. Verify: a debug run
       shows the persona text in the Step and summary prompts, and a fixed-variant run right after
