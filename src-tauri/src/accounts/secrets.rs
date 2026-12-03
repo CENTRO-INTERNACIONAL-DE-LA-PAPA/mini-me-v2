@@ -41,6 +41,24 @@ pub fn use_keychain_service(service: &str) {
     let _ = KEYCHAIN_SERVICE.set(service.to_string());
 }
 
+#[derive(serde::Serialize)]
+pub struct AccountName {
+    id: &'static str,
+    name: &'static str,
+}
+
+pub fn providers() -> Vec<AccountName> {
+    named(&PROVIDERS)
+}
+
+pub fn key_accounts() -> Vec<AccountName> {
+    named(&KEY_ACCOUNTS)
+}
+
+fn named(accounts: &[(&'static str, &'static str)]) -> Vec<AccountName> {
+    accounts.iter().map(|&(id, name)| AccountName { id, name }).collect()
+}
+
 fn keychain_service() -> &'static str {
     KEYCHAIN_SERVICE.get().map_or(DEFAULT_KEYCHAIN_SERVICE, String::as_str)
 }

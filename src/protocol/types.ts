@@ -547,6 +547,8 @@ export interface AiSettings {
   model: string;
   custom: CustomEndpoint;
   saved_keys: KeyAccount[];
+  providers: { id: ProviderId; name: string }[];
+  accounts: { id: KeyAccount; name: string }[];
   /** Below this confidence in Jev's choice, the user is asked to mention a Mini-Me; 0 to 1. */
   threshold: number;
   /** Developer setting: store and show Jev's answers under each message. */
