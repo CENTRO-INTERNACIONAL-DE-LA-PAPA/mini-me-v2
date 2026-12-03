@@ -32,6 +32,8 @@ defaultTest:
       value: >-
         (context.vars.reaches || '').split(',').filter(Boolean).every(id => output.path.includes(id))
         && !(context.vars.avoids || '').split(',').filter(Boolean).some(id => output.path.includes(id))
+    - type: python
+      value: file://graders.py:exact_checks
 
 tests:
   - file://cases/eda.yaml

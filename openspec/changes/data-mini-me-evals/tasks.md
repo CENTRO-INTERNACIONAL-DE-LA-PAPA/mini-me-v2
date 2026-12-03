@@ -82,10 +82,10 @@ no model. On Windows, npm and npx are run as `npm.cmd` and `npx.cmd`.
       as 5.1. (The chart branch is in the trend case. The fixed variant stops with `column_role`
       in every Step that reads `yield_t_ha`, whose two "-" values make it text, so it does not
       reach Check Confounders; that is recorded as its result.)
-- [ ] 5.3 Write the exact checks in `graders.py` (numbers the table implies within a tolerance,
+- [x] 5.3 Write the exact checks in `graders.py` (numbers the table implies within a tolerance,
       component kinds, saved files, "association, not cause") with expected values worked out by
       hand from the fixtures. Verify: a fixed-variant run passes the checks its built-in Traits
-      should pass.
+      should pass. (It fails the 999 and 120.4 outliers: its Traits read `yield_t_ha` as text.)
 - [ ] 5.4 Add the rubric per case and the Anthropic grader, the same for all variants, keeping the
       score and reason. Verify: the promptfoo report shows a score and reason for each answer.
 - [ ] 5.5 Write the report: the four variants side by side per case, with links to the saved

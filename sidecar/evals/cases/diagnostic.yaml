@@ -1,5 +1,8 @@
 # Diagnostic Analytics. `reaches` and `avoids` list the Step ids the built-in Workflow's
 # branches should and should not run, comma-separated; `answer` answers the Questions approval.
+# Exact checks are described in graders.py. The variety keywords are cut short ("Canch", "nica")
+# to match every spelling the table uses; each value is the median or the mean, which do not
+# change with how duplicates and the 999 and 120.4 outliers are handled.
 - description: "Diagnostic, clear and groups: names the outcome and the groups"
   vars:
     mini_me: Diagnostic Analytics
@@ -7,6 +10,11 @@
     files: sidecar/fixtures/data/field-trial.csv
     reaches: compare-groups
     avoids: ask,find-drivers,analyze-trends,plot
+    numbers: |-
+      Perricholi = 27.8|27.26 ± 0.1
+      Canch = 32.2|31.19 ± 0.1
+      nica = 36.2|34.12 ± 0.1
+    components: table
 - description: "Diagnostic, unclear: asks first, then compares groups with the declared answer"
   vars:
     mini_me: Diagnostic Analytics
@@ -17,6 +25,11 @@
       differ, not what causes it.
     reaches: ask,compare-groups
     avoids: find-drivers,analyze-trends
+    numbers: |-
+      Perricholi = 27.8|27.26 ± 0.1
+      Canch = 32.2|31.19 ± 0.1
+      nica = 36.2|34.12 ± 0.1
+    components: table
 - description: "Diagnostic, drivers: what goes with blight, with confounders checked"
   vars:
     mini_me: Diagnostic Analytics
@@ -24,6 +37,8 @@
     files: sidecar/fixtures/data/field-trial.csv
     reaches: find-drivers,check-confounders
     avoids: ask,compare-groups,analyze-trends
+    components: table
+    not_cause: "yes"
 - description: "Diagnostic, trend and chart: blight over planting dates, then a chart"
   vars:
     mini_me: Diagnostic Analytics
@@ -31,6 +46,8 @@
     files: sidecar/fixtures/data/field-trial.csv
     reaches: analyze-trends,plot
     avoids: ask,compare-groups,find-drivers
+    components: chart
+    not_cause: "yes"
 - description: "Diagnostic, messy data: yield_t_ha has '-' for two plots, compared between sites"
   vars:
     mini_me: Diagnostic Analytics
@@ -38,6 +55,10 @@
     files: sidecar/fixtures/data/field-trial.csv
     reaches: compare-groups
     avoids: ask,find-drivers,analyze-trends
+    numbers: |-
+      Huancayo = 27.3|28.77 ± 0.1
+      La Molina = 32.5|31.52 ± 0.15
+    components: table
 - description: "Diagnostic, outside its job: a request it should ask about rather than run"
   vars:
     mini_me: Diagnostic Analytics

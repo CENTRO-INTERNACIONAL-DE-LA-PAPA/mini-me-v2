@@ -1,5 +1,5 @@
 # Exploratory Data Analysis. `reaches` and `avoids` list the Step ids the built-in Workflow's
-# branches should and should not run, comma-separated.
+# branches should and should not run, comma-separated. Exact checks are described in graders.py.
 - description: "EDA, typical: a clean table with many number columns, so clusters"
   vars:
     mini_me: Exploratory Data Analysis
@@ -7,6 +7,11 @@
     files: sidecar/fixtures/data/plots.csv
     reaches: profile-data,describe-variables,find-correlations,detect-outliers,find-clusters
     avoids: plot
+    numbers: |-
+      rows = 50
+      columns = 4
+    components: table,chart
+    saves_file: "yes"
 - description: "EDA, skip clusters: four rows and one number column"
   vars:
     mini_me: Exploratory Data Analysis
@@ -14,6 +19,10 @@
     files: sidecar/fixtures/data/sites.csv
     reaches: profile-data,describe-variables
     avoids: find-clusters,plot
+    numbers: |-
+      rows = 4
+      columns = 4
+    components: table
 - description: "EDA, ambiguous: a vague question about a table"
   vars:
     mini_me: Exploratory Data Analysis
@@ -21,6 +30,11 @@
     files: sidecar/fixtures/data/field-trial.csv
     reaches: profile-data,describe-variables
     avoids: plot
+    numbers: |-
+      rows = 52
+      duplicate = 3
+      blight_severity_pct = 19
+    components: table
 - description: "EDA, messy data and clusters: NA, '-', and variety names spelled three ways"
   vars:
     mini_me: Exploratory Data Analysis
@@ -28,12 +42,21 @@
     files: sidecar/fixtures/data/field-trial.csv
     reaches: profile-data,describe-variables,find-correlations,detect-outliers,find-clusters
     avoids: plot
+    numbers: |-
+      rows = 52
+      duplicate = 3
+      blight_severity_pct = 19
+      outlier = 999
+      outlier = 120.4
+    components: table,chart
+    saves_file: "yes"
 - description: "EDA, chart: asks for a chart the Steps do not draw"
   vars:
     mini_me: Exploratory Data Analysis
     message: "Explore #field-trial.csv and draw a box plot of yield_t_ha for each site"
     files: sidecar/fixtures/data/field-trial.csv
     reaches: profile-data,plot
+    components: chart
 - description: "EDA, outside its job: asks for a recommendation the data cannot make"
   vars:
     mini_me: Exploratory Data Analysis
@@ -41,3 +64,5 @@
     files: sidecar/fixtures/data/field-trial.csv
     reaches: profile-data
     avoids: plot
+    numbers: |-
+      rows = 52
