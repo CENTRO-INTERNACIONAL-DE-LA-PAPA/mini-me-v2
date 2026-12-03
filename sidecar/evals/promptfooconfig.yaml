@@ -25,7 +25,15 @@ tests:
       adapter: cip-dataverse
     assert:
       - type: javascript
-        value: output.error.message === "The core has no request method called 'secret.get'."
+        value: output.error.message === "The core has no request method called 'dataverse.search'."
+  - description: A prompt Trait answers with the evaluation's key
+    vars:
+      message: In one word, which crop is CIP best known for?
+      adapter: prompt
+      instructions: Answer in one word.
+    assert:
+      - type: javascript
+        value: output.error === null && /potato/i.test(output.reply)
   - description: Profile Data reads a declared file and shows its table
     vars:
       message: "Profile #field-trial.csv"

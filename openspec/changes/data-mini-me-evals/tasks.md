@@ -27,7 +27,7 @@ no model. On Windows, npm and npx are run as `npm.cmd` and `npx.cmd`.
       `component.read` kept for the report; the core's `not_found` for any other asset ID. Verify:
       *Profile Data* on `field-trial.csv` returns its table component, and an undeclared asset ID
       is refused.
-- [ ] 2.4 Answer `secret.get` for `anthropic` from `ANTHROPIC_API_KEY`, and stop before the first
+- [x] 2.4 Answer `secret.get` for `anthropic` from `ANTHROPIC_API_KEY`, and stop before the first
       case when it is unset. Verify: with the variable unset the run stops and names it; with it
       set, a `prompt` Trait answers, and a *Search Dataverse* Step reaches `dataverse.search` and
       is reported failed, naming that method.

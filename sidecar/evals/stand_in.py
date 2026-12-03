@@ -5,6 +5,7 @@ import asyncio
 import base64
 import json
 import mimetypes
+import os
 import uuid
 from collections.abc import Callable
 from dataclasses import dataclass
@@ -31,6 +32,8 @@ END_FRAMES = {"run.done", "run.paused", "run.error", "run.cancelled"}
 
 ASSET_CHUNK_BYTES = 1024 * 1024
 
+KEY_VARIABLE = "ANTHROPIC_API_KEY"
+
 # Python's own table only: the module-level functions also read the Windows registry, which
 # calls a CSV file `application/vnd.ms-excel` on machines with Excel.
 MEDIA_TYPES = mimetypes.MimeTypes()
@@ -43,7 +46,16 @@ class CoreError(Exception):
 
 
 class HarnessError(Exception):
-    """The evaluation itself is out of step with the sidecar, so no answer can be trusted."""
+    """The evaluation is not set up to run, so no answer it gave could be trusted."""
+
+
+def anthropic_key() -> str:
+    key = os.environ.get(KEY_VARIABLE, "").strip()
+    if not key:
+        raise HarnessError(
+            f"Set {KEY_VARIABLE} to an Anthropic API key: the variants run on Anthropic models."
+        )
+    return key
 
 
 def check_protocol() -> None:
@@ -141,6 +153,7 @@ class StandIn:
             "asset.write": self._write_asset,
             "component.add": self._add_component,
             "component.read": self._read_component,
+            "secret.get": self._secret,
         }
         self.declared = [
             self._keep(file.name, file.read_bytes(), "input", hidden=False) for file in files
@@ -250,6 +263,16 @@ class StandIn:
         )
         self.components.append(component)
         return {"component_id": component.id}
+
+    def _secret(self, params: Frame) -> Frame:
+        """The key is read from the environment on each request and never kept, so it cannot
+        reach the run's saved frames or files."""
+        provider = params.get("provider")
+        if provider != "anthropic":
+            raise CoreError(
+                "secret_unavailable", f"The evaluation has no {provider} key, only Anthropic's."
+            )
+        return {"value": anthropic_key()}
 
     def _read_component(self, params: Frame) -> Frame:
         wanted = params.get("component_id")

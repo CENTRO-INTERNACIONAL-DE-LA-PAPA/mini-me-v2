@@ -6,7 +6,7 @@ import uuid
 from pathlib import Path
 from typing import Any
 
-from stand_in import Asset, StandIn, check_protocol
+from stand_in import Asset, StandIn, anthropic_key, check_protocol
 
 MODEL = {"provider": "anthropic", "model": "claude-sonnet-5-5"}
 
@@ -18,6 +18,7 @@ def extension_hook(hook_name: str, context: dict[str, Any]) -> None:
     """promptfoo's hook; a failure before the first case stops the whole evaluation."""
     if hook_name == "beforeAll":
         check_protocol()
+        anthropic_key()
 
 
 def message(text: str, assets: list[Asset]) -> dict[str, Any]:
@@ -45,7 +46,8 @@ def call_api(prompt: str, options: dict[str, Any], context: dict[str, Any]) -> d
         "type": "run.start",
         "run_id": run_id,
         "workflow": {"steps": [{"id": "only", "trait": "t"}]},
-        "traits": [{"id": "t", "name": adapter, "adapter": adapter}],
+        "traits": [{"id": "t", "name": adapter, "adapter": adapter,
+                    "instructions": case.get("instructions")}],
         "input": {"text": prompt},
         "context": {"message": message(prompt, stand_in.declared)},
         "model": MODEL,
