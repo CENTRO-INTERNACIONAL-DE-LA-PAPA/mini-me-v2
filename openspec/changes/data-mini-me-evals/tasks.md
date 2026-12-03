@@ -5,7 +5,7 @@ Commands that build, test or call a model are run by the user, who pastes the ou
 
 ## 1. Scaffolding
 
-- [ ] 1.1 Create `sidecar/evals/` with an empty `promptfooconfig.yaml` and a `provider.py` that
+- [x] 1.1 Create `sidecar/evals/` with an empty `promptfooconfig.yaml` and a `provider.py` that
       returns a fixed text, run in the sidecar's `uv` environment; ignore `sidecar/evals/results/`
       in `.gitignore`. Verify: the user runs `npx.cmd promptfoo@<version> eval -c
       sidecar/evals/promptfooconfig.yaml` with `PROMPTFOO_DISABLE_TELEMETRY=1` and one dummy case

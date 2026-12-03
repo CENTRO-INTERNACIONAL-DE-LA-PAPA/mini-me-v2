@@ -1,0 +1,17 @@
+# provider.py imports the sidecar: set PROMPTFOO_PYTHON to the interpreter in sidecar/.venv.
+description: Data Mini-Me variants
+
+providers:
+  - id: file://provider.py
+    label: fixed
+
+prompts:
+  - "{{message}}"
+
+tests:
+  - description: The provider runs in the sidecar's environment
+    vars:
+      message: ping
+    assert:
+      - type: contains
+        value: "pong (sidecar protocol"
