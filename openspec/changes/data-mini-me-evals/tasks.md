@@ -73,12 +73,15 @@ no model. On Windows, npm and npx are run as `npm.cmd` and `npx.cmd`.
 
 ## 5. Cases and grading
 
-- [ ] 5.1 Write the Exploratory Data Analysis cases: typical, ambiguous, messy data, outside its
+- [x] 5.1 Write the Exploratory Data Analysis cases: typical, ambiguous, messy data, outside its
       job, and the "cluster"/"skip" and "chart"/"no chart" branches, on `field-trial.csv` and
       `plots.csv`. Verify: each case's expected branch is listed and the fixed variant reaches it.
-- [ ] 5.2 Write the Diagnostic Analytics cases: clear, unclear (with a declared answer), and the
+      (Both tables are clustered, so the "skip" case uses a new four-row `sites.csv`.)
+- [x] 5.2 Write the Diagnostic Analytics cases: clear, unclear (with a declared answer), and the
       "groups", "drivers" and "trend" branches, plus messy data and outside its job. Verify: same
-      as 5.1.
+      as 5.1. (The chart branch is in the trend case. The fixed variant stops with `column_role`
+      in every Step that reads `yield_t_ha`, whose two "-" values make it text, so it does not
+      reach Check Confounders; that is recorded as its result.)
 - [ ] 5.3 Write the exact checks in `graders.py` (numbers the table implies within a tolerance,
       component kinds, saved files, "association, not cause") with expected values worked out by
       hand from the fixtures. Verify: a fixed-variant run passes the checks its built-in Traits

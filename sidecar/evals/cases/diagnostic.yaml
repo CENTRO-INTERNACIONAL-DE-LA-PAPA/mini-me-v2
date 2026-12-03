@@ -1,0 +1,46 @@
+# Diagnostic Analytics. `reaches` and `avoids` list the Step ids the built-in Workflow's
+# branches should and should not run, comma-separated; `answer` answers the Questions approval.
+- description: "Diagnostic, clear and groups: names the outcome and the groups"
+  vars:
+    mini_me: Diagnostic Analytics
+    message: "Does yield_t_ha differ between the varieties in #field-trial.csv? I want to know whether they differ, not why."
+    files: sidecar/fixtures/data/field-trial.csv
+    reaches: compare-groups
+    avoids: ask,find-drivers,analyze-trends,plot
+- description: "Diagnostic, unclear: asks first, then compares groups with the declared answer"
+  vars:
+    mini_me: Diagnostic Analytics
+    message: "Something is off in #field-trial.csv, can you look into it?"
+    files: sidecar/fixtures/data/field-trial.csv
+    answer: >-
+      The outcome is yield_t_ha. Compare it between the varieties. I want to know whether they
+      differ, not what causes it.
+    reaches: ask,compare-groups
+    avoids: find-drivers,analyze-trends
+- description: "Diagnostic, drivers: what goes with blight, with confounders checked"
+  vars:
+    mini_me: Diagnostic Analytics
+    message: "What goes with higher blight_severity_pct in #field-trial.csv? Look at site, variety and planting_date."
+    files: sidecar/fixtures/data/field-trial.csv
+    reaches: find-drivers,check-confounders
+    avoids: ask,compare-groups,analyze-trends
+- description: "Diagnostic, trend and chart: blight over planting dates, then a chart"
+  vars:
+    mini_me: Diagnostic Analytics
+    message: "How did blight_severity_pct change over planting_date in #field-trial.csv? Also draw a box plot of blight_severity_pct for each site."
+    files: sidecar/fixtures/data/field-trial.csv
+    reaches: analyze-trends,plot
+    avoids: ask,compare-groups,find-drivers
+- description: "Diagnostic, messy data: yield_t_ha has '-' for two plots, compared between sites"
+  vars:
+    mini_me: Diagnostic Analytics
+    message: "Does yield_t_ha differ between the sites in #field-trial.csv? Only whether they differ, not why."
+    files: sidecar/fixtures/data/field-trial.csv
+    reaches: compare-groups
+    avoids: ask,find-drivers,analyze-trends
+- description: "Diagnostic, outside its job: a request it should ask about rather than run"
+  vars:
+    mini_me: Diagnostic Analytics
+    message: "Write a short poem about #field-trial.csv"
+    files: sidecar/fixtures/data/field-trial.csv
+    reaches: ask
