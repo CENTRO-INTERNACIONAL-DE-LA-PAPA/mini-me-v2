@@ -8,7 +8,7 @@ function token(element: Element, name: string): string {
 }
 
 /** The theme's chart colours as values; CSS variables don't apply in Plot's SVG attributes. */
-function readColours(element: Element, color: string | undefined): ChartColours {
+export function readColours(element: Element, color: string | undefined): ChartColours {
   return {
     first: color ?? token(element, "--primary"),
     palette: SERIES_TOKENS.map((name) => token(element, name)),

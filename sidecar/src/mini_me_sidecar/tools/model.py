@@ -134,8 +134,8 @@ MODEL_TOOLS: dict[str, ModelTool] = {
                 "Saves a document the user can open, edit and export as PDF in Mini-Me, and "
                 "shows it below your reply. Write the body in Quarto Markdown: headings, "
                 "paragraphs, lists, tables and code blocks, without a YAML header; it is at "
-                "most 2 MiB. Use it when the user asks for a report or a document. Returns "
-                "the new file's ID."
+                "most 2 MiB. Show an image file of the Project with ![Caption](file name). Use "
+                "it when the user asks for a report or a document. Returns the new file's ID."
             ),
             parameters={
                 "type": "object",
@@ -154,7 +154,8 @@ MODEL_TOOLS: dict[str, ModelTool] = {
                 "discards in the document; it does not change the document itself. Quote the "
                 "exact text to replace as read_file shows it, long enough to occur only once in "
                 "the document, and give the new text in Quarto Markdown (at most 64 KiB; empty "
-                "removes the passage). Call it once per passage. Returns the suggestion's ID."
+                "removes the passage). Show an image file of the Project with "
+                "![Caption](file name). Call it once per passage. Returns the suggestion's ID."
             ),
             parameters={
                 "type": "object",

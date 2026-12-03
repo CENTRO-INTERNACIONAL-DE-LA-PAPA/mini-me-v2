@@ -150,6 +150,8 @@ export const api = {
   /** Creates an empty `.qmd` document titled `title`, with the user's name as author. */
   createDocument: (project_id: Uuid, title: string) =>
     invoke<AssetRef>("create_document", { project_id, title }),
+  saveChartSvg: (project_id: Uuid, title: string, svg: string) =>
+    invoke<AssetRef>("save_chart_svg", { project_id, title, svg }),
   readDocument: (project_id: Uuid, asset_id: Uuid) =>
     invoke<OpenedDocument>("read_document", { project_id, asset_id }),
   /** Saves the document's text, and moves its threads and suggestions to `anchors`. */

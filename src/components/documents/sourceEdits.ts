@@ -51,3 +51,13 @@ export const wrapSelection = (view: EditorView, mark: string) =>
 
 export const blockPrefix = (view: EditorView, prefix: string) =>
   view.dispatch(prefixSpec(view.state, prefix));
+
+export function insertImage(view: EditorView, name: string) {
+  const words = name.replace(/\.[^.]+$/, "").replace(/[_-]+/g, " ").trim();
+  const caption = words.charAt(0).toUpperCase() + words.slice(1);
+  const { from, to } = view.state.selection.main;
+  view.dispatch({
+    changes: { from, to, insert: `![${caption}](${name})` },
+    selection: { anchor: from + 2, head: from + 2 + caption.length },
+  });
+}

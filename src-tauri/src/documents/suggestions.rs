@@ -344,7 +344,7 @@ mod tests {
 
     /// A document reading `text`.
     fn document(project: &Project, text: &str) -> Uuid {
-        let report = documents::create(project, "Report", None, &user()).unwrap().id;
+        let report = documents::create(project, "Report", None, "", &user()).unwrap().id;
         documents::save(project, report, text, &Anchors::default()).unwrap();
         report
     }

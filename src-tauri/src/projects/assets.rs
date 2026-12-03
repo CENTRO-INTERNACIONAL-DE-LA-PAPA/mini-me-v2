@@ -443,8 +443,8 @@ pub fn import_bytes(
     )
 }
 
-/// The title made safe plus `.csv`, or `Table.csv` without one. A title that is a table file's name
-/// loses its extension, so `trial.csv` is not saved as `trial.csv.csv`.
+/// The title plus `.csv` in the generated format, or `table.csv` without one. A title that is a
+/// table file's name loses its extension, so `trial.csv` is not saved as `trial_csv.csv`.
 pub fn table_file_name(title: &str) -> String {
     let title = title.trim();
     let lower = title.to_lowercase();
@@ -452,12 +452,12 @@ pub fn table_file_name(title: &str) -> String {
         .iter()
         .find(|extension| lower.ends_with(*extension) && lower.len() > extension.len())
         .map_or(title, |extension| &title[..title.len() - extension.len()]);
-    let stem = if title.is_empty() {
-        "Table".to_string()
-    } else {
-        crate::projects::folder_name(title)
-    };
-    format!("{stem}.csv")
+    generated_name(&format!("{}.csv", if title.is_empty() { "table" } else { title }))
+}
+
+pub fn chart_file_name(title: &str) -> String {
+    let title = title.trim();
+    generated_name(&format!("{}.svg", if title.is_empty() { "chart" } else { title }))
 }
 
 /// The clipboard's file name when usable, else `pasted_image` with `media_type`'s usual extension.
