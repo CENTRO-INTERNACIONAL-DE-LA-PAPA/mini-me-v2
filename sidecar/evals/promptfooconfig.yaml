@@ -9,6 +9,7 @@ providers:
 
 extensions:
   - file://provider.py:extension_hook
+  - file://cost_count.js:costCount
 
 prompts:
   - "{{message}}"

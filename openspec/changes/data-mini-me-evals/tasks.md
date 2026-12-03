@@ -49,7 +49,7 @@ no model. On Windows, npm and npx are run as `npm.cmd` and `npx.cmd`.
 - [x] 3.3 Resume Workflow approvals with the case's declared answer and record the questions; a
       pause without a declared answer is recorded as stopped. Verify: an unclear Diagnostic
       Analytics case resumes with its answer and reaches *Compare Groups*.
-- [ ] 3.4 Before the first model call, state the number of runs and graded answers and that they
+- [x] 3.4 Before the first model call, state the number of runs and graded answers and that they
       are billed to the developer's Anthropic key. Verify: the count printed for a filtered run
       (one Mini-Me, one variant) matches the cases it runs.
 
