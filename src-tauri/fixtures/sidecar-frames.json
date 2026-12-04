@@ -90,7 +90,8 @@
         "tools": ["show_table", "save_file"],
         "hand_off": { "mini_me_id": "0199d0a0-0000-7000-8000-000000000702" },
         "mini_mes": [],
-        "debug": { "input": true, "details": true, "tools": false }
+        "debug": { "input": true, "details": true, "tools": false },
+        "metrics": true
       },
       "resume": {
         "state": "eyJmb3JtYXQiOjF9",
@@ -189,6 +190,25 @@
         "tokens_in": 850,
         "tokens_out": 120
       }
+    },
+    {
+      "type": "model_call.started",
+      "run_id": "0199d0a0-0000-7000-8000-000000000301",
+      "id": "0199d0a0-0000-7000-8000-000000000401",
+      "call_id": "0199d0a0-0000-7000-8000-000000000311",
+      "provider": "anthropic",
+      "model": "claude-sonnet-5-5"
+    },
+    {
+      "type": "model_call.finished",
+      "run_id": "0199d0a0-0000-7000-8000-000000000301",
+      "id": "0199d0a0-0000-7000-8000-000000000401",
+      "status": "success",
+      "error_code": null,
+      "tokens_in": 850,
+      "tokens_out": 120,
+      "duration_ms": 1200,
+      "ttft_ms": 300
     },
     {
       "type": "step.started",

@@ -465,6 +465,7 @@ impl Runs {
                 mini_mes: RouteMiniMe::all(&self.library.current(), &self.active_flag_ids()),
                 document: comments::run_document(&project, conversation_id).ok().flatten(),
                 debug: *locked(&self.debug),
+                metrics: true,
             },
         };
         self.lock().runs.insert(
