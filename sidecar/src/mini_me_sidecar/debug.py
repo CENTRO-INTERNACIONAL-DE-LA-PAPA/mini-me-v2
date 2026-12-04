@@ -194,8 +194,12 @@ class _Handler(BaseCallbackHandler):
         try:
             duration_ms = round((time.monotonic() - began) * 1000)
             self._recorder.model_call(
-                messages, self._model, duration_ms, None,
-                status="failed", error_code=self._classify(error),
+                messages,
+                self._model,
+                duration_ms,
+                None,
+                status="failed",
+                error_code=self._classify(error),
             )
         except Exception as recording_error:
             # A recording fault must never fail the model call it records.

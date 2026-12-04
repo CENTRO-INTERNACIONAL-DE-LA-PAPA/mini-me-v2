@@ -53,20 +53,28 @@ unless told it is allowed on that machine; each task names what to ask the user 
    call's identity"; usage-data's "A reply's own metrics are not derived from summing or picking
    the first call")
 
-- [ ] 3.1 Bump `SIDECAR_PROTOCOL`/`PROTOCOL` 23→24 in `src-tauri/src/sidecar/link.rs` and
+- [x] 3.1 Bump `SIDECAR_PROTOCOL`/`PROTOCOL` 23→24 in `src-tauri/src/sidecar/link.rs` and
   `sidecar/src/mini_me_sidecar/link.py`; add `RunContext.metrics: bool`,
   `SidecarFrame::ModelCallStarted`, `SidecarFrame::ModelCallFinished` (no `messages` field on
   either, ever); update `fixtures/sidecar-frames.json`; verify the fixture round-trip test
-  (`cd src-tauri && cargo test the_fixture_frames_round_trip`)
-- [ ] 3.2 In `sidecar/src/mini_me_sidecar/adapters/model_chat.py`, send `ModelCallStarted` before
+  (`cd src-tauri && cargo test the_fixture_frames_round_trip`) **Done, verified 2026-12-04**:
+  both constants read 24; `metrics` is set for every run in `runs.rs` and reaches the sidecar's
+  `CallContext` through `Run._call`; neither frame carries `messages`. `cargo test
+  the_fixture_frames_round_trip` — 1 test passes; `cargo test sidecar::` — 17 tests pass
+- [x] 3.2 In `sidecar/src/mini_me_sidecar/adapters/model_chat.py`, send `ModelCallStarted` before
   each call to `providers.stream()` inside `_answer`'s retry loop, and `ModelCallFinished` on
   every exit path (success, failure, cancellation via `ctx.cancelled`) — wrapping only this
   innermost call, never `_answer`/`converse` themselves, so a forced final tool-to-auto round
   (`LAST_ROUND`) is reported as one ordinary invocation, not double-counted by an outer wrapper;
   verify with `cd sidecar && uv run pytest` that a tool-calling loop with two rounds reports two
   distinct invocation ids sharing one `call_id`, and that a round forced by hitting
-  `MAX_TOOL_ROUNDS` produces exactly one more invocation, not two
-- [ ] 3.3 Instrument the non-streaming invocations too, used by decisions, approval questions, and
+  `MAX_TOOL_ROUNDS` produces exactly one more invocation, not two **Done, verified 2026-12-04**:
+  the pair wraps only `stream()` inside `_answer`'s retry loop, and every exit path (success,
+  `TraitError`, provider exception, `streamed.cancelled`) finishes it. New
+  `sidecar/tests/test_model_chat.py`; `uv run pytest tests/test_model_chat.py` — 2 tests pass
+  (`test_each_round_of_a_tool_calling_loop_is_its_own_invocation`,
+  `test_the_forced_last_round_is_one_more_invocation_not_two`)
+- [x] 3.3 Instrument the non-streaming invocations too, used by decisions, approval questions, and
   summaries (`structured_answer`/`ask_arguments`/`ask_structured`, which all route through
   `structured_arguments`, `providers.py:134-171`). **`structured_arguments()` itself makes up to
   two separate provider calls, not one**: a forced tool-choice `chat.with_structured_output(...,
@@ -80,11 +88,28 @@ unless told it is allowed on that machine; each task names what to ask the user 
   mechanism (§3.2) — do not reuse that code path or conflate the two fallbacks.** Verify: a
   decision/approval-question/summary call that never needs the fallback produces exactly one
   invocation record; one that does need it produces exactly two, sharing one `call_id`, the first
-  `failed`, the second resolved on its own merits
-- [ ] 3.4 Add `first_chunk_at` to `Streamed` in `providers.py`'s `stream()`, timestamped at the
+  `failed`, the second resolved on its own merits **Done, verified 2026-12-04**: both `ainvoke`s
+  go through one `_invoked` helper in `providers.py`, each with its own invocation id under the
+  caller's `call_id` and `ttft_ms` left NULL; `ask_arguments`/`ask_structured` pass `ctx`/`model`
+  through. `uv run pytest tests/test_providers.py` — 6 tests pass, including
+  `test_a_structured_call_the_model_takes_is_one_invocation` and
+  `test_falling_back_to_an_offered_tool_is_a_second_invocation`. Not instrumented, and outside
+  this task's wording: `summary.py`'s Project Overview/title/model-test calls (no run or message
+  to attribute them to) and the streamed `workflow/summary.py` Workflow summary, which does have
+  a `CallContext` but calls `providers.stream()` directly rather than through `model_chat`, so it
+  still produces no `model_calls` row — a gap against the trait-execution spec's "a summary …
+  SHALL be reported the same way", needing its own task
+- [x] 3.4 Add `first_chunk_at` to `Streamed` in `providers.py`'s `stream()`, timestamped at the
   first chunk of `chat.astream(...)`; fix `on_llm_error` (`debug.py:179`) to classify and report a
   failure instead of recording nothing; verify with a unit test that a forced early failure still
   produces a finished report with a normalized `error_code`, never the raw exception text
+  **Done, verified 2026-12-04**: `on_llm_error` now records the call it started with
+  `status: "failed"` and `classify_error`'s code, passed into `debug.callbacks` rather than
+  imported, to keep `debug` free of a cycle with `providers`. New `sidecar/tests/test_debug.py`;
+  `uv run pytest tests/test_debug.py` — 1 test passes
+  (`test_a_failed_model_call_is_recorded_with_a_normalized_error_code`). The whole suite,
+  `cd sidecar && uv run pytest` — 64 passed, with only the two failures that predate this change
+  on Windows (`test_tables.py`'s CRLF comparison and `test_tools.py`'s over-long env var)
 
 ## 4. Rust-core ingestion of the new frames, and the terminal-before-all-calls-finish sweep
    (requirements: same as §3, plus "A reply can become terminal before every one of its model
@@ -211,13 +236,25 @@ unless told it is allowed on that machine; each task names what to ask the user 
 
 ## 7. Remote service scaffolding and schema (`services/telemetry/`)
 
-- [ ] 7.1 Scaffold the Neon Function project (Hono, `pg`, Zod, its own `package.json`/tests)
-  against the `mini-me-telemetry` Neon project (`blue-band-19101509`, `us-east-2`)
-- [ ] 7.2 Apply `design/remote-schema.sql` as `migrations/0001_init.sql` via the hand-written
+- [x] 7.1 Scaffold the Neon Function project (Hono, `pg`, Zod, its own `package.json`/tests)
+  against the `mini-me-telemetry` Neon project (`blue-band-19101509`, `us-east-2`).
+  **Done, verified 2026-12-04**: `services/telemetry/` as its own npm package (`neon.ts` declaring
+  the `telemetry` function, `src/index.ts` Hono entry with a module-scope `pg` pool, `src/env.ts`
+  Zod-validated `DATABASE_URL`); Node 24 runs the TypeScript sources directly, no build step.
+  `cd services/telemetry && npm install && npx tsc --noEmit` — clean. Root suite kept separate:
+  `vite.config.ts` now scopes vitest to `src/**/*.test.ts`; root `npx tsc --noEmit` and `npm test`
+  — 9 files, 23 tests pass, unchanged. New `telemetry` job in `.github/workflows/ci.yml`.
+- [x] 7.2 Apply `design/remote-schema.sql` as `migrations/0001_init.sql` via the hand-written
   migration runner — the exact statements have already been executed successfully against the
   disposable `schema-validation-test` branch (`br-lucky-resonance-bef9nwrf`); apply against a
   fresh test branch for this task's own verification, never the project's default branch, until
-  review clears
+  review clears. **Done, verified 2026-12-04**: `src/migrate.ts` (session advisory lock, one
+  transaction per migration, `schema_migrations` probed with `to_regclass` since `0001_init`
+  creates it) plus the `npm run migrate` CLI. `cd services/telemetry && npm test` — 1 test passes
+  (`applies 0001_init to a fresh database and never reapplies it`), against a real Postgres 17
+  started by `@testcontainers/postgresql`; `npm run migrate` also run twice by hand against a
+  throwaway Docker Postgres (`Applied 0001_init.` then `No pending migrations.`, 8 tables
+  present). **Not applied to any Neon branch** — that needs the user's explicit go-ahead.
 
 ## 8. Enrollment, rotation, consent (requirements: same as §6, plus "The server enforces the
    consent split…")

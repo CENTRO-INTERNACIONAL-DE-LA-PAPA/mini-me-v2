@@ -83,8 +83,9 @@ pub struct RunContext {
     /// Which parts of the reply's debug records the sidecar sends as `run.debug`.
     #[serde(default)]
     pub debug: DebugParts,
-    /// Whether this run's model invocations report their own start and finish as metrics,
-    /// independent of `debug` -- always true today; a future kill switch, not yet needed.
+    /// Whether this run's model invocations report their own start and finish, independent of
+    /// `debug` and of Developer mode. Set for every run; the switch lets capture be turned off
+    /// without another protocol version.
     #[serde(default)]
     pub metrics: bool,
 }

@@ -65,8 +65,7 @@ class Streamed:
     ending: dict[str, Any] = field(default_factory=dict)
     reply: Any = None
     cancelled: bool = False
-    # When the first chunk of the stream arrived, for `ttft_ms`; None for a provider that never
-    # sent one (e.g. cancelled before any chunk).
+    # `time.monotonic()` at the first chunk, for `ttft_ms`; None when none ever arrived.
     first_chunk_at: float | None = None
 
 
@@ -137,6 +136,39 @@ def anthropic_chat(model: Model, key: str, base_url: str | None, callbacks: Any)
     )
 
 
+def _answered(reply: Any) -> Any:
+    """The AI message an `ainvoke` answered with: `with_structured_output(include_raw=True)`
+    wraps it in a dict under `raw`, every other runnable returns it as it is."""
+    return reply["raw"] if isinstance(reply, dict) else reply
+
+
+async def _invoked(
+    runnable: Any, turns: list[Any], ctx: CallContext | None, model: Model | None
+) -> Any:
+    """The AI message of one `runnable.ainvoke(turns)`, reported as its own model invocation
+    when `ctx` and `model` are both given. `ttft_ms` is left unset: nothing streams here, so
+    there is no first chunk to time."""
+    if ctx is None or model is None:
+        return _answered(await runnable.ainvoke(turns))
+    invocation_id, began = ctx.model_call_started(model)
+    try:
+        reply = _answered(await runnable.ainvoke(turns))
+    except Exception as error:
+        ctx.model_call_finished(
+            invocation_id, began, status="failed", error_code=classify_error(error)
+        )
+        raise
+    usage = getattr(reply, "usage_metadata", None) or {}
+    ctx.model_call_finished(
+        invocation_id,
+        began,
+        status="success",
+        tokens_in=usage.get("input_tokens"),
+        tokens_out=usage.get("output_tokens"),
+    )
+    return reply
+
+
 async def structured_arguments(
     chat: Any,
     schema: type[BaseModel],
@@ -146,45 +178,17 @@ async def structured_arguments(
 ) -> Any:
     """The arguments the model called `schema`'s tool with, not yet checked against it, or
     None. A model refusing the forced tool call (as some do with thinking on) is offered the
-    tool instead -- a second, separate invocation, reported on its own. `ctx`/`model` report
-    each invocation as metrics; omitted by a caller with no run/message to attribute them to."""
-    instrument = ctx is not None and model is not None
-    forced = chat.with_structured_output(schema, method="function_calling", include_raw=True)
-    if instrument:
-        invocation_id, began = ctx.model_call_started(model)
+    tool instead, as a second provider call reported as its own invocation. `ctx` and `model`
+    together turn reporting on; a caller with no run to attribute an invocation to passes
+    neither."""
     try:
-        reply = (await forced.ainvoke(turns))["raw"]
+        forced = chat.with_structured_output(schema, method="function_calling", include_raw=True)
+        reply = await _invoked(forced, turns, ctx, model)
     except Exception as error:
-        if instrument:
-            ctx.model_call_finished(
-                invocation_id, began, status="failed", error_code=classify_error(error)
-            )
         if not NO_FORCED_TOOL.search(str(error)):
             raise
-        if instrument:
-            invocation_id, began = ctx.model_call_started(model)
-        try:
-            reply = await chat.bind_tools([schema], tool_choice="auto").ainvoke(turns)
-        except Exception as fallback_error:
-            if instrument:
-                ctx.model_call_finished(
-                    invocation_id, began, status="failed",
-                    error_code=classify_error(fallback_error),
-                )
-            raise
-        if instrument:
-            usage = getattr(reply, "usage_metadata", None) or {}
-            ctx.model_call_finished(
-                invocation_id, began, status="success",
-                tokens_in=usage.get("input_tokens"), tokens_out=usage.get("output_tokens"),
-            )
-    else:
-        if instrument:
-            usage = getattr(reply, "usage_metadata", None) or {}
-            ctx.model_call_finished(
-                invocation_id, began, status="success",
-                tokens_in=usage.get("input_tokens"), tokens_out=usage.get("output_tokens"),
-            )
+        offered = chat.bind_tools([schema], tool_choice="auto")
+        reply = await _invoked(offered, turns, ctx, model)
     calls = getattr(reply, "tool_calls", None) or []
     return calls[0]["args"] if calls else None
 
@@ -229,7 +233,7 @@ def filtered(ending: dict[str, Any]) -> bool:
     return ending.get("finish_reason") in REFUSED or ending.get("stop_reason") in REFUSED
 
 
-def _status_of(error: Exception) -> int | None:
+def _status_of(error: BaseException) -> int | None:
     """The HTTP-like status `error` carries, read from the SDK's own field or its text."""
     # `status_code` on OpenAI and Anthropic errors, `code` on Google ones; integrations that
     # wrap the SDK's error keep the status only in the text.
@@ -242,7 +246,7 @@ def _status_of(error: Exception) -> int | None:
     return status
 
 
-def classify_error(error: Exception) -> str:
+def classify_error(error: BaseException) -> str:
     """The normalized `error_code` for `error` alone, for a `model_calls`/debug-entry report —
     never the raw provider text, which may echo a request detail or the key."""
     status = _status_of(error)
