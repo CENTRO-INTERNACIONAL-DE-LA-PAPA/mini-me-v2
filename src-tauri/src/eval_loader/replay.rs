@@ -20,7 +20,7 @@ use crate::conversations::{self, Answer, SendMessageInput};
 use crate::error::{AppError, AppResult};
 use crate::library::user_library::LibraryStore;
 use crate::library::{StepKind, TraitDef, Workflow};
-use crate::projects::assets;
+use crate::projects::assets::{self, Added, TakenChoice};
 use crate::projects::paths::ProjectPaths;
 use crate::projects::store::Project;
 use crate::protocol::{Author, AuthorKind, new_id};
@@ -342,8 +342,16 @@ fn import_inputs(project: &Project, folder: &Path, user: &Author, ids: &mut Ids)
             continue;
         };
         for file in std::fs::read_dir(entry.path())?.flatten() {
-            let imported = assets::import(project, &file.path(), user)?;
-            ids.insert(recorded, imported.id);
+            // Every answer keeps its own copy, so a case's table never replaces another's.
+            let imported = match assets::import(project, &file.path(), user)? {
+                Added::Stored(asset) => Some(asset),
+                Added::Taken(incoming) => {
+                    assets::resolve_taken(project, incoming, TakenChoice::KeepBoth)?
+                }
+            };
+            if let Some(asset) = imported {
+                ids.insert(recorded, asset.id);
+            }
         }
     }
     Ok(())
