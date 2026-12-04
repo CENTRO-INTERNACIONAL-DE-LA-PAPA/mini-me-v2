@@ -110,6 +110,24 @@ unless told it is allowed on that machine; each task names what to ask the user 
   (`test_a_failed_model_call_is_recorded_with_a_normalized_error_code`). The whole suite,
   `cd sidecar && uv run pytest` — 64 passed, with only the two failures that predate this change
   on Windows (`test_tables.py`'s CRLF comparison and `test_tools.py`'s over-long env var)
+- [x] 3.5 Report the Workflow summary's own invocation. `workflow/summary.py`'s `summarize` calls
+  `providers.stream()` directly instead of going through `model_chat._answer`, so it produces no
+  `model_calls` row even though it has a `CallContext` and belongs to a reply — leaving the
+  trait-execution spec's "a decision, an approval's questions, and a summary … SHALL be reported
+  the same way" unmet for summaries. Wrap that one `stream()` call with the same
+  `ModelCallStarted`/`ModelCallFinished` pair `_answer` uses, under the caller's `call_id` and
+  with its own invocation id, reporting a finish on every exit path including cancellation.
+  Instrument only this call site: `summary.py`'s Project Overview and title calls, `_test_model`,
+  and `documents.py`'s draft have no run or message to attribute an invocation to. Verify with a
+  pytest that a Workflow summary produces exactly one invocation sharing the reply's `call_id`
+  **Done, verified 2026-12-04**: the started/finished pair that `_answer` had inline is now
+  `providers.reported_stream`, used by both `_answer` and `summarize` rather than written a third
+  time; only `stream()` is wrapped, and the cancelled and provider-error paths each finish the
+  invocation. The four call sites with no run to attribute an invocation to are untouched. New
+  `sidecar/tests/test_workflow_summary.py`; `uv run pytest tests/test_workflow_summary.py
+  tests/test_model_chat.py tests/test_providers.py tests/test_debug.py` — 10 tests pass. The whole
+  suite, `cd sidecar && uv run pytest` — 65 passed, with only the two Windows failures that
+  predate this change (`test_tables.py`'s CRLF comparison and `test_tools.py`'s over-long env var)
 
 ## 4. Rust-core ingestion of the new frames, and the terminal-before-all-calls-finish sweep
    (requirements: same as §3, plus "A reply can become terminal before every one of its model

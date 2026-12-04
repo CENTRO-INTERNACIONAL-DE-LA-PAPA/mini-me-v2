@@ -95,6 +95,47 @@ async def stream(
     return streamed
 
 
+async def reported_stream(
+    chat: Any,
+    messages: list[Any],
+    write: Callable[[str], None],
+    ctx: CallContext,
+    model: Model,
+) -> Streamed:
+    """`stream()` reported as one model invocation of `ctx`'s call, finished on every exit path.
+    A provider error is reported and raised on as it came, for the caller to turn into a message.
+    An answer the provider completed is a success even when a content filter or an empty answer
+    makes it the call's failure."""
+    invocation_id, began = ctx.model_call_started(model)
+    try:
+        streamed = await stream(chat, messages, write, ctx.cancelled)
+    except TraitError as error:
+        ctx.model_call_finished(invocation_id, began, status="failed", error_code=error.code)
+        raise
+    except Exception as error:
+        ctx.model_call_finished(
+            invocation_id, began, status="failed", error_code=classify_error(error)
+        )
+        raise
+    if streamed.cancelled:
+        ctx.model_call_finished(invocation_id, began, status="cancelled")
+        return streamed
+    usage = streamed.ending.get("usage") or {}
+    ctx.model_call_finished(
+        invocation_id,
+        began,
+        status="success",
+        tokens_in=usage.get("input_tokens"),
+        tokens_out=usage.get("output_tokens"),
+        ttft_ms=(
+            round((streamed.first_chunk_at - began) * 1000)
+            if streamed.first_chunk_at is not None
+            else None
+        ),
+    )
+    return streamed
+
+
 def chat_model(model: Model, key: str) -> Any:
     """Records its calls inside `debug.recording`. Integrations are imported here so the
     sidecar starts quickly and an unused provider's package never loads."""
