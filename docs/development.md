@@ -129,7 +129,6 @@ variant and score:
 
 ```powershell
 cargo run --features eval-loader --bin load_eval -- ..\sidecar\evals\results\<name>.json
-esults\<name>.json
 ```
 
 The recorded frames go through the core's own run handling, so charts, tables, code runs and
@@ -139,6 +138,43 @@ any data folder with another name (pass `--data-folder <path>` to use a Canary f
 The Project appears when Canary next lists Projects. A loaded reply that stopped at a question is
 a record: answering it in Canary fails, as no run is waiting for it. Runs recorded before
 `frames.json` existed are skipped with a note.
+
+## Driving the app
+
+On Windows, [`scripts/app-driver/drive.mjs`](../scripts/app-driver/drive.mjs) opens the debug
+build of Mini-Me Canary and clicks, types, reads and takes screenshots in its window, so a change
+can be checked in the running app by a developer or by Claude. It runs only when started by hand:
+never in CI or the test suites. Everything it installs or writes goes to the gitignored `.tools/`.
+
+Set it up once, and run `setup` again whenever WebView2 updates (`start` says when):
+
+```powershell
+cargo install tauri-driver --locked --root .tools   # Tauri's WebDriver server
+npm.cmd run drive -- setup                          # Edge's driver for the installed WebView2
+```
+
+`setup` reads the WebView2 Runtime's version and downloads the matching `msedgedriver` from
+`msedgedriver.microsoft.com` into `.tools/msedgedriver/<version>/`; the two must match exactly.
+
+The driver opens the debug build that `npm.cmd run tauri:dev` leaves in `src-tauri/target/debug`
+(a plain `cargo build` writes Mini-Me there instead, which `start` refuses), and loads the UI from
+Vite. So build with `tauri:dev` once, close it, keep only Vite running, and drive:
+
+```powershell
+npm.cmd run dev                                  # in another terminal
+npm.cmd run drive -- start                       # opens Mini-Me Canary and keeps the session
+npm.cmd run drive -- click "Settings"
+npm.cmd run drive -- type "Model ID" claude-haiku-5-5
+npm.cmd run drive -- read                        # prints the window's visible text
+npm.cmd run drive -- screenshot                  # saves a PNG under .tools/app-driver/screenshots
+npm.cmd run drive -- flow test-model             # Settings → Models & keys → Test model
+npm.cmd run drive -- stop
+```
+
+`click` and `type` find elements by the text a user sees or the accessible name, and fail
+without acting when nothing or several elements match. `npm.cmd run drive` lists the commands.
+Claude follows [`.claude/skills/drive-mini-me/SKILL.md`](../.claude/skills/drive-mini-me/SKILL.md)
+to use it.
 
 ## Canary builds
 

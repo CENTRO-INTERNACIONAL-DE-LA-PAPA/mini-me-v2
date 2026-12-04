@@ -52,7 +52,8 @@ import {
 import { headerField } from "./qmd";
 import { documentsBlocked } from "./quarto";
 import { QuartoNotice } from "./QuartoNotice";
-import { blockPrefix, wrapSelection } from "./sourceEdits";
+import { blockPrefix, insertImage, wrapSelection } from "./sourceEdits";
+import { InsertImage } from "./InsertImage";
 import { SuggestionPopover, type PopoverAnchor } from "./SuggestionPopover";
 
 /** How long typing must pause before a document is saved. */
@@ -627,6 +628,11 @@ export function DocumentView({
             >
               <ListIcon />
             </SourceButton>
+            <InsertImage
+              projectId={projectId}
+              disabled={drafting}
+              onPick={(name) => edit((e) => insertImage(e, name))}
+            />
             <Separator orientation="vertical" className="mx-1 h-5 self-center" />
             <SourceButton
               label="Comment on the selection"

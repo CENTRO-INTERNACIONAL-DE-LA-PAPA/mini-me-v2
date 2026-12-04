@@ -2,7 +2,8 @@ import type { ReactNode } from "react";
 import type { MiniMe, TextComponent } from "../../protocol/types";
 import { MiniMePill } from "../minime/MiniMePill";
 import { ReferenceChip } from "./ReferenceChip";
-import { useFileExists } from "./existingFiles";
+import { useProjectFile } from "./existingFiles";
+import { MissingFileChip } from "./MissingFileChip";
 
 /** A Text Component: a Mini-Me's pill, or a file chip that opens it when `onOpenAsset` is given. */
 export function TextComponentChip({
@@ -16,23 +17,19 @@ export function TextComponentChip({
   onOpenAsset?: (assetId: string) => void;
   children: ReactNode;
 }) {
-  const exists = useFileExists(component.kind === "asset" ? component.id : null);
+  const current = useProjectFile(component.kind === "asset" ? component.id : null);
   if (component.kind === "mini_me") {
     return <MiniMePill miniMe={miniMes.find((m) => m.id === component.id)}>{children}</MiniMePill>;
   }
-  if (!exists) {
-    return (
-      <ReferenceChip title="This file was deleted" className="text-muted-foreground">
-        {children} (Deleted)
-      </ReferenceChip>
-    );
+  if (!current.exists) {
+    return <MissingFileChip relink={current.relink}>{children}</MissingFileChip>;
   }
   return (
     <ReferenceChip
       title={onOpenAsset && "Open file"}
       onOpen={onOpenAsset && (() => onOpenAsset(component.id))}
     >
-      {children}
+      {current.file && component.label.startsWith("#") ? `#${current.file.name}` : children}
     </ReferenceChip>
   );
 }

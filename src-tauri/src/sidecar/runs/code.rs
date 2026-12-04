@@ -263,10 +263,8 @@ mod tests {
     #[test]
     fn only_a_code_trait_runs_code_and_only_on_files_it_may_read() {
         let f = quick();
-        let source = tempfile::tempdir().unwrap();
-        std::fs::write(source.path().join("trial.csv"), "yield\n1\n").unwrap();
         let elsewhere =
-            assets::import(&f.project, &source.path().join("trial.csv"), &user()).unwrap();
+            assets::import_bytes(&f.project, "trial.csv", "text/csv", b"yield\n1\n", &user()).unwrap();
         let run = json!({ "code": "print(1)", "inputs": [elsewhere.id] });
 
         let (prompt_call, _) = f.start_call("prompt");

@@ -28,3 +28,6 @@ sidecar/build/
 sidecar/evals/results/
 __pycache__/
 src-tauri/resources/
+
+# App driver: tauri-driver, msedgedriver, session and screenshots
+.tools/

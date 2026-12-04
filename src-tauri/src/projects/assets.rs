@@ -1,10 +1,13 @@
-//! The per-Project Asset registry. Asset files live in `assets/<asset-id>/<file name>`.
+//! The per-Project Asset registry. A visible Asset's file is `assets/<name>`, a hidden one's
+//! `assets/.hidden/<name>`; names are unique among each, ignoring case.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
 use rusqlite::{OptionalExtension, params};
 use serde::{Deserialize, Serialize};
+use unicode_normalization::UnicodeNormalization;
+use unicode_normalization::char::is_combining_mark;
 use uuid::Uuid;
 
 use crate::conversations;
@@ -50,28 +53,118 @@ impl AssetSource {
 }
 
 /// Copies a file the user picked into the Project; the original is only read.
-pub fn import(project: &Project, source: &Path, user: &Author) -> AppResult<AssetRef> {
+pub fn import(project: &Project, source: &Path, user: &Author) -> AppResult<Added> {
     let name = source
         .file_name()
         .map(|n| n.to_string_lossy().to_string())
         .filter(|n| !n.is_empty())
         .ok_or_else(|| AppError::invalid_input("The selected item is not a file."))?;
-    copy_in(project, source, &name, (AssetSource::Upload, user), None)
+    add(
+        project,
+        Incoming {
+            source: source.to_path_buf(),
+            name,
+            kind: AssetSource::Upload,
+            author: user.clone(),
+            origin: None,
+            owns_source: false,
+        },
+    )
 }
 
 /// Copies a downloaded file into the Project as `name` and records where it came from.
 pub fn import_downloaded(
     project: &Project,
-    source: &Path,
+    source: PathBuf,
     name: &str,
     user: &Author,
-    origin: &AssetOrigin,
-) -> AppResult<AssetRef> {
-    check_name(name)?;
+    origin: AssetOrigin,
+) -> AppResult<Added> {
     let kind = match origin {
         AssetOrigin::Dataverse { .. } => AssetSource::Dataverse,
     };
-    copy_in(project, source, name, (kind, user), Some(origin))
+    let incoming = Incoming {
+        source,
+        name: name.to_string(),
+        kind,
+        author: user.clone(),
+        origin: Some(origin),
+        owns_source: true,
+    };
+    check_name(name)?;
+    add(project, incoming)
+}
+
+#[derive(Debug)]
+pub struct Incoming {
+    source: PathBuf,
+    name: String,
+    kind: AssetSource,
+    author: Author,
+    origin: Option<AssetOrigin>,
+    owns_source: bool,
+}
+
+impl Incoming {
+    pub fn name(&self) -> &str {
+        &self.name
+    }
+}
+
+impl Drop for Incoming {
+    fn drop(&mut self) {
+        if self.owns_source {
+            let _ = std::fs::remove_file(&self.source);
+        }
+    }
+}
+
+#[derive(Debug)]
+pub enum Added {
+    Stored(AssetRef),
+    Taken(Incoming),
+}
+
+#[derive(Debug, Clone, Copy, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum TakenChoice {
+    Replace,
+    KeepBoth,
+    Cancel,
+}
+
+fn add(project: &Project, incoming: Incoming) -> AppResult<Added> {
+    if !incoming.source.is_file() {
+        return Err(AppError::invalid_input("The selected item is not a file."));
+    }
+    match named(project, &incoming.name, false)? {
+        Some((_, rel_path)) if is_present(project, &rel_path) => Ok(Added::Taken(incoming)),
+        Some(missing) => refill_from(project, missing, &incoming).map(Added::Stored),
+        None => copy_in(project, &incoming).map(Added::Stored),
+    }
+}
+
+pub fn resolve_taken(
+    project: &Project,
+    incoming: Incoming,
+    choice: TakenChoice,
+) -> AppResult<Option<AssetRef>> {
+    match choice {
+        TakenChoice::Cancel => Ok(None),
+        TakenChoice::KeepBoth => copy_in(project, &incoming).map(Some),
+        TakenChoice::Replace => match named(project, &incoming.name, false)? {
+            Some(existing) => refill_from(project, existing, &incoming).map(Some),
+            None => copy_in(project, &incoming).map(Some),
+        },
+    }
+}
+
+fn refill_from(
+    project: &Project,
+    existing: (AssetRef, String),
+    incoming: &Incoming,
+) -> AppResult<AssetRef> {
+    refill(project, existing, |to| std::fs::copy(&incoming.source, to))
 }
 
 /// Assets downloaded from CIP's Dataverse, keyed by their file ID there.
@@ -97,30 +190,88 @@ pub fn dataverse_files(state: &ProjectState) -> AppResult<HashMap<u64, AssetRef>
     Ok(found)
 }
 
-/// Copies the file at `source` into a new folder under `assets` as `name`, and registers it.
-fn copy_in(
-    project: &Project,
-    source: &Path,
-    name: &str,
-    (kind, author): (AssetSource, &Author),
-    origin: Option<&AssetOrigin>,
-) -> AppResult<AssetRef> {
-    if !source.is_file() {
-        return Err(AppError::invalid_input("The selected item is not a file."));
-    }
-    let name = name.to_string();
-    let id = new_id();
-    let rel_path = format!("assets/{id}/{name}");
+/// Copies the incoming file into `assets` as its name, or its next free suffix, and registers it.
+fn copy_in(project: &Project, incoming: &Incoming) -> AppResult<AssetRef> {
+    let name = free_name(&project.lock(), &incoming.name, false)?;
+    let rel_path = rel_path(&name, false);
     let destination = project.paths.resolve(&rel_path)?;
     if let Some(parent) = destination.parent() {
         std::fs::create_dir_all(parent)?;
     }
-    let size_bytes = std::fs::copy(source, &destination)? as i64;
+    let size_bytes = std::fs::copy(&incoming.source, &destination)? as i64;
     let media_type = media_type_of(&name);
-    let asset = AssetRef { id, name, media_type, size_bytes };
-    register(project, asset, (kind, author), &rel_path, origin, false).inspect_err(|_| {
-        let _ = remove_files(project, id);
+    let asset = AssetRef { id: new_id(), name, media_type, size_bytes };
+    let source = (incoming.kind, &incoming.author);
+    register(project, asset, source, &rel_path, incoming.origin.as_ref(), false).inspect_err(|_| {
+        let _ = std::fs::remove_file(&destination);
     })
+}
+
+fn is_present(project: &Project, rel_path: &str) -> bool {
+    project.paths.resolve(rel_path).is_ok_and(|path| path.is_file())
+}
+
+fn named(project: &Project, name: &str, hidden: bool) -> AppResult<Option<(AssetRef, String)>> {
+    let state = project.lock();
+    let mut stmt = state.conn.prepare(
+        "SELECT id, name, media_type, size_bytes, rel_path FROM assets WHERE hidden = ?1",
+    )?;
+    let rows = stmt.query_map(params![hidden], |row| {
+        Ok((
+            row.get::<_, String>(0)?,
+            row.get::<_, String>(1)?,
+            row.get::<_, String>(2)?,
+            row.get::<_, i64>(3)?,
+            row.get::<_, String>(4)?,
+        ))
+    })?;
+    let wanted = name.to_lowercase();
+    for row in rows {
+        let (id, name, media_type, size_bytes, rel_path) = row?;
+        if name.to_lowercase() == wanted {
+            let asset = AssetRef { id: parse_id(&id, "ID")?, name, media_type, size_bytes };
+            return Ok(Some((asset, rel_path)));
+        }
+    }
+    Ok(None)
+}
+
+fn missing_named(project: &Project, name: &str, hidden: bool) -> AppResult<Option<(AssetRef, String)>> {
+    Ok(named(project, name, hidden)?.filter(|(_, rel_path)| !is_present(project, rel_path)))
+}
+
+pub fn replace_or_write_generated(
+    project: &Project,
+    name: &str,
+    media_type: &str,
+    bytes: &[u8],
+    author: &Author,
+) -> AppResult<AssetRef> {
+    let name = generated_name(name);
+    match named(project, &name, false)? {
+        Some(existing) => {
+            refill(project, existing, |to| std::fs::write(to, bytes).map(|()| bytes.len() as u64))
+        }
+        None => write_generated(project, &name, media_type, bytes, author, false),
+    }
+}
+
+fn refill(
+    project: &Project,
+    (asset, rel_path): (AssetRef, String),
+    write: impl FnOnce(&Path) -> std::io::Result<u64>,
+) -> AppResult<AssetRef> {
+    let destination = project.paths.resolve(&rel_path)?;
+    if let Some(parent) = destination.parent() {
+        std::fs::create_dir_all(parent)?;
+    }
+    let size_bytes = write(&destination)? as i64;
+    keep_size(&project.lock(), asset.id, size_bytes)?;
+    Ok(AssetRef { size_bytes, ..asset })
+}
+
+fn rel_path(name: &str, hidden: bool) -> String {
+    if hidden { format!("assets/.hidden/{name}") } else { format!("assets/{name}") }
 }
 
 /// Skips folders. Every path must be one of `dropped`, the paths the OS reported for the latest
@@ -130,7 +281,7 @@ pub fn import_dropped(
     paths: &[PathBuf],
     dropped: &[PathBuf],
     user: &Author,
-) -> AppResult<Vec<AssetRef>> {
+) -> AppResult<Vec<Added>> {
     if let Some(path) = paths.iter().find(|path| !dropped.contains(path)) {
         return Err(AppError::invalid_input(format!(
             "{} was not dropped on Mini-Me.",
@@ -182,6 +333,78 @@ pub fn check_name(name: &str) -> AppResult<()> {
     Ok(())
 }
 
+fn split_extension(name: &str) -> (&str, Option<&str>) {
+    match name.rfind('.') {
+        Some(dot) if dot > 0 => (&name[..dot], Some(&name[dot + 1..])),
+        _ => (name, None),
+    }
+}
+
+fn ascii_words(text: &str) -> String {
+    let mut words = String::new();
+    for c in text.nfd().filter(|c| !is_combining_mark(*c)) {
+        if c.is_ascii_alphanumeric() {
+            words.push(c.to_ascii_lowercase());
+        } else if !words.is_empty() && !words.ends_with('_') {
+            words.push('_');
+        }
+    }
+    words.trim_end_matches('_').to_string()
+}
+
+pub fn generated_name(name: &str) -> String {
+    let (stem, extension) = split_extension(name.trim());
+    let stem = match ascii_words(stem) {
+        words if words.is_empty() => "file".to_string(),
+        words => words,
+    };
+    match extension.map(ascii_words).filter(|e| !e.is_empty()) {
+        Some(extension) => format!("{stem}.{extension}"),
+        None => stem,
+    }
+}
+
+fn taken_names(state: &ProjectState, hidden: bool, except: Option<Uuid>) -> AppResult<HashSet<String>> {
+    let mut stmt = state.conn.prepare("SELECT id, name FROM assets WHERE hidden = ?1")?;
+    let rows = stmt.query_map(params![hidden], |row| {
+        Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+    })?;
+    let except = except.map(|id| id.to_string());
+    let mut names = HashSet::new();
+    for row in rows {
+        let (id, name) = row?;
+        if except.as_deref() != Some(id.as_str()) {
+            names.insert(name.to_lowercase());
+        }
+    }
+    Ok(names)
+}
+
+pub fn free_name(state: &ProjectState, name: &str, hidden: bool) -> AppResult<String> {
+    free_name_except(state, name, hidden, None)
+}
+
+fn free_name_except(
+    state: &ProjectState,
+    name: &str,
+    hidden: bool,
+    except: Option<Uuid>,
+) -> AppResult<String> {
+    let taken = taken_names(state, hidden, except)?;
+    if !taken.contains(&name.to_lowercase()) {
+        return Ok(name.to_string());
+    }
+    let (stem, extension) = split_extension(name);
+    let numbered = |n: u32| match extension {
+        Some(extension) => format!("{stem}-{n}.{extension}"),
+        None => format!("{stem}-{n}"),
+    };
+    Ok((1..)
+        .map(numbered)
+        .find(|candidate| !taken.contains(&candidate.to_lowercase()))
+        .expect("an unbounded range always yields a free name"))
+}
+
 /// Stores a file the app made, such as a Trait's output, as a `generated` Asset. An empty
 /// `media_type` is guessed from the name. A `hidden` Asset is never listed to the user.
 pub fn write_generated(
@@ -194,7 +417,7 @@ pub fn write_generated(
 ) -> AppResult<AssetRef> {
     store(
         project,
-        name,
+        &generated_name(name),
         media_type,
         bytes,
         (AssetSource::Generated, author),
@@ -220,8 +443,8 @@ pub fn import_bytes(
     )
 }
 
-/// The title made safe plus `.csv`, or `Table.csv` without one. A title that is a table file's name
-/// loses its extension, so `trial.csv` is not saved as `trial.csv.csv`.
+/// The title plus `.csv` in the generated format, or `table.csv` without one. A title that is a
+/// table file's name loses its extension, so `trial.csv` is not saved as `trial_csv.csv`.
 pub fn table_file_name(title: &str) -> String {
     let title = title.trim();
     let lower = title.to_lowercase();
@@ -229,15 +452,15 @@ pub fn table_file_name(title: &str) -> String {
         .iter()
         .find(|extension| lower.ends_with(*extension) && lower.len() > extension.len())
         .map_or(title, |extension| &title[..title.len() - extension.len()]);
-    let stem = if title.is_empty() {
-        "Table".to_string()
-    } else {
-        crate::projects::folder_name(title)
-    };
-    format!("{stem}.csv")
+    generated_name(&format!("{}.csv", if title.is_empty() { "table" } else { title }))
 }
 
-/// The clipboard's file name when usable, else `Pasted image` with `media_type`'s usual extension.
+pub fn chart_file_name(title: &str) -> String {
+    let title = title.trim();
+    generated_name(&format!("{}.svg", if title.is_empty() { "chart" } else { title }))
+}
+
+/// The clipboard's file name when usable, else `pasted_image` with `media_type`'s usual extension.
 pub fn pasted_name(clipboard_name: &str, media_type: &str) -> String {
     let clipboard_name = clipboard_name.trim();
     if !clipboard_name.is_empty() && check_name(clipboard_name).is_ok() {
@@ -248,13 +471,13 @@ pub fn pasted_name(clipboard_name: &str, media_type: &str) -> String {
         other => mime_guess::get_mime_extensions_str(other).and_then(|e| e.first().copied()),
     };
     match extension {
-        Some(extension) => format!("Pasted image.{extension}"),
-        None => "Pasted image".to_string(),
+        Some(extension) => format!("pasted_image.{extension}"),
+        None => "pasted_image".to_string(),
     }
 }
 
-/// Writes `bytes` to a new folder under `assets` and registers them. An empty `media_type` is
-/// guessed from the name.
+/// Writes `bytes` under `name`, or its next free suffix, and registers them. An empty
+/// `media_type` is guessed from the name.
 fn store(
     project: &Project,
     name: &str,
@@ -264,21 +487,24 @@ fn store(
     hidden: bool,
 ) -> AppResult<AssetRef> {
     check_name(name)?;
-    let id = new_id();
-    let rel_path = format!("assets/{id}/{name}");
+    if let Some(missing) = missing_named(project, name, hidden)? {
+        return refill(project, missing, |to| std::fs::write(to, bytes).map(|()| bytes.len() as u64));
+    }
+    let name = free_name(&project.lock(), name, hidden)?;
+    let rel_path = rel_path(&name, hidden);
     let destination = project.paths.resolve(&rel_path)?;
     if let Some(parent) = destination.parent() {
         std::fs::create_dir_all(parent)?;
     }
     std::fs::write(&destination, bytes)?;
     let media_type = if media_type.trim().is_empty() {
-        media_type_of(name)
+        media_type_of(&name)
     } else {
         media_type.trim().to_string()
     };
-    let asset = AssetRef { id, name: name.to_string(), media_type, size_bytes: bytes.len() as i64 };
+    let asset = AssetRef { id: new_id(), name, media_type, size_bytes: bytes.len() as i64 };
     register(project, asset, (source, author), &rel_path, None, hidden).inspect_err(|_| {
-        let _ = remove_files(project, id);
+        let _ = std::fs::remove_file(&destination);
     })
 }
 
@@ -300,7 +526,7 @@ fn renamed(current: &str, typed: &str) -> String {
 
 /// Keeps the extension and the ID, so references to the file keep working.
 pub fn rename(project: &Project, id: Uuid, typed: &str) -> AppResult<AssetRef> {
-    let current = find(&project.lock(), id)?;
+    let (current, hidden) = find_with_hidden(&project.lock(), id)?;
     let name = renamed(&current.name, typed);
     // Nothing typed, or only the extension, would leave a hidden file with no name.
     if typed.trim().is_empty() || (name.starts_with('.') && !current.name.starts_with('.')) {
@@ -310,8 +536,11 @@ pub fn rename(project: &Project, id: Uuid, typed: &str) -> AppResult<AssetRef> {
         return Ok(current);
     }
     check_name(&name)?;
+    if taken_names(&project.lock(), hidden, Some(id))?.contains(&name.to_lowercase()) {
+        return Err(AppError::invalid_input(format!("Another file is already named \"{name}\".")));
+    }
     let from = file_path(project, id)?;
-    let rel_path = format!("assets/{id}/{name}");
+    let rel_path = rel_path(&name, hidden);
     let to = project.paths.resolve(&rel_path)?;
     std::fs::rename(&from, &to)?;
     let updated = project.lock().conn.execute(
@@ -325,40 +554,92 @@ pub fn rename(project: &Project, id: Uuid, typed: &str) -> AppResult<AssetRef> {
     Ok(AssetRef { name, ..current })
 }
 
-/// The first of "<stem> copy", "<stem> copy 2", ... not in `taken`, with `extension`. A stem that
-/// already ends in " copy" or " copy N" is not extended again.
-fn copy_name(stem: &str, extension: Option<&str>, taken: &[String]) -> String {
-    let base = match stem.rsplit_once(" copy") {
-        Some((base, rest)) if rest.is_empty() || rest.trim().parse::<u32>().is_ok() => base,
-        _ => stem,
+pub fn relink(project: &Project, id: Uuid, picked: &Path) -> AppResult<AssetRef> {
+    let (asset, hidden) = find_with_hidden(&project.lock(), id)?;
+    if file_path(project, id).is_ok_and(|path| path.is_file()) {
+        return Err(AppError::invalid_input(format!("{} is not missing.", asset.name)));
+    }
+    let picked_name = picked
+        .file_name()
+        .map(|n| n.to_string_lossy().to_string())
+        .filter(|n| !n.is_empty() && picked.is_file())
+        .ok_or_else(|| AppError::invalid_input("The selected item is not a file."))?;
+    if used_by_another(project, id, picked)? {
+        return Err(AppError::invalid_input(format!(
+            "{picked_name} is already in the Project as another file."
+        )));
+    }
+    let name = if in_folder(project, picked, hidden)? {
+        adopt(project, id, picked_name, hidden)?
+    } else {
+        copy_for(project, id, picked, &picked_name, hidden)?
     };
-    let with_extension = |label: String| match extension {
-        Some(extension) => format!("{label}.{extension}"),
-        None => label,
-    };
-    (1..)
-        .map(|n| match n {
-            1 => with_extension(format!("{base} copy")),
-            _ => with_extension(format!("{base} copy {n}")),
-        })
-        .find(|name| !taken.contains(name))
-        .expect("an unbounded range always yields a free name")
+    let rel_path = rel_path(&name, hidden);
+    let size_bytes = std::fs::metadata(project.paths.resolve(&rel_path)?)?.len() as i64;
+    let media_type = media_type_of(&name);
+    project.lock().conn.execute(
+        "UPDATE assets SET name = ?1, rel_path = ?2, media_type = ?3, size_bytes = ?4 WHERE id = ?5",
+        params![name, rel_path, media_type, size_bytes, id.to_string()],
+    )?;
+    Ok(AssetRef { id: asset.id, name, media_type, size_bytes })
 }
 
-/// Adds "<name> copy", numbered when taken. Only the bytes are copied: a document's comment threads
-/// stay with the original.
+fn used_by_another(project: &Project, id: Uuid, picked: &Path) -> AppResult<bool> {
+    let picked = std::fs::canonicalize(picked)?;
+    let state = project.lock();
+    let mut stmt = state.conn.prepare("SELECT rel_path FROM assets WHERE id != ?1")?;
+    let rows = stmt.query_map(params![id.to_string()], |row| row.get::<_, String>(0))?;
+    for rel_path in rows {
+        let Ok(path) = project.paths.resolve(&rel_path?) else { continue };
+        if std::fs::canonicalize(path).is_ok_and(|path| path == picked) {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
+fn in_folder(project: &Project, picked: &Path, hidden: bool) -> AppResult<bool> {
+    let folder = project.paths.resolve(if hidden { "assets/.hidden" } else { "assets" })?;
+    let (Some(parent), Ok(folder)) = (picked.parent(), std::fs::canonicalize(folder)) else {
+        return Ok(false);
+    };
+    Ok(std::fs::canonicalize(parent).is_ok_and(|parent| parent == folder))
+}
+
+fn adopt(project: &Project, id: Uuid, name: String, hidden: bool) -> AppResult<String> {
+    if taken_names(&project.lock(), hidden, Some(id))?.contains(&name.to_lowercase()) {
+        return Err(AppError::invalid_input(format!("Another file is already named \"{name}\".")));
+    }
+    Ok(name)
+}
+
+fn copy_for(
+    project: &Project,
+    id: Uuid,
+    picked: &Path,
+    name: &str,
+    hidden: bool,
+) -> AppResult<String> {
+    let name = free_name_except(&project.lock(), name, hidden, Some(id))?;
+    let destination = project.paths.resolve(&rel_path(&name, hidden))?;
+    if let Some(parent) = destination.parent() {
+        std::fs::create_dir_all(parent)?;
+    }
+    std::fs::copy(picked, destination)?;
+    Ok(name)
+}
+
+/// Adds a copy named with the next free suffix. Only the bytes are copied: a document's comment
+/// threads stay with the original.
 pub fn duplicate(project: &Project, id: Uuid, user: &Author) -> AppResult<AssetRef> {
     let asset = find(&project.lock(), id)?;
     let bytes = std::fs::read(file_path(project, id)?)?;
-    let path = Path::new(&asset.name);
-    let stem = path.file_stem().and_then(|s| s.to_str()).unwrap_or(&asset.name);
-    let taken: Vec<String> = list(project, None)?.into_iter().map(|a| a.name).collect();
-    let name = copy_name(stem, path.extension().and_then(|e| e.to_str()), &taken);
+    let name = free_name(&project.lock(), &asset.name, false)?;
     import_bytes(project, &name, &asset.media_type, &bytes, user)
 }
 
-/// Deletes the file with its folder, and a document's comment threads; their running replies
-/// must be stopped first, as `conversations::stop_reply` does.
+/// Deletes the file, keeping its record so references show it as missing, and a document's comment
+/// threads; their running replies must be stopped first, as `conversations::stop_reply` does.
 pub fn delete(project: &Project, id: Uuid) -> AppResult<()> {
     let threads: Vec<String> = {
         let state = project.lock();
@@ -372,19 +653,23 @@ pub fn delete(project: &Project, id: Uuid) -> AppResult<()> {
         let thread = Uuid::parse_str(&thread).map_err(|_| AppError::storage("bad thread ID"))?;
         conversations::delete(project, thread)?;
     }
-    remove(project, id)
+    match file_path(project, id) {
+        Ok(path) => Ok(std::fs::remove_file(path)?),
+        Err(error) if error.code == "asset_missing" => Ok(()),
+        Err(error) => Err(error),
+    }
 }
 
-/// Removes a generated Asset that could not be attached to its reply, with its folder.
+/// Removes a generated Asset that could not be attached to its reply, with its file.
 pub fn remove(project: &Project, id: Uuid) -> AppResult<()> {
+    let path = match file_path(project, id) {
+        Ok(path) => Some(path),
+        Err(error) if error.code == "asset_missing" => None,
+        Err(error) => return Err(error),
+    };
     project.lock().conn.execute("DELETE FROM assets WHERE id = ?1", params![id.to_string()])?;
-    remove_files(project, id)
-}
-
-fn remove_files(project: &Project, id: Uuid) -> AppResult<()> {
-    let folder = project.paths.resolve(&format!("assets/{id}"))?;
-    if folder.exists() {
-        std::fs::remove_dir_all(folder)?;
+    if let Some(path) = path {
+        std::fs::remove_file(path)?;
     }
     Ok(())
 }
@@ -449,11 +734,12 @@ pub fn find_with_hidden(state: &ProjectState, id: Uuid) -> AppResult<(AssetRef, 
         .ok_or_else(|| AppError::not_found("That file is not part of this Project."))
 }
 
-/// Assets the user can see whose name contains `query` (case-insensitive), newest first.
+/// Assets the user can see whose name contains `query` (case-insensitive) and whose file exists,
+/// newest first.
 pub fn list(project: &Project, query: Option<&str>) -> AppResult<Vec<AssetRef>> {
     let state = project.lock();
     let mut stmt = state.conn.prepare(
-        "SELECT id, name, media_type, size_bytes FROM assets WHERE hidden = 0 \
+        "SELECT id, name, media_type, size_bytes, rel_path FROM assets WHERE hidden = 0 \
          ORDER BY created_at DESC",
     )?;
     let rows = stmt.query_map([], |row| {
@@ -462,13 +748,17 @@ pub fn list(project: &Project, query: Option<&str>) -> AppResult<Vec<AssetRef>> 
             row.get::<_, String>(1)?,
             row.get::<_, String>(2)?,
             row.get::<_, i64>(3)?,
+            row.get::<_, String>(4)?,
         ))
     })?;
     let needle = query.map(|q| q.trim().to_lowercase()).unwrap_or_default();
     let mut assets = Vec::new();
     for row in rows {
-        let (id, name, media_type, size_bytes) = row?;
+        let (id, name, media_type, size_bytes, rel_path) = row?;
         if !needle.is_empty() && !name.to_lowercase().contains(&needle) {
+            continue;
+        }
+        if !is_present(project, &rel_path) {
             continue;
         }
         assets.push(AssetRef {
@@ -518,7 +808,6 @@ struct AssetRow {
     id: String,
     name: String,
     media_type: String,
-    size_bytes: i64,
     source: String,
     created_at: i64,
     rel_path: String,
@@ -527,10 +816,10 @@ struct AssetRow {
     origin: Option<String>,
 }
 
-/// Every Asset the user can see, newest first, with `used_in` left empty.
+/// Every Asset the user can see whose file exists, newest first, with `used_in` left empty.
 fn file_entries(project: &Project, state: &ProjectState) -> AppResult<Vec<FileEntry>> {
     let mut stmt = state.conn.prepare(
-        "SELECT id, name, media_type, size_bytes, source, created_at, rel_path, \
+        "SELECT id, name, media_type, source, created_at, rel_path, \
          added_by_kind, added_by_id, origin FROM assets WHERE hidden = 0 \
          ORDER BY created_at DESC",
     )?;
@@ -539,13 +828,12 @@ fn file_entries(project: &Project, state: &ProjectState) -> AppResult<Vec<FileEn
             id: row.get(0)?,
             name: row.get(1)?,
             media_type: row.get(2)?,
-            size_bytes: row.get(3)?,
-            source: row.get(4)?,
-            created_at: row.get(5)?,
-            rel_path: row.get(6)?,
-            added_by_kind: row.get(7)?,
-            added_by_id: row.get(8)?,
-            origin: row.get(9)?,
+            source: row.get(3)?,
+            created_at: row.get(4)?,
+            rel_path: row.get(5)?,
+            added_by_kind: row.get(6)?,
+            added_by_id: row.get(7)?,
+            origin: row.get(8)?,
         })
     })?;
     let mut entries = Vec::new();
@@ -562,10 +850,10 @@ fn file_entries(project: &Project, state: &ProjectState) -> AppResult<Vec<FileEn
             .and_then(|m| m.modified().ok())
             .and_then(|time| time.duration_since(std::time::UNIX_EPOCH).ok())
             .map(|since| since.as_millis() as i64);
-        let size_bytes = match metadata {
-            Some(metadata) => keep_size(state, id, metadata.len() as i64)?,
-            None => row.size_bytes,
+        let Some(metadata) = metadata else {
+            continue;
         };
+        let size_bytes = keep_size(state, id, metadata.len() as i64)?;
         entries.push(FileEntry {
             asset: AssetRef {
                 id,
@@ -672,42 +960,6 @@ mod tests {
     use crate::projects::test_support::{temp_project, user};
 
     #[test]
-    fn files_with_the_same_name_are_both_kept() {
-        let (dir, project) = temp_project();
-        let first_dir = dir.path().join("a");
-        let second_dir = dir.path().join("b");
-        std::fs::create_dir(&first_dir).unwrap();
-        std::fs::create_dir(&second_dir).unwrap();
-        std::fs::write(first_dir.join("data.csv"), "first").unwrap();
-        std::fs::write(second_dir.join("data.csv"), "second").unwrap();
-        let read = |id| std::fs::read_to_string(file_path(&project, id).unwrap()).unwrap();
-
-        let first = import(&project, &first_dir.join("data.csv"), &user()).unwrap();
-        let second = import(&project, &second_dir.join("data.csv"), &user()).unwrap();
-        assert_ne!(first.id, second.id);
-        assert_eq!(
-            (read(first.id), read(second.id)),
-            ("first".into(), "second".into())
-        );
-
-        let first =
-            write_generated(&project, "theory-store.json", "", b"first", &user(), false).unwrap();
-        let second =
-            write_generated(&project, "theory-store.json", "", b"second", &user(), false).unwrap();
-        assert_ne!(first.id, second.id);
-        assert_eq!(first.media_type, "application/json");
-        assert_eq!(
-            (read(first.id), read(second.id)),
-            ("first".into(), "second".into())
-        );
-    }
-
-    fn assets_folder_entries(project: &Project) -> usize {
-        let folder = project.paths.resolve("assets").unwrap();
-        std::fs::read_dir(folder).map(|entries| entries.count()).unwrap_or(0)
-    }
-
-    #[test]
     fn names_that_could_leave_the_folder_or_fail_on_windows_are_refused() {
         let (dir, project) = temp_project();
         let long = "a".repeat(256);
@@ -716,12 +968,10 @@ mod tests {
             "nul.txt", "Com1.json", "con .txt", &long,
         ];
         for name in names {
-            let err =
-                write_generated(&project, name, "text/plain", b"x", &user(), false).unwrap_err();
-            assert_eq!(err.code, "invalid_input", "{name}");
+            assert_eq!(check_name(name).unwrap_err().code, "invalid_input", "{name}");
         }
-        assert_eq!(assets_folder_entries(&project), 0);
-        assert!(list(&project, None).unwrap().is_empty());
+        let escaped = write_generated(&project, "../../notes.txt", "", b"x", &user(), false).unwrap();
+        assert_eq!(escaped.name, "notes.txt");
 
         let downloaded = dir.path().join("download-4311.tmp");
         std::fs::write(&downloaded, "plot,yield\n1,20\n").unwrap();
@@ -731,7 +981,7 @@ mod tests {
             title: "Integrated management of late blight data".into(),
             url: "https://doi.org/10.21223/R694DO".into(),
         };
-        assert!(import_downloaded(&project, &downloaded, "../x.csv", &user(), &origin).is_err());
+        assert!(import_downloaded(&project, downloaded, "../x.csv", &user(), origin).is_err());
 
         let asset = import_bytes(&project, "field-trial.csv", "text/csv", b"a,b", &user()).unwrap();
         assert!(rename(&project, asset.id, "a/b").is_err());
@@ -751,7 +1001,7 @@ mod tests {
         let dropped = [file.clone(), folder.clone()];
 
         let imported = import_dropped(&project, &dropped, &dropped, &user()).unwrap();
-        assert_eq!(imported.iter().map(|a| a.name.as_str()).collect::<Vec<_>>(), ["plots.csv"]);
+        assert!(matches!(imported.as_slice(), [Added::Stored(asset)] if asset.name == "plots.csv"));
 
         let other = dir.path().join("secret.txt");
         std::fs::write(&other, "x").unwrap();
