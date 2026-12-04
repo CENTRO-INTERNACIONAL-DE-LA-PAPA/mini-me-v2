@@ -120,6 +120,26 @@ every case and variant.
 Results stay on your computer. Do not use `promptfoo share` or upload results anywhere: the
 answers can contain CIP data.
 
+### Seeing an evaluation in Mini-Me Canary
+
+Each run also keeps `frames.json`, everything the sidecar and the stand-in sent each other
+(without the API key). From `src-tauri/`, this loads an evaluation into Mini-Me Canary as a new
+Project, "Eval · <name> · <date>", with one Conversation per answer, titled with its case,
+variant and score:
+
+```powershell
+cargo run --features eval-loader --bin load_eval -- ..\sidecar\evals\results\<name>.json
+esults\<name>.json
+```
+
+The recorded frames go through the core's own run handling, so charts, tables, code runs and
+questions show as they would have in the app; no model is called. The command only creates a new
+Project in `<Documents>/Mini-Me Data (Canary)`. It never opens another Project, and it refuses
+any data folder with another name (pass `--data-folder <path>` to use a Canary folder elsewhere).
+The Project appears when Canary next lists Projects. A loaded reply that stopped at a question is
+a record: answering it in Canary fails, as no run is waiting for it. Runs recorded before
+`frames.json` existed are skipped with a note.
+
 ## Canary builds
 
 Every push to `dev` that changes more than Markdown files, `docs/` or `openspec/` builds Mini-Me

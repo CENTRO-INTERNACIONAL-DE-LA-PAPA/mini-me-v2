@@ -88,7 +88,7 @@ no model. On Windows, npm and npx are run as `npm.cmd` and `npx.cmd`.
       should pass. (It fails the 999 and 120.4 outliers: its Traits read `yield_t_ha` as text.)
 - [x] 5.4 Add the rubric per case and the Anthropic grader, the same for all variants, keeping the
       score and reason. Verify: the promptfoo report shows a score and reason for each answer.
-- [ ] 5.5 Write the report: the four variants side by side per case, with links to the saved
+- [x] 5.5 Write the report: the four variants side by side per case, with links to the saved
       replies, files and code runs in `results/`. Verify: the user opens the report of a full run
       and can compare two runs.
 
@@ -99,16 +99,20 @@ no model. On Windows, npm and npx are run as `npm.cmd` and `npx.cmd`.
       one Mini-Me, variant or case), what it roughly costs, that telemetry is off, and not to use
       `promptfoo share` with CIP data. Verify: the user follows the section from a fresh terminal
       and a single case runs.
-- [ ] 6.2 If the user settles design open question 6 that way, add the line to CLAUDE.md's Tests
+- [x] 6.2 If the user settles design open question 6 that way, add the line to CLAUDE.md's Tests
       section. Verify: the user reviews the line.
 
 ## 7. Integration
 
-- [ ] 7.1 The user runs one case of each Mini-Me against all four variants. Verify: four answers
+- [x] 7.1 The user runs one case of each Mini-Me against all four variants. Verify: four answers
       per case, each graded, none failed for a harness reason.
+      Result: the code variant is clearly better than fixed (clusters: rubric 0.95–1.00 against
+      0.20–0.30); persona and files were no better than code and cost more.
 - [ ] 7.2 The user runs the full evaluation and, if design open question 3 is settled that way,
       grades 5 answers by hand to compare with the grader. Verify: the report and the comparison
       are shared with the team.
+      Moved to #269: persona and files are still to be compared with code on a recorded
+      full run.
 
 ## Workflow follow-up
 

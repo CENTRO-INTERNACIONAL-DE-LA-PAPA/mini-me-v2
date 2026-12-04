@@ -4,6 +4,8 @@ mod code_runs;
 mod conversations;
 mod documents;
 mod error;
+#[cfg(feature = "eval-loader")]
+pub mod eval_loader;
 mod ipc;
 mod library;
 mod projects;

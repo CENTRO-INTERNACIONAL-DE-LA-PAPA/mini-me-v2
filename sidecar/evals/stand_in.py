@@ -36,6 +36,8 @@ ASSET_CHUNK_BYTES = 1024 * 1024
 
 KEY_VARIABLE = "ANTHROPIC_API_KEY"
 
+NOT_RECORDED = "<not recorded>"
+
 # Python's own table only: the module-level functions also read the Windows registry, which
 # calls a CSV file `application/vnd.ms-excel` on machines with Excel.
 MEDIA_TYPES = mimetypes.MimeTypes()
@@ -87,6 +89,13 @@ def check_shape(frame: Frame, fields: dict[str, set[str]]) -> None:
         raise HarnessError(
             f"The sidecar sent {frame['type']} with {sorted(unknown)}, not in {FIXTURE.name}."
         )
+
+
+def recorded(request: Frame, response: Frame) -> Frame:
+    """The response as the exchange keeps it: a `secret.get` answer without its value."""
+    if request.get("method") == "secret.get" and "result" in response:
+        return {**response, "result": {"value": NOT_RECORDED}}
+    return response
 
 
 @dataclass
@@ -164,6 +173,9 @@ class StandIn:
         self.assets: dict[str, Asset] = {}
         self.components: list[Component] = []
         self.code_runs: list[CodeRun] = []
+        # Every frame between the core and the sidecar, in order: each `run.start` (a resumed run
+        # starts again with `resume`), what the sidecar sent and the stand-in's responses.
+        self.exchange: list[Frame] = []
         self._methods: dict[str, Callable[[Frame], Frame]] = {
             "features.active": lambda params: {"features": []},
             "conversation.history": lambda params: {"messages": [], "truncated": False},
@@ -212,17 +224,23 @@ class StandIn:
             Documents(inbox, requests),
             stop=lambda: None,
         )
+        self.exchange.append(start)
         handle["run.start"](start)
         # Code runs take up to two minutes, so they are answered in a thread while the loop
         # keeps answering the run's other requests, as the core does.
         code_runs: set[asyncio.Task[None]] = set()
 
+        def respond(request: Frame, response: Frame) -> None:
+            self.exchange.append(recorded(request, response))
+            handle["core.response"](response)
+
         async def answer_in_thread(request: Frame) -> None:
-            handle["core.response"](await asyncio.to_thread(self.answer, request))
+            respond(request, await asyncio.to_thread(self.answer, request))
 
         try:
             while True:
                 frame = await inbox.next()
+                self.exchange.append(frame)
                 check_shape(frame, fields)
                 if frame["type"] in END_FRAMES:
                     return inbox.sent
@@ -233,7 +251,7 @@ class StandIn:
                     code_runs.add(task)
                     task.add_done_callback(code_runs.discard)
                 else:
-                    handle["core.response"](self.answer(frame))
+                    respond(frame, self.answer(frame))
         finally:
             for task in code_runs:
                 task.cancel()

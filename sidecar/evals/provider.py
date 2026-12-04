@@ -141,6 +141,18 @@ def summary_prompt(preface: str) -> Iterator[None]:
         summary.SYSTEM = app_prompt
 
 
+def recording(stand_in: StandIn) -> dict[str, Any]:
+    """The run as `frames.json` keeps it, for loading into the app: the first `run.start`, the
+    `resume` that continued it after an approval (or null), and every other frame in order."""
+    starts = [f for f in stand_in.exchange if f["type"] == "run.start"]
+    resumes = [f["resume"] for f in starts[1:]]
+    return {
+        "start": starts[0],
+        "resume": resumes[0] if resumes else None,
+        "exchange": [f for f in stand_in.exchange if f["type"] != "run.start"],
+    }
+
+
 def call_api(prompt: str, options: dict[str, Any], context: dict[str, Any]) -> dict[str, Any]:
     case = context.get("vars", {})
     plan = plan_for(options.get("config", {}).get("variant", "fixed"), case["mini_me"])
@@ -158,6 +170,9 @@ def call_api(prompt: str, options: dict[str, Any], context: dict[str, Any]) -> d
     stand_in.folder.mkdir(parents=True, exist_ok=True)
     (stand_in.folder / "result.json").write_text(
         json.dumps(result, indent=2, ensure_ascii=False), encoding="utf-8"
+    )
+    (stand_in.folder / "frames.json").write_text(
+        json.dumps(recording(stand_in), ensure_ascii=False), encoding="utf-8"
     )
     return {
         "output": result,
