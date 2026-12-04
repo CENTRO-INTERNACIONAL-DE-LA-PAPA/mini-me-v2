@@ -12,7 +12,7 @@ use crate::library::{Library, Workflow};
 use crate::protocol::{ErrorInfo, Message};
 
 /// The link protocol version. Both sides must report the same number.
-pub const SIDECAR_PROTOCOL: u32 = 23;
+pub const SIDECAR_PROTOCOL: u32 = 24;
 
 pub const REDACTED: &str = "[redacted]";
 
@@ -83,6 +83,10 @@ pub struct RunContext {
     /// Which parts of the reply's debug records the sidecar sends as `run.debug`.
     #[serde(default)]
     pub debug: DebugParts,
+    /// Whether this run's model invocations report their own start and finish as metrics,
+    /// independent of `debug` -- always true today; a future kill switch, not yet needed.
+    #[serde(default)]
+    pub metrics: bool,
 }
 
 /// Debug parts to collect, each on only while Developer mode and its switch are on; all off means
@@ -231,6 +235,15 @@ pub enum SummaryKind {
     Test,
 }
 
+/// How one model invocation ended, reported by `SidecarFrame::ModelCallFinished`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum ModelCallStatus {
+    Success,
+    Failed,
+    Cancelled,
+}
+
 /// Frames the core sends to the sidecar.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "type")]
@@ -324,6 +337,29 @@ pub enum SidecarFrame {
     /// One model call or tool call of the run, stored as the reply's next `reply` debug record.
     #[serde(rename = "run.debug")]
     RunDebug { run_id: Uuid, entry: Value },
+    /// One model invocation starts. `id` is the invocation's own id, independent of `call_id`
+    /// (the Trait/decision/summary call it belongs to) -- never carries the model's messages.
+    #[serde(rename = "model_call.started")]
+    ModelCallStarted {
+        run_id: Uuid,
+        id: Uuid,
+        call_id: Uuid,
+        provider: String,
+        model: String,
+    },
+    /// `id` matches an earlier `ModelCallStarted`; a finish for an id already resolved is a
+    /// no-op. Never carries the model's messages.
+    #[serde(rename = "model_call.finished")]
+    ModelCallFinished {
+        run_id: Uuid,
+        id: Uuid,
+        status: ModelCallStatus,
+        error_code: Option<String>,
+        tokens_in: Option<i64>,
+        tokens_out: Option<i64>,
+        duration_ms: Option<i64>,
+        ttft_ms: Option<i64>,
+    },
     #[serde(rename = "step.started")]
     StepStarted {
         run_id: Uuid,

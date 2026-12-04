@@ -19,6 +19,7 @@ from mini_me_sidecar import debug
 from mini_me_sidecar.adapters.base import require_model
 from mini_me_sidecar.adapters.providers import (
     PROVIDER_NAMES,
+    classify_error,
     filtered,
     log_error,
     provider_error,
@@ -211,16 +212,38 @@ async def _answer(
             started = True
             ctx.write(text)
 
+        invocation_id, began = ctx.model_call_started(model)
         try:
             streamed = await stream(chat, messages, write, ctx.cancelled)
-        except TraitError:
+        except TraitError as error:
+            ctx.model_call_finished(invocation_id, began, status="failed", error_code=error.code)
             raise
         except Exception as error:
+            ctx.model_call_finished(
+                invocation_id, began, status="failed", error_code=classify_error(error)
+            )
             log_error(error, model, key.reveal())
             raise provider_error(error, model) from None
         if streamed.cancelled:
+            ctx.model_call_finished(invocation_id, began, status="cancelled")
             return None
         wrote, ending, reply = streamed.wrote, streamed.ending, streamed.reply
+        usage = ending.get("usage") or {}
+        ttft_ms = (
+            round((streamed.first_chunk_at - began) * 1000)
+            if streamed.first_chunk_at is not None
+            else None
+        )
+        # The provider itself completed in every branch below; a content filter or an empty
+        # answer are Trait-level outcomes recorded on the reply, not a per-invocation failure.
+        ctx.model_call_finished(
+            invocation_id,
+            began,
+            status="success",
+            tokens_in=usage.get("input_tokens"),
+            tokens_out=usage.get("output_tokens"),
+            ttft_ms=ttft_ms,
+        )
         if wrote and filtered(ending):
             print(f"[model] {name} stopped an answer: {ending}", file=sys.stderr, flush=True)
             raise TraitError(

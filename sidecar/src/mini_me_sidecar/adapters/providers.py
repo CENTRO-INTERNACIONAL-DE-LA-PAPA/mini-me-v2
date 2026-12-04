@@ -3,6 +3,7 @@
 import asyncio
 import re
 import sys
+import time
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import Any
@@ -64,6 +65,9 @@ class Streamed:
     ending: dict[str, Any] = field(default_factory=dict)
     reply: Any = None
     cancelled: bool = False
+    # When the first chunk of the stream arrived, for `ttft_ms`; None for a provider that never
+    # sent one (e.g. cancelled before any chunk).
+    first_chunk_at: float | None = None
 
 
 async def stream(
@@ -74,6 +78,8 @@ async def stream(
 ) -> Streamed:
     streamed = Streamed()
     async for chunk in chat.astream(messages):
+        if streamed.first_chunk_at is None:
+            streamed.first_chunk_at = time.monotonic()
         if cancelled is not None and cancelled.is_set():
             streamed.cancelled = True
             return streamed
@@ -93,7 +99,7 @@ async def stream(
 def chat_model(model: Model, key: str) -> Any:
     """Records its calls inside `debug.recording`. Integrations are imported here so the
     sidecar starts quickly and an unused provider's package never loads."""
-    callbacks = debug.callbacks(model)
+    callbacks = debug.callbacks(model, classify_error)
     match model.provider:
         case "openai":
             return openai_chat(model, key, None, callbacks)
@@ -131,17 +137,54 @@ def anthropic_chat(model: Model, key: str, base_url: str | None, callbacks: Any)
     )
 
 
-async def structured_arguments(chat: Any, schema: type[BaseModel], turns: list[Any]) -> Any:
+async def structured_arguments(
+    chat: Any,
+    schema: type[BaseModel],
+    turns: list[Any],
+    ctx: CallContext | None = None,
+    model: Model | None = None,
+) -> Any:
     """The arguments the model called `schema`'s tool with, not yet checked against it, or
     None. A model refusing the forced tool call (as some do with thinking on) is offered the
-    tool instead."""
+    tool instead -- a second, separate invocation, reported on its own. `ctx`/`model` report
+    each invocation as metrics; omitted by a caller with no run/message to attribute them to."""
+    instrument = ctx is not None and model is not None
+    forced = chat.with_structured_output(schema, method="function_calling", include_raw=True)
+    if instrument:
+        invocation_id, began = ctx.model_call_started(model)
     try:
-        forced = chat.with_structured_output(schema, method="function_calling", include_raw=True)
         reply = (await forced.ainvoke(turns))["raw"]
     except Exception as error:
+        if instrument:
+            ctx.model_call_finished(
+                invocation_id, began, status="failed", error_code=classify_error(error)
+            )
         if not NO_FORCED_TOOL.search(str(error)):
             raise
-        reply = await chat.bind_tools([schema], tool_choice="auto").ainvoke(turns)
+        if instrument:
+            invocation_id, began = ctx.model_call_started(model)
+        try:
+            reply = await chat.bind_tools([schema], tool_choice="auto").ainvoke(turns)
+        except Exception as fallback_error:
+            if instrument:
+                ctx.model_call_finished(
+                    invocation_id, began, status="failed",
+                    error_code=classify_error(fallback_error),
+                )
+            raise
+        if instrument:
+            usage = getattr(reply, "usage_metadata", None) or {}
+            ctx.model_call_finished(
+                invocation_id, began, status="success",
+                tokens_in=usage.get("input_tokens"), tokens_out=usage.get("output_tokens"),
+            )
+    else:
+        if instrument:
+            usage = getattr(reply, "usage_metadata", None) or {}
+            ctx.model_call_finished(
+                invocation_id, began, status="success",
+                tokens_in=usage.get("input_tokens"), tokens_out=usage.get("output_tokens"),
+            )
     calls = getattr(reply, "tool_calls", None) or []
     return calls[0]["args"] if calls else None
 
@@ -160,7 +203,9 @@ async def ask_arguments(ctx: CallContext, schema: type[BaseModel], turns: list[A
     model = require_model(ctx)
     key = await ctx.secret(model.provider)
     try:
-        return await structured_arguments(chat_model(model, key.reveal()), schema, turns)
+        return await structured_arguments(
+            chat_model(model, key.reveal()), schema, turns, ctx=ctx, model=model
+        )
     except TraitError:
         raise
     except Exception as error:
@@ -184,9 +229,8 @@ def filtered(ending: dict[str, Any]) -> bool:
     return ending.get("finish_reason") in REFUSED or ending.get("stop_reason") in REFUSED
 
 
-def provider_error(error: Exception, model: Model) -> TraitError:
-    """An error the user can act on; the provider's text, which may echo the key, is never shown."""
-    name = PROVIDER_NAMES[model.provider]
+def _status_of(error: Exception) -> int | None:
+    """The HTTP-like status `error` carries, read from the SDK's own field or its text."""
     # `status_code` on OpenAI and Anthropic errors, `code` on Google ones; integrations that
     # wrap the SDK's error keep the status only in the text.
     status = getattr(error, "status_code", None)
@@ -195,6 +239,30 @@ def provider_error(error: Exception, model: Model) -> TraitError:
         status = code if isinstance(code, int) else None
     if status is None and (found := HTTP_STATUS.search(str(error))):
         status = int(found.group(1))
+    return status
+
+
+def classify_error(error: Exception) -> str:
+    """The normalized `error_code` for `error` alone, for a `model_calls`/debug-entry report —
+    never the raw provider text, which may echo a request detail or the key."""
+    status = _status_of(error)
+    if NO_FORCED_TOOL.search(str(error)) or NO_TOOLS.search(str(error)):
+        return "tools_unsupported"
+    if TOO_LONG.search(str(error)):
+        return "provider_context"
+    if status in (401, 403) or (status == 400 and "api key" in str(error).lower()):
+        return "provider_auth"
+    if status == 404:
+        return "provider_model"
+    if status in (402, 429):
+        return "provider_rate_limit"
+    return "provider_unavailable"
+
+
+def provider_error(error: Exception, model: Model) -> TraitError:
+    """An error the user can act on; the provider's text, which may echo the key, is never shown."""
+    name = PROVIDER_NAMES[model.provider]
+    status = _status_of(error)
 
     # The text only picks a message; it is never shown.
     if NO_FORCED_TOOL.search(str(error)):
