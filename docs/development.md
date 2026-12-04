@@ -97,7 +97,8 @@ Each variant is the one before it plus one thing:
    analysis.
 2. **code:** the data Traits write and run Python for each request.
 3. **persona:** code, with the Statistician and Data Visualization Engineer personas from
-   [agency-agents](https://github.com/msitarzewski/agency-agents) (MIT) leading the Traits ([`texts/`](../sidecar/evals/texts)).
+   [agency-agents](https://github.com/msitarzewski/agency-agents) (MIT) leading the Traits
+   ([`texts/`](../sidecar/evals/texts)).
 4. **files:** persona, with fixed `IDENTITY.md`, `SOUL.md`, `USER.md` and `MEMORY.md` texts
    written for the evaluation, as AI harnesses use them
    ([`texts/harness/`](../sidecar/evals/texts/harness)).
