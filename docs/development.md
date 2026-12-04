@@ -91,6 +91,19 @@ Diagnostic Analytics (fixed, code, persona and harness files) on the cases in
 pinned to 0.127.0. It calls real Anthropic models, so it is run by hand, never in CI or with the
 tests. Runs use Claude Sonnet 5.5 and the grader uses Claude Opus 5.5.
 
+Each variant is the one before it plus one thing:
+
+1. **fixed:** the built-in Mini-Mes as `builtin.json` defines them; each Trait runs one fixed
+   analysis.
+2. **code:** the data Traits write and run Python for each request.
+3. **persona:** code, with the Statistician and Data Visualization Engineer personas leading the
+   Traits ([`texts/`](../sidecar/evals/texts)).
+4. **files:** persona, with fixed `IDENTITY.md`, `SOUL.md`, `USER.md` and `MEMORY.md` texts
+   written for the evaluation, as AI harnesses use them
+   ([`texts/harness/`](../sidecar/evals/texts/harness)).
+
+So a variant's score against the one before it shows what its addition is worth.
+
 From the repository root, in PowerShell, after running `uv sync` in `sidecar/` once:
 
 ```powershell
