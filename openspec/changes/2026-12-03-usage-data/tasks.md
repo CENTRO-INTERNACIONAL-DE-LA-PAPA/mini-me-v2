@@ -1,0 +1,385 @@
+# Tasks
+
+**None of these tasks start until the gating review in "Workflow follow-up" has happened.** This
+list exists so the scope is concrete for that review, not as a queue ready to pick up. Every task
+cites the requirement(s) it implements, from `specs/usage-data/spec.md` unless another file is
+named. The schema itself has already been executed and validated against disposable SQLite and
+PostgreSQL environments (see design.md "Validation") — these tasks build the application code
+around a schema already confirmed to behave as specified, not a schema still to be checked.
+
+Builds and tests in this list follow CLAUDE.md: `cargo build`/`cargo test`/`npm install`/`npm
+test`/`npm run build`/`npm run tauri dev` are run by the user, not by whoever implements this,
+unless told it is allowed on that machine; each task names what to ask the user to run.
+
+## 1. Baseline
+
+- [ ] 1.1 Before starting, re-confirm the live baseline against `origin/dev`: `SIDECAR_PROTOCOL`/
+  `PROTOCOL`, `SCHEMA_VERSION`, and whether `model_chat.py`/`prompt.py`/`debug.py`/`providers.py`
+  have changed again since this proposal's last revision. If any has moved, update the version
+  numbers and citations below before touching code, the same way this revision corrected an
+  earlier 22→23 draft to 23→24.
+
+## 2. Local schema (requirements: "Every model invocation is captured, streaming or not…", "A
+   conversation's title change is visible to sync…", "A queued operation is owned by the
+   telemetry identity…", "Durable evidence that a conversation may have been shared…")
+
+- [ ] 2.1 Apply migration 15→16 to `src-tauri/src/projects/db.rs` from `design/local-schema.sql`
+  exactly as executed in validation: `conversations.sync_rev`, `messages.sequence_number` (with
+  its positivity `CHECK`, its `UNIQUE(conversation_id, sequence_number)` index, and the
+  deterministic backfill `UPDATE` for every pre-existing message, ordered by `created_at` then
+  `id` — writes no `sync_outbox` row, purely local numbering), `model_calls` (with the
+  strengthened running-state `CHECK` covering every outcome column, not only `completed_at`, and
+  the symmetric `cost_usd`/`cost_source` `CHECK`), `response_metrics`, `conversation_identities`
+  (single-row-per-conversation, `conversation_id` as its sole primary key),
+  `sync_outbox` (including `metrics_gen_at_enqueue`/`history_gen_at_enqueue`); verify with a
+  migration unit test
+  (build a DB at version 15 with some pre-existing messages, migrate, assert the new
+  columns/tables, the backfilled sequence numbers, and every new constraint) in the existing
+  `#[cfg(test)]` style
+- [ ] 2.2 Add the app-level `telemetry.sqlite` (OS app-config directory) with `pending_deletes`
+  from `design/local-schema.sql`; verify it is created on first use and is never placed inside a
+  Project folder
+
+## 3. Protocol (requirements: trait-execution spec's "Each model invocation reports its own start
+   and finish, streaming or not", "An invocation's own identity is independent of its Trait
+   call's identity"; usage-data's "A reply's own metrics are not derived from summing or picking
+   the first call")
+
+- [ ] 3.1 Bump `SIDECAR_PROTOCOL`/`PROTOCOL` 23→24 in `src-tauri/src/sidecar/link.rs` and
+  `sidecar/src/mini_me_sidecar/link.py`; add `RunContext.metrics: bool`,
+  `SidecarFrame::ModelCallStarted`, `SidecarFrame::ModelCallFinished` (no `messages` field on
+  either, ever); update `fixtures/sidecar-frames.json`; verify the fixture round-trip test
+  (`cd src-tauri && cargo test the_fixture_frames_round_trip`)
+- [ ] 3.2 In `sidecar/src/mini_me_sidecar/adapters/model_chat.py`, send `ModelCallStarted` before
+  each call to `providers.stream()` inside `_answer`'s retry loop, and `ModelCallFinished` on
+  every exit path (success, failure, cancellation via `ctx.cancelled`) — wrapping only this
+  innermost call, never `_answer`/`converse` themselves, so a forced final tool-to-auto round
+  (`LAST_ROUND`) is reported as one ordinary invocation, not double-counted by an outer wrapper;
+  verify with `cd sidecar && uv run pytest` that a tool-calling loop with two rounds reports two
+  distinct invocation ids sharing one `call_id`, and that a round forced by hitting
+  `MAX_TOOL_ROUNDS` produces exactly one more invocation, not two
+- [ ] 3.3 Instrument the non-streaming invocations too, used by decisions, approval questions, and
+  summaries (`structured_answer`/`ask_arguments`/`ask_structured`, which all route through
+  `structured_arguments`, `providers.py:134-171`). **`structured_arguments()` itself makes up to
+  two separate provider calls, not one**: a forced tool-choice `chat.with_structured_output(...,
+  method="function_calling", include_raw=True).ainvoke(turns)`, and — only if that raises an
+  exception matching `NO_FORCED_TOOL` — a fallback `chat.bind_tools([schema],
+  tool_choice="auto").ainvoke(turns)`. Instrument each `ainvoke()` individually, inside
+  `structured_arguments()`, with its own `ModelCallStarted`/`ModelCallFinished` pair and its own
+  invocation id, both sharing the caller's `call_id`; the forced attempt resolves to `failed` with
+  a normalized error code whenever it raises (whether or not that triggers the fallback); `ttft_ms`
+  left `NULL` for both (non-streaming). **This is unrelated to `model_chat.py`'s `LAST_ROUND`
+  mechanism (§3.2) — do not reuse that code path or conflate the two fallbacks.** Verify: a
+  decision/approval-question/summary call that never needs the fallback produces exactly one
+  invocation record; one that does need it produces exactly two, sharing one `call_id`, the first
+  `failed`, the second resolved on its own merits
+- [ ] 3.4 Add `first_chunk_at` to `Streamed` in `providers.py`'s `stream()`, timestamped at the
+  first chunk of `chat.astream(...)`; fix `on_llm_error` (`debug.py:179`) to classify and report a
+  failure instead of recording nothing; verify with a unit test that a forced early failure still
+  produces a finished report with a normalized `error_code`, never the raw exception text
+
+## 4. Rust-core ingestion of the new frames, and the terminal-before-all-calls-finish sweep
+   (requirements: same as §3, plus "A reply can become terminal before every one of its model
+   calls finishes", "A reply's own metrics are not derived from summing or picking the first
+   call")
+
+- [ ] 4.1 Handle `ModelCallStarted`/`ModelCallFinished` in `src-tauri/src/sidecar/runs.rs`
+  alongside the existing `RunDebug` handling, resolving `trait_id` via the same
+  `RunSpec::trait_of` path `step_started` already uses; a finish for an already-resolved
+  invocation is a no-op (`UPDATE ... WHERE id = ? AND status = 'running'`); verify with a unit
+  test that `trait_id` matches what `step_started` resolves for the same `call_id`, and that a
+  late finish after resolution changes nothing
+- [ ] 4.2 At every one of the five terminal-reply call sites in §5, sweep any still-`'running'`
+  `model_calls` row for that message to `'cancelled'` before computing `response_metrics`; verify
+  with a unit test that a reply completing/failing/cancelling while a branch's call is still
+  `'running'` leaves no row `'running'` afterward
+- [ ] 4.3 Add `recover_interrupted_model_calls`, run **before** the existing
+  `recover_interrupted` at startup, resolving any `status = 'running'` row to `failed`/
+  `interrupted`; verify with a unit test that a row left `running` across a simulated restart
+  ends up failed with no fabricated numeric values, and that `recover_interrupted`'s own
+  `response_metrics` computation (run afterward) sees a fully-resolved set
+- [ ] 4.4 Compute `response_metrics.ttft_ms` from the first non-empty `run.delta`/
+  `message.delta` received for a run, never from any single `model_calls.ttft_ms`; compute
+  `latency_ms`/`active_duration_ms` from the reply's own wall-clock span and paused time, never
+  by summing `model_calls.duration_ms`; verify with a unit test using two model calls — one with
+  no visible output before one that writes text — that `ttft_ms` reflects the second
+
+## 5. Transactional outbox, consent-at-enqueue, and identity-stamped operations (requirements:
+   "Outbox writes are atomic…", "A conversation's title change is visible to sync…", "Eligibility
+   to send is fixed when data is queued, not re-decided at send time — symmetrically for both
+   tiers", "A queued operation is owned by the telemetry identity…", "Durable evidence that a
+   conversation may have been shared…", "A conversation's owning telemetry identity is fixed for
+   its local life", "A pending remote deletion survives…")
+
+- [ ] 5.1 Add `share_metrics_generation`/`share_history_generation: u64` (both starting at `0`) to
+  `Settings`, each incremented by exactly 1 by its own IPC handler on an on-to-off transition of
+  that specific tier only (never on turning on, never redundantly); add the shared
+  `Arc<Mutex<Consent>>` — `{ share_metrics, share_history, metrics_generation, history_generation
+  }` — to `AppState`, updated in lockstep with `Settings` by the same IPC handlers, cloned into
+  `Project::new` via `projects::open`; verify a toggle-off increments exactly its own tier's
+  generation (never the other's), a redundant off-call does not double-increment, and the change
+  is visible in an already-open Project without reopening it
+- [ ] 5.2 Move `complete_reply`, `fail_locked` (covering `fail_reply` and `recover_interrupted`),
+  and a terminal-aware `cancel_reply` from `persist` onto `persist_all`, each `also` closure:
+  sweep running model calls (§4.2), insert `response_metrics`, check `conversation_identities` for
+  this conversation (if a row exists under a *different* identity than the current one, skip
+  queuing anything for this conversation entirely — § "Identity continuity"), and otherwise, for
+  each entity queued, stamp `metrics_gen_at_enqueue`/`history_gen_at_enqueue` from the shared
+  `Consent` cell's *current* generation numbers for whichever tier(s) are currently on (NULL for a
+  tier that is off) plus a `conversation_identities` row (insert-or-ignore) under the current
+  identity; extend `stop_reply`'s and `answer_approval`'s existing `persist_all` closures the same
+  way; verify with a unit test per path that the terminal event, its metrics, and its
+  outbox/identity rows are all written together (simulate a failure inside the closure and assert
+  none of them commit), and that a conversation already owned by a different identity queues
+  nothing
+- [ ] 5.3 Extend `send_message`/`system_reply` to queue a content-tier outbox entry (stamped per
+  5.2's rule) when "Share conversation history" is on; change `conversations::create`/`insert` and
+  `rename`/`set_title_if_default` to bump `sync_rev` and queue a conversation-upsert entry in the
+  same transaction; verify a title-only rename is queued and its `sync_rev` is strictly greater
+  than before
+- [ ] 5.4 Extend `delete_rows` to remove pending upserts for the deleted conversation, read the
+  single `conversation_identities` row for it (if any), and queue one delete op under its recorded
+  identity — carrying neither generation stamp, exempt from every consent check at enqueue and
+  drain time; copy every still-pending delete op, preserving its recorded owning identity and
+  operation id, into `telemetry.sqlite`'s `pending_deletes` before a whole-Project deletion removes
+  its files — reading `conversation_identities` for every conversation in the Project, not only
+  ones with an already-pending delete row; verify: a conversation deleted without ever syncing
+  produces no queued delete; a pending delete survives a simulated Project deletion even when
+  nothing was left in `sync_outbox` for it; a delete op still sends when both consent tiers are,
+  and have always been, off
+- [ ] 5.5 Implement the drainer's generation-comparison eligibility check, reading
+  `share_metrics_generation`/`share_history_generation` fresh from `Settings` at the moment each
+  batch is built (not from any per-row sweep, and not cached from an earlier read): for a
+  `response_metric`/`model_call` row, send only if `metrics_gen_at_enqueue` equals the metrics
+  tier's current generation, else discard unsent; for a `conversation`/`message` upsert, include
+  `title`/`content` only if `history_gen_at_enqueue` equals history's current generation, and send
+  the row at all if *either* stamp still equals its tier's current generation (discard unsent if
+  neither does); a `'delete'` op always sends, unconditionally; verify: a row stamped at an older
+  metrics generation than current is discarded even though metrics is on again now; a
+  `conversation`/`message` row stamped with only a (now-stale) metrics generation and a NULL
+  history stamp is discarded entirely, not sent metadata-only; the same checks for history produce
+  symmetric results
+- [ ] 5.6 Verify the generation mechanism's durability directly: write a `sync_outbox` row stamped
+  at generation N for a Project, close it (no live connection), bump the relevant `Settings`
+  generation to N+1 through a toggle off/on cycle while that Project stays closed, reopen the
+  Project and drain it; confirm the row is discarded (or sent metadata-only, as applicable) exactly
+  as if the Project had remained open throughout — this is the fix for the sweep-based approach's
+  gap on closed Projects, and needs no sweep of that Project's database at all
+
+## 6. Consent, identity, and Settings UI (requirements: "Two independent, separately-revocable
+   consent tiers", "Automatic, transparent enrollment…", "Re-registering an active identity…",
+   "A definitively lost credential self-heals…", "A revoked credential does not trigger automatic
+   re-enrollment", "Administrative revocation cannot be bypassed by the official client's own
+   consent toggle")
+
+- [ ] 6.1 Add `share_usage_metrics`/`share_conversation_history` toggles,
+  `telemetry_installation_id`, `share_metrics_generation`/`share_history_generation` (§5.1), and a
+  persisted `telemetry_admin_revoked: bool` flag to `Settings`; add IPC commands mirroring
+  `get_developer_mode`/`set_developer_mode`; verify a settings file without these fields still
+  loads
+- [ ] 6.2 Add a `telemetry_token` entry to `KEY_ACCOUNTS` (`accounts/secrets.rs`); verify save/
+  read/remove round-trips
+- [ ] 6.3 Implement the Rust-side client in a new `telemetry_sync.rs`: generate and persist the
+  token before calling `/v1/enroll`; distinguish four cases when a call fails: a temporary
+  keychain error, a network error, a definitively lost local credential (nothing in the keychain —
+  the only case that triggers automatic re-enrollment under a fresh identity), and a `409`/`revoked`
+  response to a call made with a credential that **is** still present locally — for the last case,
+  branch on the response's `reason`: `"self"` is the expected outcome of the client's own earlier
+  `POST /v1/revoke` and needs no special handling (the client already knows); `"admin"` sets the
+  persisted `telemetry_admin_revoked` flag and does **not** mint a new identity, now or on any
+  later toggle; verify all cases are handled distinctly, that `reason: "admin"` never causes a new
+  identity to be minted automatically either immediately or via a subsequent toggle while the flag
+  is set, and that a fresh identity (when one is minted) never touches the old one's already-synced
+  or still-queued data (rows stamped with the old identity are dropped, per §5.2's ownership check,
+  not re-sent under the new one)
+- [ ] 6.4 Make the consent-toggle-on IPC handler check `telemetry_admin_revoked` before attempting
+  enrollment: if set, refuse to enroll and return a distinct state the UI can show as
+  "sharing unavailable" rather than silently doing nothing or erroring generically; verify toggling
+  on while the flag is set produces this distinct state, not a silent no-op and not a fresh
+  enrollment
+- [ ] 6.5 Add the two Settings rows and a minimal sync-status line to `AboutPage.tsx` (including
+  the "sharing unavailable" state from 6.4), mirroring the existing Developer Mode row; verify in
+  the app (ask the user to run `npm run tauri dev` if not already running)
+
+## 7. Remote service scaffolding and schema (`services/telemetry/`)
+
+- [ ] 7.1 Scaffold the Neon Function project (Hono, `pg`, Zod, its own `package.json`/tests)
+  against the `mini-me-telemetry` Neon project (`blue-band-19101509`, `us-east-2`)
+- [ ] 7.2 Apply `design/remote-schema.sql` as `migrations/0001_init.sql` via the hand-written
+  migration runner — the exact statements have already been executed successfully against the
+  disposable `schema-validation-test` branch (`br-lucky-resonance-bef9nwrf`); apply against a
+  fresh test branch for this task's own verification, never the project's default branch, until
+  review clears
+
+## 8. Enrollment, rotation, consent (requirements: same as §6, plus "The server enforces the
+   consent split…")
+
+- [ ] 8.1 Implement `POST /v1/enroll` per `design/api-contract.md`: idempotent same-credential
+  retry, refuse a different credential for an active identity, and include `reason` (`"self"` or
+  `"admin"`, from `installations.revoked_reason`) in every `409`/`revoked` response; verify both
+  conflict cases, plus that a revoked identity cannot be re-enrolled under its old id and that the
+  reported `reason` matches how it was actually revoked
+- [ ] 8.2 Implement `POST /v1/rotate` with the previous-token grace window (the paired
+  `previous_token_hash`/`previous_token_expires_at` update was already validated directly against
+  Postgres); verify a client that doesn't know whether its last rotate landed can authenticate
+  with either token during the window and converges on the new one
+- [ ] 8.3 Implement `POST /v1/consent` with `expected_rev` compare-and-swap (already validated
+  directly: an update only applies when `expected_rev` matches, incrementing exactly once);
+  verify a stale update is refused and returns the current state
+- [ ] 8.4 Implement `POST /v1/revoke`, setting `revoked_at`/`revoked_reason = 'self'` (idempotent;
+  does not overwrite an existing `'admin'` reason); document the administrative revocation path
+  (the same `revoked_at` column, set directly by an access-controlled database action with
+  `revoked_reason = 'admin'` — not a new endpoint) in the service's own operational notes; verify
+  every authenticated endpoint's `401`/`409` "revoked" response reports whichever `reason` is
+  actually stored
+
+## 9. Ingestion, concurrency, deletion/retention (requirements: "Idempotent, commit-acknowledged
+   ingestion, tracked by operation id", "Concurrent operations on the same conversation are
+   serialized", "Out-of-order conversation updates are rejected", "Deleted conversations are
+   retained, then purged, with races prevented", "The server enforces both consent tiers
+   independently…", "Rate limits and quotas…", "No credential or sensitive content in logs")
+
+- [ ] 9.1 Implement `POST /v1/ingest` per `design/api-contract.md`: bearer-only identity
+  resolution, `.strict()` Zod schemas keyed by `operation_id`; collect every distinct
+  `conversation_id` the batch touches, sort them into one deterministic order, and take an
+  advisory-xact-lock for each in that order before any read/write (the lock call itself was
+  already validated directly against Postgres) — this ordering is what actually prevents a
+  deadlock between two concurrent batches sharing conversations in different orders, not merely
+  "ordering within one batch"; apply writes in dependency order, `conversations` before `messages`
+  before `response_metrics`/`model_calls`; server-side consent enforcement, symmetric across both
+  tiers (drop `title`/`content` when `share_history` is off, drop entire
+  `response_metrics`/`model_calls` entries when `share_metrics` is off — report both as `skipped`,
+  not errors); one transaction per batch, idempotent upserts, `sync_rev`-guarded conversation
+  updates, acknowledgement by `operation_id` only after commit; verify idempotency (resend yields
+  one row), the `sync_rev` ordering guard, that a disallowed field/entry is dropped-and-skipped
+  without failing the rest of the batch, that two concurrent requests touching the same
+  conversation (one upsert, one delete) cannot interleave past each other, and that two concurrent
+  batches sharing two conversations in opposite orders do not deadlock
+- [ ] 9.2 Implement delete handling as a **soft** delete inside the ingest transaction: insert the
+  tombstone (idempotent) and, only if not already deleted, set `deleted_at`/`purge_after` —
+  **never** issue `DELETE FROM conversations` here (that statement belongs only to §9.3); verify
+  that immediately afterward the conversation and its dependents are still physically present
+  (`count = 1` each, as already shown live in design.md's Validation) while an ordinary
+  `deleted_at IS NULL`-filtered query finds none of them, and that duplicate delete requests never
+  extend `purge_after`
+- [ ] 9.3 Implement the hourly purge trigger (its `DELETE FROM conversations WHERE deleted_at IS
+  NOT NULL AND purge_after <= now()` is the **only** place a hard delete happens during normal
+  operation — cascading dependent-row removal via `ON DELETE CASCADE` was already validated
+  directly for this exact statement shape) and the administrative immediate-erasure path (an
+  access-controlled operation, not a public endpoint); verify a past-retention conversation is
+  fully purged, cascading correctly, leaving only its tombstone, and that a late upsert attempt
+  against it is rejected both right after the soft-delete and after this purge has run
+- [ ] 9.4 Implement the Postgres-backed rate limiter (per-installation, per-IP, and the global
+  aggregate counter keyed by the all-zeros sentinel installation id) and its hourly expiry sweep;
+  verify an over-limit request is refused without partial effect
+- [ ] 9.5 Implement the Rust-side drainer: batch by entity type from both `sync_outbox` and
+  `pending_deletes`, resolve local content applying the generation-comparison eligibility check
+  (§5.5), send, remove local rows only for `operation_id`s present in `applied` or `skipped`; on a
+  `422`, retry the same operations individually (batch
+  size one) rather than resending the identical batch, and log-and-exclude (not infinite-retry)
+  any operation that still `422`s alone; on a network error, timeout, or `429` (respecting any
+  `Retry-After`), leave rows queued for the next natural drain tick; verify a network error leaves
+  rows queued and a later retry succeeds, and that a permanently-malformed single operation does
+  not block the rest of the queue from draining
+- [ ] 9.6 Verify logging never includes a bearer token, full request bodies, or raw database
+  error detail, across a success, a validation failure, and a rate-limit rejection
+
+## 10. End-to-end verification
+
+A dedicated pass, run only once the sections above are implemented and only against a fresh test
+branch/database distinct from both `main` and the already-used `schema-validation-test` branch
+(which held only synthetic schema-level fixtures, not application traffic) — never with real user
+conversation content.
+
+- [ ] 10.1 Set up: a separate Neon branch (or a wholly separate throwaway project), and a local
+  build with both consent toggles reachable; use synthetic, clearly-fake conversation content
+  throughout, never real user data
+- [ ] 10.2 Real Mini-Me run, real provider: send a message to a Mini-Me whose Workflow makes more
+  than one model call under one `call_id`, including at least one non-streaming decision/
+  summary call; inspect `project.sqlite` directly and confirm distinct invocation ids sharing the
+  `call_id`, a `model_calls` row for the non-streaming call with `ttft_ms` NULL, and a
+  `response_metrics` row whose `ttft_ms` matches the call that actually produced visible text. If
+  reachable with an available model/provider, also force the forced-tool-choice fallback in
+  `structured_arguments()` (§3.3) and confirm it records as two invocations under one `call_id`,
+  the first `failed`
+- [ ] 10.3 A Workflow hand-off between two Mini-Mes in one reply: confirm each Mini-Me's calls
+  are attributed to the right `trait_id`
+- [ ] 10.4 Pause and resume (an approval component): confirm `active_duration_ms` excludes the
+  paused span while `latency_ms` includes it
+- [ ] 10.5 Cancel a reply with a model call still in progress on another branch: confirm that
+  call's record reaches `cancelled`, not left `running`, and that `response_metrics` reflects it
+- [ ] 10.6 Offline recovery: kill the app mid-call (after a `ModelCallStarted` report, before
+  `ModelCallFinished`); reopen it; confirm the row resolves to failed/interrupted with no
+  fabricated values, confirm this happens before `recover_interrupted`'s own message-level sweep,
+  and confirm a message left `Streaming` is recovered the same way `recover_interrupted` already
+  does today
+- [ ] 10.7 Consent changes mid-flight, symmetrically for both tiers: queue a conversation/message
+  row while "Share conversation history" is off (metrics-only), turn history on, let it drain —
+  confirm it sends without content (enqueue-time generation stamp, not current state, decided
+  that); separately, queue a `model_calls` entry while metrics is on, turn metrics off then back
+  on before it drains — confirm it is discarded unsent, symmetric with the history case; queue one
+  while history is on, turn history off then back on before it drains — confirm it still sends
+  without content (the off/on cycle invalidated it, permanently, for that row); confirm nothing
+  already synced under either tier is ever backfilled
+- [ ] 10.7b Closed-Project durability: queue operations in a Project, close it, toggle a consent
+  tier off and back on while it stays closed, reopen and drain it; confirm invalidation applied
+  exactly as if the Project had stayed open — no sweep of that Project's database was needed or
+  possible while it was closed
+- [ ] 10.8 Duplicate delivery: resend an already-acknowledged batch; confirm no duplicate rows
+  in the test database
+- [ ] 10.9 Concurrent deletion: delete a conversation locally while a batch containing an upsert
+  for it is in flight from a genuinely separate concurrent request; confirm the remote result is
+  deleted, not updated, and that the advisory lock actually serialized the two
+- [ ] 10.10 Deadlock avoidance: construct two genuinely concurrent ingest requests that each touch
+  the same two conversations in opposite orders; confirm neither blocks on the other indefinitely
+- [ ] 10.11 Lost-credential recovery with pending operations: queue some operations for an
+  existing conversation, simulate a *lost* keychain credential, let the app re-enroll
+  automatically under a fresh identity; confirm the old-identity-stamped operations are dropped
+  (never sent under the new identity), that the same old conversation does not resume syncing
+  under the new identity (its sync simply stops), and that a brand-new conversation created after
+  re-enrollment syncs correctly under the new one
+- [ ] 10.12 Revoked vs. lost, and self vs. administrative: with the credential still present in
+  the keychain, have the server respond `409`/`revoked, reason: "self"` (simulating the client's
+  own earlier `/v1/revoke`) to an authenticated call; confirm toggling consent off and back on
+  mints a fresh identity and resumes sharing normally. Separately, have it respond `409`/`revoked,
+  reason: "admin"`; confirm the app does **not** automatically register a new identity, that
+  toggling consent off and back on in the official client **still does not** enroll a fresh
+  identity (the administrative revocation is not bypassed this way), that a distinct
+  "sharing unavailable" state is shown instead of a silent no-op, and that this held even across
+  a simulated app restart
+- [ ] 10.13 Whole-Project deletion: share data for a conversation, let it fully sync and
+  acknowledge (nothing left pending), then delete the whole Project; confirm a delete instruction
+  is still generated from `conversation_identities` and eventually reaches the server
+- [ ] 10.14 Soft-delete-then-purge, through the real app: delete a conversation that was shared,
+  confirm (via direct inspection) its dependent rows are still physically present immediately
+  afterward while the app/any ordinary query shows it as gone; shorten the test branch's retention
+  window via configuration, let it elapse, confirm the scheduled purge removes its data and leaves
+  only the tombstone, and that a subsequent upsert attempt for it is rejected both before and
+  after that purge
+- [ ] 10.15 Permanent vs. transient ingest failures: send a deliberately malformed operation
+  alongside valid ones in one batch; confirm the valid ones are not blocked forever by the
+  malformed one once the drainer retries individually, and that the malformed one is logged and
+  excluded rather than retried indefinitely; separately, confirm a simulated network error leaves
+  everything queued and a later retry succeeds
+- [ ] 10.16 Inspect both databases directly (`sqlite3`/`node:sqlite` against
+  `project.sqlite`/`telemetry.sqlite`; `psql`/the Neon console against the test branch) at each
+  step above, rather than only trusting application-level success responses
+
+## Workflow follow-up
+
+- **Gate: this proposal, `design.md`, and the schema/API contract in `design/` must be reviewed
+  and approved by CIP's legal or privacy office before any task above is picked up** — the
+  two-tier consent model, message-content sharing specifically, the 30-day retention default,
+  and the administrative privacy-request process are policy decisions, not engineering ones, and
+  the issue's own acceptance criteria require this review explicitly. See design.md's "Pending
+  institutional policy" for the exact list of what still needs sign-off.
+- The disposable Neon branch used for schema validation (`schema-validation-test`,
+  `br-lucky-resonance-bef9nwrf`) holds only synthetic fixture data and can be deleted whenever
+  asked; it was left in place rather than deleted automatically since deletion is a destructive
+  action requiring direct instruction.
+- Add this change to the Roadmap (`docs/roadmap.md`) once the review above has happened and
+  implementation is about to start.
+- Add a CHANGELOG entry once shipped (new Settings toggles are user-visible).
+- Archive the change with `/opsx:archive`, syncing both the `usage-data` and `trait-execution`
+  spec deltas, then open the pull request into `dev`, closing #160 (or the follow-up issue it is
+  split into, if legal/privacy review changes scope).
