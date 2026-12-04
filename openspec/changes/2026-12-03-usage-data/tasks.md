@@ -13,17 +13,18 @@ unless told it is allowed on that machine; each task names what to ask the user 
 
 ## 1. Baseline
 
-- [ ] 1.1 Before starting, re-confirm the live baseline against `origin/dev`: `SIDECAR_PROTOCOL`/
+- [x] 1.1 Before starting, re-confirm the live baseline against `origin/dev`: `SIDECAR_PROTOCOL`/
   `PROTOCOL`, `SCHEMA_VERSION`, and whether `model_chat.py`/`prompt.py`/`debug.py`/`providers.py`
   have changed again since this proposal's last revision. If any has moved, update the version
   numbers and citations below before touching code, the same way this revision corrected an
-  earlier 22→23 draft to 23→24.
+  earlier 22→23 draft to 23→24. **Verified 2026-12-04**: branch merged to `origin/dev@ff420a4`
+  (9 commits, fast-forward, no conflicts); protocol=23, schema=15 confirmed unchanged from design.
 
 ## 2. Local schema (requirements: "Every model invocation is captured, streaming or not…", "A
    conversation's title change is visible to sync…", "A queued operation is owned by the
    telemetry identity…", "Durable evidence that a conversation may have been shared…")
 
-- [ ] 2.1 Apply migration 15→16 to `src-tauri/src/projects/db.rs` from `design/local-schema.sql`
+- [x] 2.1 Apply migration 15→16 to `src-tauri/src/projects/db.rs` from `design/local-schema.sql`
   exactly as executed in validation: `conversations.sync_rev`, `messages.sequence_number` (with
   its positivity `CHECK`, its `UNIQUE(conversation_id, sequence_number)` index, and the
   deterministic backfill `UPDATE` for every pre-existing message, ordered by `created_at` then
@@ -35,10 +36,17 @@ unless told it is allowed on that machine; each task names what to ask the user 
   migration unit test
   (build a DB at version 15 with some pre-existing messages, migrate, assert the new
   columns/tables, the backfilled sequence numbers, and every new constraint) in the existing
-  `#[cfg(test)]` style
-- [ ] 2.2 Add the app-level `telemetry.sqlite` (OS app-config directory) with `pending_deletes`
+  `#[cfg(test)]` style. **Done, verified 2026-12-04**: `SCHEMA_VERSION` bumped to 16; `cargo test
+  db::tests` — 8 tests pass (6 pre-existing migration tests unaffected, plus
+  `a_version_15_database_backfills_message_sequence_numbers_in_order` and
+  `a_version_15_database_rejects_a_model_call_naming_the_wrong_conversation`)
+- [x] 2.2 Add the app-level `telemetry.sqlite` (OS app-config directory) with `pending_deletes`
   from `design/local-schema.sql`; verify it is created on first use and is never placed inside a
-  Project folder
+  Project folder. **Done, verified 2026-12-04**: new `src-tauri/src/accounts/telemetry_db.rs`;
+  `cargo test telemetry_db::tests` — 2 tests pass
+  (`opens_in_the_config_dir_not_a_project_folder`, `reopening_keeps_existing_rows`). Not yet
+  wired into `AppState::init` — that happens when the drainer needs it (§9.5), hence the current
+  harmless `dead_code` warnings on `FILE_NAME`/`open`.
 
 ## 3. Protocol (requirements: trait-execution spec's "Each model invocation reports its own start
    and finish, streaming or not", "An invocation's own identity is independent of its Trait

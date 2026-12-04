@@ -6,7 +6,7 @@ use rusqlite::{Connection, OpenFlags};
 
 use crate::error::{AppError, AppResult};
 
-pub const SCHEMA_VERSION: i32 = 15;
+pub const SCHEMA_VERSION: i32 = 16;
 
 /// Ordered migrations; entry `i` upgrades the schema from version `i` to `i + 1`.
 const MIGRATIONS: &[&str] = &[r#"
@@ -226,6 +226,125 @@ ALTER TABLE comment_threads DROP COLUMN opened_from;
     r#"
 ALTER TABLE message_steps ADD COLUMN show_results INTEGER NOT NULL DEFAULT 0;
 "#,
+    r#"
+-- A conversation's sync revision, bumped on anything usage-data sync cares about. A title
+-- change updates the row directly, without an event, so `last_seq` alone would miss it.
+ALTER TABLE conversations ADD COLUMN sync_rev INTEGER NOT NULL DEFAULT 0;
+
+-- A message's position within its conversation, independent of the event log's own `seq`
+-- (which numbers every event, not only message creation). Backfilled below for every message
+-- that predates this column, ordered by `created_at` then `id`; this is local numbering only,
+-- queued for sync by nothing.
+ALTER TABLE messages ADD COLUMN sequence_number INTEGER
+    CHECK (sequence_number IS NULL OR sequence_number > 0);
+CREATE UNIQUE INDEX messages_conversation_sequence ON messages(conversation_id, sequence_number);
+UPDATE messages SET sequence_number = (
+    SELECT COUNT(*) FROM messages m2
+    WHERE m2.conversation_id = messages.conversation_id
+      AND (m2.created_at < messages.created_at
+           OR (m2.created_at = messages.created_at AND m2.id <= messages.id))
+) WHERE sequence_number IS NULL;
+
+-- Lets `model_calls`/`response_metrics` declare a composite foreign key through this pair, so
+-- their own `conversation_id` can never drift from the message's real one.
+CREATE UNIQUE INDEX messages_id_conversation_id ON messages(id, conversation_id);
+
+-- One row per model invocation, success or failure, captured independent of Developer Mode.
+-- Written twice: 'running' when it starts, every outcome column still null, and again with a
+-- terminal status once it resolves. A row still 'running' after a restart means the sidecar or
+-- the app stopped mid-call; `recover_interrupted_model_calls` sweeps these to 'failed'. Never
+-- holds the model's input messages, system prompts, tool call arguments/results, retrieved
+-- context, file attachments, credentials, or a raw provider error body -- only a normalized
+-- `error_code`.
+CREATE TABLE model_calls (
+    id              TEXT NOT NULL PRIMARY KEY,
+    conversation_id TEXT NOT NULL,
+    message_id      TEXT NOT NULL REFERENCES messages(id),
+    call_id         TEXT NOT NULL,
+    run_id          TEXT NOT NULL,
+    step_id         TEXT,
+    trait_id        TEXT,
+    provider        TEXT NOT NULL,
+    model           TEXT NOT NULL,
+    status          TEXT NOT NULL CHECK (status IN ('running', 'success', 'failed', 'cancelled')),
+    error_code      TEXT,
+    tokens_in       INTEGER CHECK (tokens_in IS NULL OR tokens_in >= 0),
+    tokens_out      INTEGER CHECK (tokens_out IS NULL OR tokens_out >= 0),
+    duration_ms     INTEGER CHECK (duration_ms IS NULL OR duration_ms >= 0),
+    ttft_ms         INTEGER
+        CHECK (ttft_ms IS NULL OR (ttft_ms >= 0 AND duration_ms IS NOT NULL AND ttft_ms <= duration_ms)),
+    cost_usd        NUMERIC CHECK (cost_usd IS NULL OR cost_usd >= 0),
+    cost_source     TEXT CHECK (cost_source IS NULL OR cost_source IN ('reported', 'estimated')),
+    started_at      INTEGER NOT NULL,
+    completed_at    INTEGER,
+    -- A running call has no outcome field set at all yet; a terminal call always has one.
+    CHECK (
+        (status = 'running' AND completed_at IS NULL AND error_code IS NULL AND tokens_in IS NULL
+            AND tokens_out IS NULL AND duration_ms IS NULL AND ttft_ms IS NULL
+            AND cost_usd IS NULL AND cost_source IS NULL)
+        OR (status != 'running' AND completed_at IS NOT NULL)
+    ),
+    CHECK (completed_at IS NULL OR completed_at >= started_at),
+    CHECK ((cost_usd IS NULL) = (cost_source IS NULL)),
+    FOREIGN KEY (message_id, conversation_id) REFERENCES messages(id, conversation_id)
+);
+CREATE INDEX model_calls_by_message ON model_calls(message_id);
+CREATE INDEX model_calls_by_conversation ON model_calls(conversation_id);
+CREATE INDEX model_calls_running ON model_calls(status) WHERE status = 'running';
+
+-- One row per terminal reply. No status, token, cost or call-count column: each would only be
+-- a copy of the message's own status or a SUM/COUNT over `model_calls`, read fresh instead.
+-- `error_code` stays its own fact -- a reply can fail for a reason no single model call carries.
+CREATE TABLE response_metrics (
+    message_id         TEXT NOT NULL PRIMARY KEY REFERENCES messages(id),
+    conversation_id    TEXT NOT NULL,
+    latency_ms         INTEGER NOT NULL CHECK (latency_ms >= 0),
+    active_duration_ms INTEGER NOT NULL
+        CHECK (active_duration_ms >= 0 AND active_duration_ms <= latency_ms),
+    ttft_ms            INTEGER CHECK (ttft_ms IS NULL OR (ttft_ms >= 0 AND ttft_ms <= latency_ms)),
+    error_code         TEXT,
+    completed_at       INTEGER NOT NULL,
+    FOREIGN KEY (message_id, conversation_id) REFERENCES messages(id, conversation_id)
+);
+CREATE INDEX response_metrics_by_conversation ON response_metrics(conversation_id);
+
+-- The one telemetry identity a conversation ever syncs under, for its whole local life --
+-- recorded before the first thing belonging to it is ever queued, and kept even after every
+-- queued row for it has drained (so a later deletion can still tell whether a remote delete is
+-- owed). `conversation_id` alone is the primary key: a second, different identity is never
+-- recorded for a conversation that already has one -- if its original identity is later lost,
+-- nothing further is queued for it under a new one; it simply stops syncing.
+CREATE TABLE conversation_identities (
+    conversation_id           TEXT NOT NULL PRIMARY KEY REFERENCES conversations(id),
+    telemetry_installation_id TEXT NOT NULL,
+    first_queued_at           INTEGER NOT NULL
+);
+
+-- A local durable queue of pointers ready to sync, drained in `queued_at, id` order -- never a
+-- copy of the entity's content. `metrics_gen_at_enqueue`/`history_gen_at_enqueue` each hold the
+-- matching Settings consent generation at the moment this row was queued, or null if that tier
+-- did not authorize it; a stamped generation older than the tier's current one means that tier
+-- was turned off since, invalidating this row for that tier permanently, no matter how many
+-- times it is turned back on afterward. A `'delete'` op carries neither stamp and is never
+-- gated by consent, at enqueue or at drain time.
+CREATE TABLE sync_outbox (
+    id                         TEXT NOT NULL PRIMARY KEY,
+    telemetry_installation_id  TEXT NOT NULL,
+    entity_type                TEXT NOT NULL CHECK (entity_type IN
+                                    ('conversation', 'message', 'response_metric', 'model_call')),
+    entity_id                  TEXT NOT NULL,
+    op                         TEXT NOT NULL CHECK (op IN ('upsert', 'delete')) DEFAULT 'upsert',
+    metrics_gen_at_enqueue     INTEGER,
+    history_gen_at_enqueue     INTEGER,
+    queued_at                  INTEGER NOT NULL,
+    CHECK (op = 'upsert' OR (op = 'delete' AND entity_type = 'conversation')),
+    CHECK (op = 'delete' OR metrics_gen_at_enqueue IS NOT NULL OR history_gen_at_enqueue IS NOT NULL),
+    CHECK (entity_type NOT IN ('response_metric', 'model_call')
+        OR (metrics_gen_at_enqueue IS NOT NULL AND history_gen_at_enqueue IS NULL))
+);
+CREATE INDEX sync_outbox_order ON sync_outbox(queued_at, id);
+CREATE INDEX sync_outbox_by_identity ON sync_outbox(telemetry_installation_id);
+"#,
 ];
 
 fn user_version(conn: &Connection) -> AppResult<i32> {
@@ -407,6 +526,50 @@ mod tests {
         let count: i64 =
             conn.query_row("SELECT count(*) FROM suggestions", [], |row| row.get(0)).unwrap();
         assert_eq!(count, 0);
+    }
+
+    #[test]
+    fn a_version_15_database_backfills_message_sequence_numbers_in_order() {
+        let (_dir, path) = at_version(
+            15,
+            "INSERT INTO conversations (id, title, created_at, last_activity_at) \
+             VALUES ('c', 'Trial', 1, 1); \
+             INSERT INTO messages (id, conversation_id, author_kind, author_id, content, \
+             status, attachments, text_components, created_at) VALUES \
+             ('m1', 'c', 'user', 'u', 'first', 'complete', '[]', '[]', 100), \
+             ('m2', 'c', 'mini_me', 'x', 'third', 'complete', '[]', '[]', 300), \
+             ('m3', 'c', 'user', 'u', 'second', 'complete', '[]', '[]', 200);",
+        );
+        let conn = open(&path).unwrap();
+        let seq = |id: &str| -> i64 {
+            conn.query_row("SELECT sequence_number FROM messages WHERE id = ?1", [id], |row| {
+                row.get(0)
+            })
+            .unwrap()
+        };
+        assert_eq!((seq("m1"), seq("m3"), seq("m2")), (1, 2, 3));
+    }
+
+    #[test]
+    fn a_version_15_database_rejects_a_model_call_naming_the_wrong_conversation() {
+        let (_dir, path) = at_version(
+            15,
+            "INSERT INTO conversations (id, title, created_at, last_activity_at) \
+             VALUES ('a', 'A', 1, 1), ('b', 'B', 1, 1); \
+             INSERT INTO messages (id, conversation_id, author_kind, author_id, content, \
+             status, attachments, text_components, created_at) \
+             VALUES ('m', 'a', 'user', 'u', 'hi', 'complete', '[]', '[]', 1);",
+        );
+        let conn = open(&path).unwrap();
+        let err = conn
+            .execute_batch(
+                "INSERT INTO model_calls \
+                 (id, conversation_id, message_id, call_id, run_id, provider, model, status, \
+                 started_at, completed_at) \
+                 VALUES ('mc', 'b', 'm', 'call', 'run', 'anthropic', 'x', 'success', 1, 2);",
+            )
+            .unwrap_err();
+        assert!(err.to_string().contains("FOREIGN KEY"));
     }
 
     #[test]
