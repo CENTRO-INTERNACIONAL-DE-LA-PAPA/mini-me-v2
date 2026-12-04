@@ -25,6 +25,7 @@ dist-ssr
 # Sidecar
 sidecar/.venv
 sidecar/build/
+sidecar/evals/results/
 __pycache__/
 src-tauri/resources/
 
