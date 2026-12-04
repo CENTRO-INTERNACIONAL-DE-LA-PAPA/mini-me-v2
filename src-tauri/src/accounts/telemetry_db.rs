@@ -1,0 +1,68 @@
+//! `telemetry.sqlite`: durable remote-delete instructions for conversations whose Project was
+//! deleted before they could sync. Lives in the OS app-config directory next to `settings.json`
+//! -- outside every Project folder -- so deleting a Project can never take a pending delete down
+//! with it (openspec/changes/2026-12-03-usage-data design.md, "Deletion durability").
+
+use std::path::Path;
+
+use rusqlite::Connection;
+
+use crate::error::AppResult;
+
+pub const FILE_NAME: &str = "telemetry.sqlite";
+
+/// Opens (creating if needed) the telemetry database in `config_dir`.
+pub fn open(config_dir: &Path) -> AppResult<Connection> {
+    let conn = Connection::open(config_dir.join(FILE_NAME))?;
+    conn.query_row("PRAGMA journal_mode = WAL", [], |_| Ok(()))?;
+    conn.execute_batch(
+        "CREATE TABLE IF NOT EXISTS pending_deletes (
+            id                         TEXT NOT NULL PRIMARY KEY,
+            telemetry_installation_id  TEXT NOT NULL,
+            conversation_id            TEXT NOT NULL,
+            queued_at                  INTEGER NOT NULL
+        );
+        CREATE INDEX IF NOT EXISTS pending_deletes_order ON pending_deletes(queued_at, id);
+        CREATE INDEX IF NOT EXISTS pending_deletes_by_identity
+            ON pending_deletes(telemetry_installation_id);",
+    )?;
+    Ok(conn)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn opens_in_the_config_dir_not_a_project_folder() {
+        let dir = tempfile::tempdir().unwrap();
+        let conn = open(dir.path()).unwrap();
+        assert!(dir.path().join(FILE_NAME).is_file());
+        conn.execute(
+            "INSERT INTO pending_deletes (id, telemetry_installation_id, conversation_id, queued_at) \
+             VALUES ('op1', 'tid1', 'conv1', 1000)",
+            [],
+        )
+        .unwrap();
+        let count: i64 =
+            conn.query_row("SELECT count(*) FROM pending_deletes", [], |row| row.get(0)).unwrap();
+        assert_eq!(count, 1);
+    }
+
+    #[test]
+    fn reopening_keeps_existing_rows() {
+        let dir = tempfile::tempdir().unwrap();
+        open(dir.path())
+            .unwrap()
+            .execute(
+                "INSERT INTO pending_deletes (id, telemetry_installation_id, conversation_id, queued_at) \
+                 VALUES ('op1', 'tid1', 'conv1', 1000)",
+                [],
+            )
+            .unwrap();
+        let conn = open(dir.path()).unwrap();
+        let count: i64 =
+            conn.query_row("SELECT count(*) FROM pending_deletes", [], |row| row.get(0)).unwrap();
+        assert_eq!(count, 1);
+    }
+}
