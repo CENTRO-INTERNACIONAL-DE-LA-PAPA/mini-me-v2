@@ -23,11 +23,11 @@
 -- Redundancy: `model_calls`/`response_metrics` keep a denormalized `conversation_id` (useful for
 -- indexed per-conversation queries without a join through `messages`), but its consistency is
 -- enforced, not assumed -- a second composite foreign key ties it to the same message's actual
--- conversation (see `messages_id_conversation_uniq` below), so it can never drift. Nothing is
--- kept that is a pure, always-safe-to-recompute aggregate: `response_metrics` carries no
--- `status`, token, cost, or call-count columns, since each is a plain read (a join to `messages`,
--- or a `SUM`/`COUNT` over `model_calls`) rather than a second copy that could disagree with its
--- source.
+-- conversation (the `UNIQUE (installation_id, id, conversation_id)` constraint on `messages`
+-- below), so it can never drift. Nothing is kept that is a pure, always-safe-to-recompute
+-- aggregate: `response_metrics` carries no `status`, token, cost, or call-count columns, since
+-- each is a plain read (a join to `messages`, or a `SUM`/`COUNT` over `model_calls`) rather than
+-- a second copy that could disagree with its source.
 
 CREATE TABLE schema_migrations (
     version    TEXT PRIMARY KEY,

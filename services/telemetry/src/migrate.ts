@@ -2,6 +2,7 @@ import { readdir, readFile } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import type { ClientBase } from "pg";
+import { sqlState } from "./pg-errors.ts";
 
 const MIGRATIONS_DIR = fileURLToPath(new URL("../migrations", import.meta.url));
 
@@ -46,7 +47,9 @@ async function applyMigration(client: ClientBase, migration: Migration): Promise
     await client.query("COMMIT");
   } catch (error) {
     await client.query("ROLLBACK");
-    throw new Error(`Migration ${migration.version} failed`, { cause: error });
+    // Only the version and the SQLSTATE escape: the driver's own error quotes the statement and
+    // the values that failed, and this runner's output is a log like any other.
+    throw new Error(`Migration ${migration.version} failed (SQLSTATE ${sqlState(error) ?? "unknown"})`);
   }
 }
 

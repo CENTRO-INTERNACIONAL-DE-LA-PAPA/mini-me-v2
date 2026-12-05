@@ -277,24 +277,40 @@ unless told it is allowed on that machine; each task names what to ask the user 
 ## 8. Enrollment, rotation, consent (requirements: same as §6, plus "The server enforces the
    consent split…")
 
-- [ ] 8.1 Implement `POST /v1/enroll` per `design/api-contract.md`: idempotent same-credential
+- [x] 8.1 Implement `POST /v1/enroll` per `design/api-contract.md`: idempotent same-credential
   retry, refuse a different credential for an active identity, and include `reason` (`"self"` or
   `"admin"`, from `installations.revoked_reason`) in every `409`/`revoked` response; verify both
   conflict cases, plus that a revoked identity cannot be re-enrolled under its old id and that the
-  reported `reason` matches how it was actually revoked
-- [ ] 8.2 Implement `POST /v1/rotate` with the previous-token grace window (the paired
+  reported `reason` matches how it was actually revoked **Done, verified 2026-12-04**:
+  `services/telemetry/src/routes/identity.ts`; `cd services/telemetry && npm test` — 9 tests pass
+  against a Dockerised Postgres 17, including
+  `re-enrolling repeats the first credential or is refused, and never replaces it` and
+  `a revoked identity cannot be re-enrolled under its old id, and the refusal says how it was
+  revoked`; `npx tsc --noEmit` clean
+- [x] 8.2 Implement `POST /v1/rotate` with the previous-token grace window (the paired
   `previous_token_hash`/`previous_token_expires_at` update was already validated directly against
   Postgres); verify a client that doesn't know whether its last rotate landed can authenticate
-  with either token during the window and converges on the new one
-- [ ] 8.3 Implement `POST /v1/consent` with `expected_rev` compare-and-swap (already validated
+  with either token during the window and converges on the new one **Done, verified 2026-12-04**:
+  `cd services/telemetry && npm test` —
+  `either token authenticates during the rotation grace window, and only the new one after it`
+  passes, as do the two credential-collision guards it needed
+  (`a hash held as one installation's superseded token resolves to the installation holding it
+  now`, `rotating into a credential another installation holds is refused, not a server error`)
+- [x] 8.3 Implement `POST /v1/consent` with `expected_rev` compare-and-swap (already validated
   directly: an update only applies when `expected_rev` matches, incrementing exactly once);
-  verify a stale update is refused and returns the current state
-- [ ] 8.4 Implement `POST /v1/revoke`, setting `revoked_at`/`revoked_reason = 'self'` (idempotent;
+  verify a stale update is refused and returns the current state **Done, verified 2026-12-04**:
+  `cd services/telemetry && npm test` —
+  `a stale consent revision is refused and answered with the state that stands` passes
+- [x] 8.4 Implement `POST /v1/revoke`, setting `revoked_at`/`revoked_reason = 'self'` (idempotent;
   does not overwrite an existing `'admin'` reason); document the administrative revocation path
   (the same `revoked_at` column, set directly by an access-controlled database action with
   `revoked_reason = 'admin'` — not a new endpoint) in the service's own operational notes; verify
   every authenticated endpoint's `401`/`409` "revoked" response reports whichever `reason` is
-  actually stored
+  actually stored **Done, verified 2026-12-04**: endpoint in
+  `services/telemetry/src/routes/identity.ts`, administrative path in
+  `services/telemetry/README.md`; `cd services/telemetry && npm test` —
+  `self-revocation is idempotent and never replaces an administrative revocation` and
+  `an authenticated call from a revoked installation reports the reason that is stored` pass
 
 ## 9. Ingestion, concurrency, deletion/retention (requirements: "Idempotent, commit-acknowledged
    ingestion, tracked by operation id", "Concurrent operations on the same conversation are
