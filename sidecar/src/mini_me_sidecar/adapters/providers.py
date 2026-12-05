@@ -112,6 +112,11 @@ async def reported_stream(
     except TraitError as error:
         ctx.model_call_finished(invocation_id, began, status="failed", error_code=error.code)
         raise
+    except asyncio.CancelledError:
+        # Cancelling the task is not an Exception, so this path needs its own report: it is how a
+        # run that outlives the cancellation grace period leaves a provider call.
+        ctx.model_call_finished(invocation_id, began, status="cancelled")
+        raise
     except Exception as error:
         ctx.model_call_finished(
             invocation_id, began, status="failed", error_code=classify_error(error)
@@ -194,6 +199,9 @@ async def _invoked(
     invocation_id, began = ctx.model_call_started(model)
     try:
         reply = _answered(await runnable.ainvoke(turns))
+    except asyncio.CancelledError:
+        ctx.model_call_finished(invocation_id, began, status="cancelled")
+        raise
     except Exception as error:
         ctx.model_call_finished(
             invocation_id, began, status="failed", error_code=classify_error(error)

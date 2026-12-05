@@ -179,7 +179,7 @@ class CallContext:
     def model_call_started(self, model: Model) -> tuple[str, float]:
         """Always returns an invocation id and start time, so the caller can time and finish
         the call unconditionally; only sends a frame when this run's metrics sharing is on."""
-        invocation_id = str(uuid.uuid4())
+        invocation_id = str(uuid.uuid7())
         began = time.monotonic()
         if self.metrics:
             self._link.send(
