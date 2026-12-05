@@ -44,6 +44,17 @@ own id, a UUID derived from its source address, and the all-zeros sentinel the s
 the aggregate across every installation. The window length is part of the counter's key, so a
 daily and a per-minute window never share a row when their boundaries coincide at midnight.
 
+A source address is the **last** `X-Forwarded-For` entry — the one the proxy in front of the
+function appends, being the peer it accepted the connection from. Every entry to its left is
+caller-supplied and may be invented, so counting the leftmost would let one source spread itself
+over as many counters as it likes. Putting a second trusted hop in front of that proxy would mean
+counting one entry further left.
+
+`/v1/enroll` carries no credential, so its per-installation scope is the id the request claims,
+counted by the handler once the body is read rather than by the middleware in front of it. It
+bounds one installation's enrollment retries however many addresses they arrive from; a caller
+inventing a fresh id per request is bounded by the address and aggregate scopes instead.
+
 Per-IP allowances are deliberately far above per-installation ones. A research institute puts
 every machine on its campus behind one address, so a per-IP limit tight enough to bound one
 abusive client would lock out a whole site; it bounds a single source, and the aggregate scope is
@@ -88,21 +99,27 @@ its 30-day window) or already-purged-but-tombstoned data ahead of schedule, for 
 request, is a manual, access-controlled operation against the database. See the change's
 `design.md` ("Deletion and retention") for what the ordinary, scheduled path does instead.
 
-It is the purge's own statement, run early, against one conversation — in one transaction, with
-the tombstone written first:
+It is the purge's own statement, run early, against one conversation — in one transaction, taking
+the same advisory lock every ingest transaction takes for that conversation, with the tombstone
+written first:
 
 ```sql
 BEGIN;
+SELECT pg_advisory_xact_lock(hashtextextended(lower($1::text) || ':' || lower($2::text), 0));
 INSERT INTO deleted_conversations (installation_id, conversation_id) VALUES ($1, $2)
   ON CONFLICT (installation_id, conversation_id) DO NOTHING;
 DELETE FROM conversations WHERE installation_id = $1 AND id = $2;
 COMMIT;
 ```
 
-For every conversation of one identity, the same pair over the whole installation:
+For every conversation of one identity, the same three over the whole installation — one lock per
+conversation, in the ascending `id` order ingest also locks in, so the two can never deadlock:
 
 ```sql
 BEGIN;
+SELECT pg_advisory_xact_lock(hashtextextended(lower($1::text) || ':' || c.id::text, 0))
+  FROM (SELECT id FROM conversations WHERE installation_id = $1
+         ORDER BY id::text COLLATE "C") AS c;
 INSERT INTO deleted_conversations (installation_id, conversation_id)
   SELECT installation_id, id FROM conversations WHERE installation_id = $1
   ON CONFLICT (installation_id, conversation_id) DO NOTHING;
@@ -110,9 +127,15 @@ DELETE FROM conversations WHERE installation_id = $1;
 COMMIT;
 ```
 
-The tombstone is what makes the erasure hold: without it, the next ingest batch still carrying the
-conversation would simply store it again. It is never deleted — that is why it carries no foreign
-key to `conversations` and survives the cascade.
+The lock is what makes the erasure safe against a batch arriving as it runs: without it, an ingest
+transaction that read `deleted_conversations` just before the erasure committed would write the
+conversation back just after. A UUID is lowercased on the way into the key because that is the
+spelling the service folds every id to, and the same text must hash to the same lock; `id::text`
+already is lowercase, being a `uuid` column.
+
+The tombstone is what makes the erasure hold afterwards: without it, the next ingest batch still
+carrying the conversation would simply store it again. It is never deleted — that is why it
+carries no foreign key to `conversations` and survives the cascade.
 
 Erasing is not revoking. An identity whose data is erased keeps enrolling and sending unless it is
 also revoked (above), and a revoked identity keeps whatever it already sent unless it is also

@@ -2,14 +2,22 @@ import type { Pool, PoolClient } from "pg";
 import { z } from "zod";
 import type { Queryable } from "./db.ts";
 import type { Channel } from "./installations.ts";
+import { isIntegrityViolation, sqlState } from "./pg-errors.ts";
 import { RETENTION_WINDOW } from "./retention.ts";
 
 // A batch is read into memory and applied in one transaction, so its size is bounded twice: by the
-// bytes the route refuses to read at all, and by how many operations one transaction may hold.
-export const MAX_BODY_BYTES = 1_048_576;
+// bytes `readBody` refuses to read at all, and by how many operations one transaction may hold.
 const MAX_ENTRIES = 500;
 
+// Echoed back in the acknowledgement exactly as it arrived and never used as a key, so it keeps
+// whatever spelling the client chose.
 const operationId = z.uuid();
+
+// Every other id is folded to the one spelling Postgres stores and hands back, so a conversation
+// named in uppercase takes the same advisory lock and meets the same tombstone as its lowercase
+// self.
+const uuid = z.uuid().toLowerCase();
+
 const timestamp = z.iso.datetime({ offset: true });
 
 // `title` and `content` are `.optional()`, never nullable: a client that may not share them omits
@@ -18,8 +26,8 @@ const timestamp = z.iso.datetime({ offset: true });
 const conversationEntry = z
   .object({
     operation_id: operationId,
-    id: z.uuid(),
-    project_id: z.uuid(),
+    id: uuid,
+    project_id: uuid,
     created_at: timestamp,
     last_activity_at: timestamp,
     sync_rev: z.int().min(0),
@@ -30,12 +38,12 @@ const conversationEntry = z
 const messageEntry = z
   .object({
     operation_id: operationId,
-    id: z.uuid(),
-    conversation_id: z.uuid(),
+    id: uuid,
+    conversation_id: uuid,
     author_kind: z.enum(["user", "mini_me", "system"]),
     author_id: z.string(),
     status: z.enum(["complete", "failed", "cancelled"]),
-    reply_to: z.uuid().nullable(),
+    reply_to: uuid.nullable(),
     sequence_number: z.int().positive(),
     content: z.string().optional(),
     created_at: timestamp,
@@ -45,8 +53,8 @@ const messageEntry = z
 const responseMetricEntry = z
   .object({
     operation_id: operationId,
-    message_id: z.uuid(),
-    conversation_id: z.uuid(),
+    message_id: uuid,
+    conversation_id: uuid,
     latency_ms: z.int().min(0),
     active_duration_ms: z.int().min(0),
     ttft_ms: z.int().min(0).nullable(),
@@ -60,11 +68,11 @@ const responseMetricEntry = z
 const modelCallEntry = z
   .object({
     operation_id: operationId,
-    id: z.uuid(),
-    conversation_id: z.uuid(),
-    message_id: z.uuid(),
-    call_id: z.uuid(),
-    run_id: z.uuid(),
+    id: uuid,
+    conversation_id: uuid,
+    message_id: uuid,
+    call_id: uuid,
+    run_id: uuid,
     step_id: z.string().nullable(),
     trait_id: z.string().nullable(),
     provider: z.string(),
@@ -82,7 +90,7 @@ const modelCallEntry = z
   })
   .strict();
 
-const deleteEntry = z.object({ operation_id: operationId, conversation_id: z.uuid() }).strict();
+const deleteEntry = z.object({ operation_id: operationId, conversation_id: uuid }).strict();
 
 function entries<Schema extends z.ZodType>(schema: Schema) {
   return z.array(schema).max(MAX_ENTRIES).default([]);
@@ -112,6 +120,18 @@ export type Acknowledgement = {
 };
 
 type Consent = { channel: Channel; share_metrics: boolean; share_history: boolean };
+
+// A batch the stored data refuses for what it contains. It is a permanent client error — the next
+// attempt at the same bytes is as wrong as this one — so the route answers it with a `422` the
+// drainer can isolate operation by operation, never a retryable `5xx`.
+export class InvalidBatch extends Error {}
+
+// A stored row with this id sits under another conversation, so the entry names a parent it does
+// not have: an entity never moves between conversations, and writing it here would reach data the
+// incoming `conversation_id` says nothing about — a conversation already deleted, for instance.
+function wrongConversation(): InvalidBatch {
+  return new InvalidBatch("an entry names a conversation its stored row does not belong to");
+}
 
 // Keyed on the pair, not on a row, so it is held whether or not the conversation exists yet. Two
 // requests touching the same conversation are serialized by this lock for the whole of the
@@ -220,20 +240,23 @@ async function upsertConversation(
   return rowCount === 1;
 }
 
+// False when a message with this id is stored under another conversation: the `ON CONFLICT` guard
+// is what keeps the update from reaching a conversation the entry never named.
 async function upsertMessage(
   client: PoolClient,
   installationId: string,
   consent: Consent,
   entry: Batch["messages"][number],
-): Promise<void> {
-  await client.query(
+): Promise<boolean> {
+  const { rowCount } = await client.query(
     `INSERT INTO messages
        (installation_id, id, channel, conversation_id, author_kind, author_id, status, reply_to,
         sequence_number, content, created_at)
      VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
      ON CONFLICT (installation_id, id) DO UPDATE
         SET status = EXCLUDED.status,
-            content = COALESCE(EXCLUDED.content, messages.content)`,
+            content = COALESCE(EXCLUDED.content, messages.content)
+      WHERE messages.conversation_id = EXCLUDED.conversation_id`,
     [
       installationId,
       entry.id,
@@ -248,15 +271,17 @@ async function upsertMessage(
       entry.created_at,
     ],
   );
+  return rowCount === 1;
 }
 
+// False for a metric already stored under another conversation, for the same reason as a message.
 async function upsertResponseMetric(
   client: PoolClient,
   installationId: string,
   consent: Consent,
   entry: Batch["response_metrics"][number],
-): Promise<void> {
-  await client.query(
+): Promise<boolean> {
+  const { rowCount } = await client.query(
     `INSERT INTO response_metrics
        (installation_id, message_id, channel, conversation_id, latency_ms, active_duration_ms,
         ttft_ms, error_code, completed_at)
@@ -266,7 +291,8 @@ async function upsertResponseMetric(
             active_duration_ms = EXCLUDED.active_duration_ms,
             ttft_ms = EXCLUDED.ttft_ms,
             error_code = EXCLUDED.error_code,
-            completed_at = EXCLUDED.completed_at`,
+            completed_at = EXCLUDED.completed_at
+      WHERE response_metrics.conversation_id = EXCLUDED.conversation_id`,
     [
       installationId,
       entry.message_id,
@@ -279,15 +305,17 @@ async function upsertResponseMetric(
       entry.completed_at,
     ],
   );
+  return rowCount === 1;
 }
 
+// False for a call already stored under another conversation, for the same reason as a message.
 async function upsertModelCall(
   client: PoolClient,
   installationId: string,
   consent: Consent,
   entry: Batch["model_calls"][number],
-): Promise<void> {
-  await client.query(
+): Promise<boolean> {
+  const { rowCount } = await client.query(
     `INSERT INTO model_calls
        (installation_id, id, channel, conversation_id, message_id, call_id, run_id, step_id,
         trait_id, provider, model, status, error_code, tokens_in, tokens_out, duration_ms,
@@ -303,7 +331,8 @@ async function upsertModelCall(
             ttft_ms = EXCLUDED.ttft_ms,
             cost_usd = EXCLUDED.cost_usd,
             cost_source = EXCLUDED.cost_source,
-            completed_at = EXCLUDED.completed_at`,
+            completed_at = EXCLUDED.completed_at
+      WHERE model_calls.conversation_id = EXCLUDED.conversation_id`,
     [
       installationId,
       entry.id,
@@ -328,6 +357,37 @@ async function upsertModelCall(
       entry.completed_at,
     ],
   );
+  return rowCount === 1;
+}
+
+// A reply's `reply_to` foreign key is satisfied by a message this same batch supplies, so every
+// parent is written before the children naming it, however the batch happens to be arranged. A
+// cycle keeps its input order: the foreign key is what refuses it.
+function parentsFirst(entries: Batch["messages"]): Batch["messages"] {
+  const byId = new Map<string, Batch["messages"]>();
+  for (const entry of entries) {
+    const sameId = byId.get(entry.id);
+    if (sameId === undefined) byId.set(entry.id, [entry]);
+    else sameId.push(entry);
+  }
+
+  const ordered: Batch["messages"] = [];
+  const placed = new Set<string>();
+  const placing = new Set<string>();
+  const place = (id: string): void => {
+    if (placed.has(id) || placing.has(id)) return;
+    placing.add(id);
+    const sameId = byId.get(id) ?? [];
+    for (const entry of sameId) {
+      if (entry.reply_to !== null) place(entry.reply_to);
+    }
+    placing.delete(id);
+    placed.add(id);
+    ordered.push(...sameId);
+  };
+
+  for (const entry of entries) place(entry.id);
+  return ordered;
 }
 
 // Deletes first, then parents before children: a child's composite foreign key would otherwise
@@ -360,10 +420,10 @@ async function applyEntries(
     } else skip(entry.operation_id, "stale_sync_rev");
   }
 
-  for (const entry of batch.messages) {
+  for (const entry of parentsFirst(batch.messages)) {
     if (deleted.has(entry.conversation_id)) skip(entry.operation_id, "tombstoned");
     else {
-      await upsertMessage(client, installationId, consent, entry);
+      if (!(await upsertMessage(client, installationId, consent, entry))) throw wrongConversation();
       ack.applied.push(entry.operation_id);
     }
   }
@@ -372,7 +432,9 @@ async function applyEntries(
     if (deleted.has(entry.conversation_id)) skip(entry.operation_id, "tombstoned");
     else if (!consent.share_metrics) skip(entry.operation_id, "consent_metrics_off");
     else {
-      await upsertResponseMetric(client, installationId, consent, entry);
+      if (!(await upsertResponseMetric(client, installationId, consent, entry))) {
+        throw wrongConversation();
+      }
       ack.applied.push(entry.operation_id);
     }
   }
@@ -381,7 +443,9 @@ async function applyEntries(
     if (deleted.has(entry.conversation_id)) skip(entry.operation_id, "tombstoned");
     else if (!consent.share_metrics) skip(entry.operation_id, "consent_metrics_off");
     else {
-      await upsertModelCall(client, installationId, consent, entry);
+      if (!(await upsertModelCall(client, installationId, consent, entry))) {
+        throw wrongConversation();
+      }
       ack.applied.push(entry.operation_id);
     }
   }
@@ -405,7 +469,11 @@ export async function applyBatch(
       return ack;
     } catch (error) {
       await client.query("ROLLBACK");
-      throw error;
+      if (!isIntegrityViolation(error)) throw error;
+      // A constraint the batch's own values break — a parent that exists nowhere, a duplicate
+      // sequence number, a duration longer than the latency containing it. Only the SQLSTATE is
+      // carried out of here: a driver error's message and detail quote the values that failed.
+      throw new InvalidBatch(`a constraint refused the batch, SQLSTATE ${sqlState(error)}`);
     }
   } finally {
     client.release();

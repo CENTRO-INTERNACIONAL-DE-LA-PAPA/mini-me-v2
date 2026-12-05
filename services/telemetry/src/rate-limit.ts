@@ -22,6 +22,15 @@ export const LIMITS = {
     { scope: "ip", windowSeconds: MINUTE, allowance: 60 },
     { scope: "global", windowSeconds: MINUTE, allowance: 600 },
   ],
+  // `/v1/enroll` carries no credential, so the only identity to count it under is the one its body
+  // claims — which the middleware, running before any body is read, cannot see; its handler counts
+  // these itself. A claimed id bounds one installation's enrollment retries however many addresses
+  // they come from; it is no defence against a caller inventing an id per request, which is what
+  // the address and aggregate scopes above are for.
+  enroll_identity: [
+    { scope: "installation", windowSeconds: MINUTE, allowance: 10 },
+    { scope: "installation", windowSeconds: DAY, allowance: 100 },
+  ],
   ingest: [
     { scope: "installation", windowSeconds: MINUTE, allowance: 60 },
     { scope: "installation", windowSeconds: DAY, allowance: 10_000 },
@@ -52,12 +61,16 @@ function addressScope(address: string): string {
   return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
 }
 
-// The proxy in front of the function appends the peer; the leftmost entry is the client as that
-// proxy saw it. A request that arrives with neither header is counted under one shared "unknown"
-// scope rather than going uncounted.
+// `X-Forwarded-For` is attacker-controlled except for the part the proxy itself writes. This
+// deployment sits behind exactly one such proxy, which appends the peer it accepted the connection
+// from, so the last entry is the only trustworthy one; every entry to its left is whatever the
+// caller chose to send, and counting the leftmost would let one source spread itself over as many
+// counters as it cares to invent. A second trusted hop in front of that proxy would mean counting
+// one entry further left. A request that arrives with neither header is counted under one shared
+// "unknown" scope rather than going uncounted.
 function clientAddress(c: Context): string {
-  const forwarded = c.req.header("x-forwarded-for");
-  if (forwarded !== undefined) return forwarded.split(",")[0].trim();
+  const appended = c.req.header("x-forwarded-for")?.split(",").at(-1)?.trim();
+  if (appended !== undefined && appended !== "") return appended;
   return c.req.header("x-real-ip") ?? "unknown";
 }
 
@@ -107,18 +120,37 @@ async function consume(
   return rows[0]?.retry_after ?? null;
 }
 
+// The refusal when one of the route's counters is now over its allowance, or null when the request
+// is within every limit.
+async function refusal(
+  c: Context<AppEnv>,
+  route: Route,
+  scopeId: (scope: Scope) => string,
+): Promise<Response | null> {
+  const retryAfter = await consume(c.get("db"), route, LIMITS[route], scopeId);
+  if (retryAfter === null) return null;
+  return c.json({ error: "rate_limited" }, 429, { "retry-after": String(retryAfter) });
+}
+
 export function rateLimit(route: Route) {
   return createMiddleware<AppEnv>(async (c, next) => {
-    const retryAfter = await consume(c.get("db"), route, LIMITS[route], (scope) => {
+    const refused = await refusal(c, route, (scope) => {
       if (scope === "installation") return c.get("installation").installation_id;
       if (scope === "ip") return addressScope(clientAddress(c));
       return GLOBAL_SCOPE;
     });
-    if (retryAfter !== null) {
-      return c.json({ error: "rate_limited" }, 429, { "retry-after": String(retryAfter) });
-    }
+    if (refused !== null) return refused;
     await next();
   });
+}
+
+// For `POST /v1/enroll`, whose per-installation scope is the id its body claims and so can only be
+// counted once that body has been read.
+export function limitEnrollingIdentity(
+  c: Context<AppEnv>,
+  installationId: string,
+): Promise<Response | null> {
+  return refusal(c, "enroll_identity", () => installationId);
 }
 
 // Counters are only ever read inside their own window, so one whose window closed longer ago than

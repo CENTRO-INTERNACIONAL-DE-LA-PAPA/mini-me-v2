@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import type { Hono } from "hono";
 import { afterAll, beforeAll, expect, test, vi } from "vitest";
 import { createApp } from "../src/app.ts";
+import { MAX_BODY_BYTES } from "../src/body.ts";
 import type { AppEnv } from "../src/context.ts";
 import { lockConversation } from "../src/ingest.ts";
 import { LIMITS } from "../src/rate-limit.ts";
@@ -186,6 +187,17 @@ async function storedConversation(
 ): Promise<{ sync_rev: string; title: string | null; purge_after: Date | null } | null> {
   const { rows } = await db.pool.query<{ sync_rev: string; title: string | null; purge_after: Date | null }>(
     "SELECT sync_rev, title, purge_after FROM conversations WHERE installation_id = $1 AND id = $2",
+    [installationId, id],
+  );
+  return rows[0] ?? null;
+}
+
+async function storedMessage(
+  installationId: string,
+  id: string,
+): Promise<{ conversation_id: string; content: string | null } | null> {
+  const { rows } = await db.pool.query<{ conversation_id: string; content: string | null }>(
+    "SELECT conversation_id, content FROM messages WHERE installation_id = $1 AND id = $2",
     [installationId, id],
   );
   return rows[0] ?? null;
@@ -401,6 +413,138 @@ test("a deleted conversation keeps its data physically, hidden from ordinary que
   });
 });
 
+test("a conversation named in another case is the same conversation", async () => {
+  const { installationId, token } = await sharing();
+  const id = randomUUID();
+  expect((await ingest({ conversations: [conversation(id, 1, "As stored")] }, token)).status).toBe(
+    200,
+  );
+  const deletion = { operation_id: randomUUID(), conversation_id: id };
+  expect((await ingest({ deletes: [deletion] }, token)).applied).toEqual([deletion.operation_id]);
+
+  // Postgres hands every id back in lowercase, so an id spelled any other way must be folded to
+  // that same spelling or it would take its own advisory lock and miss its own tombstone.
+  const shouted = conversation(id.toUpperCase(), 9, "Back again");
+  expect((await ingest({ conversations: [shouted] }, token)).skipped).toEqual([
+    { operation_id: shouted.operation_id, reason: "tombstoned" },
+  ]);
+  expect(await storedConversation(installationId, id)).toMatchObject({ sync_rev: "1" });
+});
+
+test("an entity id cannot be written into a conversation it does not belong to", async () => {
+  const { installationId, token } = await sharing();
+  const deleted = randomUUID();
+  const messageId = randomUUID();
+  const original = "The message as it was";
+  expect(
+    (
+      await ingest(
+        {
+          conversations: [conversation(deleted, 1, "Deleted next")],
+          messages: [message(deleted, messageId, original)],
+        },
+        token,
+      )
+    ).status,
+  ).toBe(200);
+  const deletion = { operation_id: randomUUID(), conversation_id: deleted };
+  expect((await ingest({ deletes: [deletion] }, token)).status).toBe(200);
+
+  // A live conversation, carrying the id of a message retained under the deleted one: the
+  // tombstone check sees only the conversation the batch names, so the stored row is what has to
+  // refuse this.
+  const live = randomUUID();
+  const rejected = await post(
+    "/v1/ingest",
+    {
+      conversations: [conversation(live, 1, "Live")],
+      messages: [message(live, messageId, "Overwritten")],
+    },
+    token,
+  );
+  expect(rejected).toEqual({ status: 422, body: { error: "invalid_batch" } });
+  expect(await storedMessage(installationId, messageId)).toEqual({
+    conversation_id: deleted,
+    content: original,
+  });
+});
+
+test("a body that declares no size is still refused past the limit", async () => {
+  const { installationId, token } = await sharing();
+
+  // `app.request` builds a request carrying no `Content-Length` at all, which is exactly the one
+  // the declared-size gate cannot see: the limit has to hold while the body arrives.
+  const oversized = JSON.stringify({
+    conversations: [conversation(randomUUID(), 1, "p".repeat(MAX_BODY_BYTES))],
+  });
+  expect(oversized.length).toBeGreaterThan(MAX_BODY_BYTES);
+  expect(await postRaw("/v1/ingest", oversized, token)).toEqual({
+    status: 413,
+    body: { error: "too_large" },
+  });
+  expect((await physicalCounts(installationId)).conversations).toBe(0);
+});
+
+test("a reply is stored when the message it answers is later in the same batch", async () => {
+  const { installationId, token } = await sharing();
+  const id = randomUUID();
+  const answered = randomUUID();
+  const batch = {
+    conversations: [conversation(id, 1, "Threaded")],
+    messages: [
+      { ...message(id, randomUUID(), "The reply"), reply_to: answered, sequence_number: 2 },
+      message(id, answered, "The question"),
+    ],
+  };
+
+  expect(await ingest(batch, token)).toEqual({
+    status: 200,
+    applied: operationIds(batch),
+    skipped: [],
+  });
+  expect((await physicalCounts(installationId)).messages).toBe(2);
+});
+
+test("data the schema refuses is a permanent client error, not a server one", async () => {
+  const { installationId, token } = await sharing();
+  const id = randomUUID();
+  const messageId = randomUUID();
+  const stored = {
+    conversations: [conversation(id, 1, "Kept")],
+    messages: [message(id, messageId, "Kept")],
+  };
+  expect((await ingest(stored, token)).status).toBe(200);
+
+  // Each of these is a batch Postgres rejects for what it contains. A 5xx would be retried for
+  // ever by a drainer that can only isolate a 4xx.
+  const refused = { status: 422, body: { error: "invalid_batch" } };
+  const longerThanItsLatency = {
+    ...responseMetric(id, messageId),
+    latency_ms: 100,
+    active_duration_ms: 101,
+  };
+  expect(await post("/v1/ingest", { response_metrics: [longerThanItsLatency] }, token)).toEqual(
+    refused,
+  );
+
+  const positionTaken = message(id, randomUUID(), "Second message at position 1");
+  expect(await post("/v1/ingest", { messages: [positionTaken] }, token)).toEqual(refused);
+
+  const answersNothing = {
+    ...message(id, randomUUID(), "A reply to no message"),
+    reply_to: randomUUID(),
+    sequence_number: 2,
+  };
+  expect(await post("/v1/ingest", { messages: [answersNothing] }, token)).toEqual(refused);
+
+  expect(await physicalCounts(installationId)).toEqual({
+    conversations: 1,
+    messages: 1,
+    response_metrics: 0,
+    model_calls: 0,
+  });
+});
+
 test("a request over its rate limit is refused and nothing in it is stored", async () => {
   const { installationId, token } = await sharing();
   expect((await ingest(wholeReply(randomUUID(), "Counted", "Counted"), token)).status).toBe(200);
@@ -441,13 +585,13 @@ test("no log line carries a token, a request body, or a database error's own det
     expect(rejected.status).toBe(422);
 
     // A message whose conversation exists nowhere breaks a foreign key, so the driver's own error
-    // — which quotes the row that failed — reaches the handler.
+    // — which quotes the row that failed — reaches the handler, which answers for it.
     const orphan = await postRaw(
       "/v1/ingest",
       JSON.stringify({ messages: [message(randomUUID(), randomUUID(), content)] }),
       token,
     );
-    expect(orphan.status).toBe(500);
+    expect(orphan.status).toBe(422);
 
     const ceiling = Math.max(...LIMITS.ingest.map((limit) => limit.allowance));
     await db.pool.query("UPDATE rate_limit_counters SET count = $1 WHERE installation_id = $2", [

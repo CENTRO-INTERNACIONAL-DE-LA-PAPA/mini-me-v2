@@ -5,7 +5,7 @@ import { readBody } from "../body.ts";
 import type { AppEnv } from "../context.ts";
 import { consentRev, findById, revocationReason } from "../installations.ts";
 import { isUniqueViolation } from "../pg-errors.ts";
-import { rateLimit } from "../rate-limit.ts";
+import { limitEnrollingIdentity, rateLimit } from "../rate-limit.ts";
 import { TOKEN_HASH_BYTES, hashesEqual } from "../tokens.ts";
 
 // How long the superseded token keeps authenticating after a rotation, so a client that never
@@ -37,6 +37,9 @@ export const identityRoutes = new Hono<AppEnv>();
 
 identityRoutes.post("/enroll", rateLimit("enroll"), async (c) => {
   const body = await readBody(c, enrollBody);
+  const refused = await limitEnrollingIdentity(c, body.installation_id);
+  if (refused !== null) return refused;
+
   const db = c.get("db");
 
   try {
@@ -71,16 +74,13 @@ identityRoutes.post("/rotate", authenticate(), async (c) => {
   const body = await readBody(c, rotateBody);
 
   // Every SET expression reads the row as it was, so one statement moves the current hash into
-  // the grace slot. Matching no row means either that the stored hash is already the requested one
-  // — this rotation committed on an earlier attempt whose response the client lost, and repeating
-  // it would restart the grace window around a token that is no longer in play — or that the
-  // credential this caller authenticated with has since been displaced by a concurrent rotation,
-  // which only this statement can see: authentication read the row before that rotation committed.
-  // Either way the answer is the same no-op 200, and the record is left as the rotation that won
-  // made it.
+  // the grace slot.
+  const db = c.get("db");
+  const installationId = c.get("installation").installation_id;
   const credential = c.get("credential");
+  let rotated: { rowCount: number | null };
   try {
-    await c.get("db").query(
+    rotated = await db.query(
       `UPDATE installations
           SET previous_token_hash = token_hash,
               previous_token_expires_at = now() + $2::interval,
@@ -88,13 +88,7 @@ identityRoutes.post("/rotate", authenticate(), async (c) => {
         WHERE installation_id = $1 AND token_hash <> $3
           AND CASE WHEN $5::boolean THEN token_hash = $4
                    ELSE previous_token_hash = $4 AND previous_token_expires_at > now() END`,
-      [
-        c.get("installation").installation_id,
-        TOKEN_GRACE_WINDOW,
-        body.new_token_hash,
-        credential.hash,
-        credential.current,
-      ],
+      [installationId, TOKEN_GRACE_WINDOW, body.new_token_hash, credential.hash, credential.current],
     );
   } catch (error) {
     // Another installation already holds this hash as its credential, so the caller has to pick a
@@ -102,7 +96,19 @@ identityRoutes.post("/rotate", authenticate(), async (c) => {
     if (isUniqueViolation(error)) return c.json({ error: "token_in_use" }, 409);
     throw error;
   }
-  return c.json({});
+  if (rotated.rowCount === 1) return c.json({});
+
+  // Matching no row is two different outcomes. Either the stored hash is already the requested one
+  // — this rotation committed on an earlier attempt whose response the client lost, and repeating
+  // it would restart the grace window around a token no longer in play — which is the idempotent
+  // no-op the contract names. Or the credential this caller authenticated with has since been
+  // displaced by a concurrent rotation to some other hash, which only this statement can see:
+  // authentication read the row before that rotation committed. Acknowledging the second as a
+  // rotation would leave the client holding a token that authenticates nothing.
+  const current = await findById(db, installationId);
+  if (current === null) throw new Error("authenticated installation absent from the database");
+  if (hashesEqual(body.new_token_hash, current.token_hash)) return c.json({});
+  return c.json({ error: "rotation_conflict" }, 409);
 });
 
 identityRoutes.post("/consent", authenticate(), async (c) => {

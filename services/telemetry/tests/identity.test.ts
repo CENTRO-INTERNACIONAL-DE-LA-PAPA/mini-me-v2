@@ -3,6 +3,7 @@ import type { Hono } from "hono";
 import { afterAll, beforeAll, expect, test } from "vitest";
 import { createApp } from "../src/app.ts";
 import type { AppEnv } from "../src/context.ts";
+import { LIMITS } from "../src/rate-limit.ts";
 import { hashOf, newToken, testClient, type Result } from "./support/client.ts";
 import { applyMigrations, startPostgres, type TestPostgres } from "./support/postgres.ts";
 
@@ -78,6 +79,16 @@ async function storedTokens(installationId: string): Promise<{ current: string; 
     current: row.token_hash.toString("base64url"),
     previous: row.previous_token_hash?.toString("base64url") ?? null,
   };
+}
+
+// The scopes `/v1/enroll` counts under, less the all-zeros aggregate sentinel: what is left is one
+// counter per source address, whatever a request claims about where it came from.
+async function enrollSourceCounters(): Promise<string[]> {
+  const { rows } = await db.pool.query<{ installation_id: string }>(
+    `SELECT installation_id FROM rate_limit_counters
+      WHERE route LIKE 'enroll:%' AND installation_id <> '00000000-0000-0000-0000-000000000000'`,
+  );
+  return rows.map((row) => row.installation_id);
 }
 
 test("re-enrolling repeats the first credential or is refused, and never replaces it", async () => {
@@ -185,6 +196,83 @@ test("rotating into a credential another installation holds is refused, not a se
     status: 409,
     body: { error: "token_in_use" },
   });
+});
+
+test("a rotation another one displaced is refused, never acknowledged", async () => {
+  const { installationId, token } = await enroll();
+  const won = newToken();
+  const lost = newToken();
+
+  // Both calls authenticate while this row lock is held, so each reads the credential as it is
+  // now and only then queues its own update: the second one's turn comes after the first has
+  // already moved the credential out from under it.
+  const blocker = await db.pool.connect();
+  const rotations: Promise<Result>[] = [];
+  try {
+    await blocker.query("BEGIN");
+    await blocker.query(
+      "SELECT installation_id FROM installations WHERE installation_id = $1 FOR UPDATE",
+      [installationId],
+    );
+    for (const next of [won, lost]) {
+      rotations.push(post("/v1/rotate", { new_token_hash: hashOf(next) }, token));
+      await new Promise((resolve) => setTimeout(resolve, 300));
+    }
+  } finally {
+    await blocker.query("COMMIT");
+    blocker.release();
+  }
+
+  const [first, second] = await Promise.all(rotations);
+  expect(first).toEqual({ status: 200, body: {} });
+  expect(second).toEqual({ status: 409, body: { error: "rotation_conflict" } });
+  expect(await storedTokens(installationId)).toEqual({
+    current: hashOf(won),
+    previous: hashOf(token),
+  });
+  expect(await authenticating(won)).toBe(AUTHENTICATED);
+  expect(await authenticating(lost)).toBe(UNAUTHENTICATED);
+});
+
+test("enrollment is bounded per claimed installation id, from whatever address", async () => {
+  const { installationId, token } = await enroll();
+
+  // The counter the enrollment scope keys on is the id the body claimed, so filling it takes a
+  // statement rather than a flood of requests from as many addresses.
+  const ceiling = Math.max(...LIMITS.enroll_identity.map((limit) => limit.allowance));
+  await db.pool.query("UPDATE rate_limit_counters SET count = $1 WHERE installation_id = $2", [
+    ceiling,
+    installationId,
+  ]);
+  expect(await reEnroll(installationId, token)).toEqual({
+    status: 429,
+    body: { error: "rate_limited" },
+  });
+});
+
+test("a forged X-Forwarded-For prefix does not split one source across counters", async () => {
+  const before = new Set(await enrollSourceCounters());
+
+  // The proxy appends the peer it accepted the connection from; everything the caller put in
+  // front of it is its own invention, and both of these are the one source.
+  for (const forged of ["198.51.100.1", "198.51.100.2"]) {
+    const response = await app.request("/v1/enroll", {
+      method: "POST",
+      headers: {
+        "content-type": "application/json",
+        "x-forwarded-for": `${forged}, 192.0.2.77`,
+      },
+      body: JSON.stringify({
+        installation_id: randomUUID(),
+        channel: "dev",
+        token_hash: hashOf(newToken()),
+      }),
+    });
+    expect(response.status).toBe(201);
+  }
+
+  const added = (await enrollSourceCounters()).filter((scope) => !before.has(scope));
+  expect(added).toHaveLength(1);
 });
 
 test("a stale consent revision is refused and answered with the state that stands", async () => {
