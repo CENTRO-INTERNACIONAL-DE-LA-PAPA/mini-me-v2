@@ -3,6 +3,7 @@
 
 pub mod components;
 pub mod history;
+pub mod usage;
 
 use rusqlite::{Connection, OptionalExtension, params};
 use serde::{Deserialize, Serialize};
@@ -436,6 +437,7 @@ pub fn complete_reply(project: &Project, message_id: Uuid) -> AppResult<Message>
         .ok_or_else(|| AppError::not_found("Reply not found"))?;
     let content = message.content.clone();
     state.persist(conversation, EventKind::MessageCompleted { message_id, content })?;
+    usage::end_of_reply(&state.conn, message_id, None)?;
     message.status = MessageStatus::Complete;
     Ok(message)
 }
@@ -457,6 +459,7 @@ fn fail_locked(state: &mut ProjectState, message_id: Uuid, code: &str, message: 
             },
         },
     )?;
+    usage::end_of_reply(&state.conn, message_id, Some(code))?;
     Ok(())
 }
 
@@ -476,7 +479,11 @@ pub fn append_progress(
 
 /// A reply that has already ended is left as it is.
 pub fn cancel_reply(project: &Project, message_id: Uuid) -> AppResult<()> {
-    reply_event(project, message_id, EventKind::MessageCancelled { message_id })
+    let mut state = project.lock();
+    let conversation = streaming_reply(&state, message_id)?;
+    state.persist(conversation, EventKind::MessageCancelled { message_id })?;
+    usage::end_of_reply(&state.conn, message_id, None)?;
+    Ok(())
 }
 
 /// Returns the stopped IDs; later producer updates are rejected, and a paused run is deleted.
@@ -490,7 +497,7 @@ pub fn stop_reply(project: &Project, conversation_id: Uuid) -> AppResult<Vec<Uui
         let kinds = vec![EventKind::MessageCancelled { message_id }];
         state.persist_all(conversation_id, kinds, |tx| {
             tx.execute("DELETE FROM paused_runs WHERE message_id = ?1", params![message_id.to_string()])?;
-            Ok(())
+            usage::end_of_reply(tx, message_id, None)
         })?;
         stopped.push(message_id);
     }
@@ -691,8 +698,12 @@ pub fn answer_approval(
         };
         kinds.push(EventKind::MessageCompleted { message_id, content });
     }
+    let ends_the_reply = !answer.resumes();
     state.persist_all(conversation, kinds, |tx| {
         tx.execute("DELETE FROM paused_runs WHERE message_id = ?1", params![message_id.to_string()])?;
+        if ends_the_reply {
+            usage::end_of_reply(tx, message_id, None)?;
+        }
         Ok(())
     })?;
     Ok(Answered { paused, output })

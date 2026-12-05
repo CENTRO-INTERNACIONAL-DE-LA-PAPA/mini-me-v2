@@ -12,7 +12,7 @@ use uuid::Uuid;
 
 use crate::accounts::secrets::{SecretSource, is_provider};
 use crate::accounts::settings::CodeApproval;
-use crate::conversations::{self, ConversationStatus, PausedRun};
+use crate::conversations::{self, ConversationStatus, PausedRun, usage};
 use crate::documents::comments;
 use crate::error::{AppError, AppResult};
 use crate::library::user_library::LibraryStore;
@@ -642,6 +642,50 @@ impl Runs {
         );
     }
 
+    /// The invocation's Trait is its call's Step's Trait, resolved the way `step_started` does.
+    /// A summary's call has no Step, and a condition's or loop's decision no Trait.
+    fn model_call_started(
+        &self,
+        run_id: Uuid,
+        id: Uuid,
+        call_id: Uuid,
+        provider: String,
+        model: String,
+    ) {
+        let started = {
+            let inner = self.lock();
+            let Some(run) = inner.runs.get(&run_id) else {
+                drop(inner);
+                self.log.line(&format!("ignoring a frame for run {run_id}, which is not open"));
+                return;
+            };
+            let step_id = run
+                .calls
+                .get(&call_id)
+                .map(|(step_id, _)| step_id.clone())
+                .filter(|step_id| !step_id.is_empty());
+            let trait_id =
+                step_id.as_deref().and_then(|step_id| run.spec.trait_of(step_id)).map(|t| t.id);
+            (
+                Arc::clone(&run.project),
+                usage::Started {
+                    id,
+                    conversation_id: run.conversation_id,
+                    message_id: run.message_id,
+                    call_id,
+                    run_id,
+                    step_id,
+                    trait_id,
+                    provider,
+                    model,
+                },
+            )
+        };
+        let (project, call) = started;
+        let state = project.lock();
+        let _ = usage::call_started(&state.conn, &call);
+    }
+
     fn step_completed(&self, run_id: Uuid, step_id: String, output: Option<String>) {
         let completed = {
             let mut inner = self.lock();
@@ -729,6 +773,35 @@ impl Runs {
             }
             SidecarFrame::StepStarted { run_id, step_id, call_id, name } => {
                 self.step_started(run_id, step_id, call_id, name);
+            }
+            SidecarFrame::ModelCallStarted { run_id, id, call_id, provider, model } => {
+                self.model_call_started(run_id, id, call_id, provider, model);
+            }
+            SidecarFrame::ModelCallFinished {
+                run_id,
+                id,
+                status,
+                error_code,
+                tokens_in,
+                tokens_out,
+                duration_ms,
+                ttft_ms,
+            } => {
+                if let Some((project, _, _)) = self.active(run_id) {
+                    let state = project.lock();
+                    let _ = usage::call_finished(
+                        &state.conn,
+                        &usage::Finished {
+                            id,
+                            status,
+                            error_code,
+                            tokens_in,
+                            tokens_out,
+                            duration_ms,
+                            ttft_ms,
+                        },
+                    );
+                }
             }
             SidecarFrame::RunSummary { run_id, call_id } => {
                 if let Some(run) = self.lock().runs.get_mut(&run_id) {
@@ -1126,13 +1199,96 @@ pub mod test_support {
 mod tests {
     use serde_json::json;
     use super::test_support::{
-        STEP, add_component, error_code, fixture, papers, quick, spec, write_asset,
+        STEP, add_component, dummy_model, error_code, fixture, papers, quick, spec, write_asset,
     };
     use super::*;
     use crate::accounts::secrets::test_support::NoSecrets;
     use crate::conversations::{append_delta, complete_reply, stop_reply};
     use crate::projects::assets;
     use crate::protocol::{EventKind, MessageStatus};
+    use crate::sidecar::link::ModelCallStatus;
+
+    #[test]
+    fn a_model_invocation_takes_its_steps_trait_and_ignores_a_late_finish() {
+        let f = quick();
+        let mut spec = spec("echo", json!({ "text": "late blight spreads" }));
+        let trait_id = new_id();
+        spec.traits[0].id = trait_id;
+        spec.workflow.steps[0].kind = StepKind::Trait { trait_id, show_results: false };
+        let (run_id, reply) = f.start_spec(spec, dummy_model());
+        let call_id = f.step(run_id, STEP);
+
+        let id = new_id();
+        f.runs.handle(SidecarFrame::ModelCallStarted {
+            run_id,
+            id,
+            call_id,
+            provider: "dummy".into(),
+            model: "dummy-model".into(),
+        });
+        f.runs.handle(SidecarFrame::ModelCallFinished {
+            run_id,
+            id,
+            status: ModelCallStatus::Success,
+            error_code: None,
+            tokens_in: Some(120),
+            tokens_out: Some(40),
+            duration_ms: Some(900),
+            ttft_ms: Some(300),
+        });
+        f.runs.handle(SidecarFrame::ModelCallFinished {
+            run_id,
+            id,
+            status: ModelCallStatus::Failed,
+            error_code: Some("rate_limit".into()),
+            tokens_in: None,
+            tokens_out: None,
+            duration_ms: Some(1),
+            ttft_ms: None,
+        });
+
+        let state = f.project.lock();
+        let stored = state
+            .conn
+            .query_row(
+                "SELECT message_id, step_id, trait_id, status, error_code, tokens_in \
+                 FROM model_calls WHERE id = ?1",
+                [id.to_string()],
+                |row| {
+                    Ok(StoredCall {
+                        message_id: row.get("message_id")?,
+                        step_id: row.get("step_id")?,
+                        trait_id: row.get("trait_id")?,
+                        status: row.get("status")?,
+                        error_code: row.get("error_code")?,
+                        tokens_in: row.get("tokens_in")?,
+                    })
+                },
+            )
+            .unwrap();
+        assert_eq!(
+            stored,
+            StoredCall {
+                message_id: reply.to_string(),
+                step_id: Some(STEP.to_string()),
+                trait_id: Some(trait_id.to_string()),
+                status: "success".to_string(),
+                error_code: None,
+                tokens_in: Some(120),
+            }
+        );
+    }
+
+    /// The columns `a_model_invocation_takes_its_steps_trait_and_ignores_a_late_finish` reads.
+    #[derive(Debug, PartialEq)]
+    struct StoredCall {
+        message_id: String,
+        step_id: Option<String>,
+        trait_id: Option<String>,
+        status: String,
+        error_code: Option<String>,
+        tokens_in: Option<i64>,
+    }
 
     #[test]
     fn frames_after_the_end_are_ignored() {

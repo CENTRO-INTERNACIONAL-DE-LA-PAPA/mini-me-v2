@@ -134,26 +134,56 @@ unless told it is allowed on that machine; each task names what to ask the user 
    calls finishes", "A reply's own metrics are not derived from summing or picking the first
    call")
 
-- [ ] 4.1 Handle `ModelCallStarted`/`ModelCallFinished` in `src-tauri/src/sidecar/runs.rs`
+- [x] 4.1 Handle `ModelCallStarted`/`ModelCallFinished` in `src-tauri/src/sidecar/runs.rs`
   alongside the existing `RunDebug` handling, resolving `trait_id` via the same
   `RunSpec::trait_of` path `step_started` already uses; a finish for an already-resolved
   invocation is a no-op (`UPDATE ... WHERE id = ? AND status = 'running'`); verify with a unit
   test that `trait_id` matches what `step_started` resolves for the same `call_id`, and that a
-  late finish after resolution changes nothing
-- [ ] 4.2 At every one of the five terminal-reply call sites in §5, sweep any still-`'running'`
+  late finish after resolution changes nothing **Done, verified 2026-12-05**: both frames
+  handled in `runs.rs::handle`; `model_call_started` reads the call's `step_id` out of
+  `Run::calls` and resolves the Trait through `RunSpec::trait_of`, the one path `step_started`
+  uses. The write side is the new `src-tauri/src/conversations/usage.rs`: `call_started` inserts
+  through `SELECT ... FROM messages WHERE id = ?3 AND status IN ('streaming', 'paused')`, so a
+  frame that arrives after the reply was stopped stores nothing instead of leaving a row no sweep
+  will ever resolve; `call_finished` updates `WHERE id = ?1 AND status = 'running'`.
+  `cargo test a_model_invocation_takes` -- 1 test passes
+  (`a_model_invocation_takes_its_steps_trait_and_ignores_a_late_finish`)
+- [x] 4.2 At every one of the five terminal-reply call sites in §5, sweep any still-`'running'`
   `model_calls` row for that message to `'cancelled'` before computing `response_metrics`; verify
   with a unit test that a reply completing/failing/cancelling while a branch's call is still
-  `'running'` leaves no row `'running'` afterward
-- [ ] 4.3 Add `recover_interrupted_model_calls`, run **before** the existing
+  `'running'` leaves no row `'running'` afterward **Done, verified 2026-12-05**: `usage::end_of_reply`
+  sweeps then records, and is called at all five sites -- `complete_reply`, `fail_locked`,
+  `cancel_reply`, `stop_reply` and `answer_approval`'s non-resume branch. The two that already use
+  `persist_all` call it inside their `also` closure; the other three call it right after their
+  `persist`, since moving them onto `persist_all` is §5.2's. `cargo test usage::tests` -- 3 tests
+  pass, including `a_reply_that_ends_leaves_no_model_call_running` (one case per terminal path)
+- [x] 4.3 Add `recover_interrupted_model_calls`, run **before** the existing
   `recover_interrupted` at startup, resolving any `status = 'running'` row to `failed`/
   `interrupted`; verify with a unit test that a row left `running` across a simulated restart
   ends up failed with no fabricated numeric values, and that `recover_interrupted`'s own
-  `response_metrics` computation (run afterward) sees a fully-resolved set
-- [ ] 4.4 Compute `response_metrics.ttft_ms` from the first non-empty `run.delta`/
+  `response_metrics` computation (run afterward) sees a fully-resolved set **Done, verified 2026-12-05**: added as
+  `usage::recover_interrupted_calls`, called from `projects::open` on the line above
+  `conversations::recover_interrupted`. It sets only `status`, `error_code = 'interrupted'` and
+  `completed_at`; every token, duration, ttft and cost column stays NULL, which the test asserts
+  by counting the row with all six `IS NULL`. `cargo test usage::tests` -- passes
+  (`a_call_left_running_by_a_previous_session_is_failed_without_invented_numbers`, which also
+  asserts the `response_metrics` row written afterward carries the `interrupted` code and that no
+  row is left `running`)
+- [x] 4.4 Compute `response_metrics.ttft_ms` from the first non-empty `run.delta`/
   `message.delta` received for a run, never from any single `model_calls.ttft_ms`; compute
   `latency_ms`/`active_duration_ms` from the reply's own wall-clock span and paused time, never
   by summing `model_calls.duration_ms`; verify with a unit test using two model calls — one with
-  no visible output before one that writes text — that `ttft_ms` reflects the second
+  no visible output before one that writes text — that `ttft_ms` reflects the second **Done, verified 2026-12-05**:
+  `usage::record_response_metrics` reads the reply's own `message.delta`/`message.paused`/
+  `message.resumed` events and touches `model_calls` for nothing. `latency_ms` is the span from
+  `messages.created_at`, `active_duration_ms` that span less every approval wait, `ttft_ms` the
+  first non-empty delta. The events are stored as `{type, payload}` (`EventKind` is
+  `tag = "type", content = "payload"`), so the paths are `$.payload.text`/`$.payload.message_id`
+  -- with `$.text`/`$.message_id` the query matches nothing and the test goes red
+  (`ttft_ms: None, active_duration_ms == latency_ms`), confirmed by reverting it.
+  `cargo test usage::tests` -- passes
+  (`a_replys_metrics_come_from_its_own_events_not_from_its_model_calls`: a first invocation
+  reporting `ttft_ms` 1 and writing nothing, an approval wait, then a second that writes text)
 
 ## 5. Transactional outbox, consent-at-enqueue, and identity-stamped operations (requirements:
    "Outbox writes are atomic…", "A conversation's title change is visible to sync…", "Eligibility
@@ -401,7 +431,7 @@ unless told it is allowed on that machine; each task names what to ask the user 
   installation id — never the token, the body or a field of it), and `onError` now reports the
   error class plus the SQLSTATE from the existing `src/pg-errors.ts`, never the driver's message
   or detail. `tests/ingest.test.ts`'s "no log line carries a token, a request body, or a database
-  error's own detail" captures `console.log`/`console.error` across a success, a `422`, a `500`
+  error's own detail" captures `console.log`/`console.error` across a success, a `422`, a `422`
   from a foreign-key violation and a `429`, asserts each was logged, and asserts no line contains
   the bearer token, the conversation title or the message content
 
@@ -488,6 +518,22 @@ conversation content.
 
 ## Workflow follow-up
 
+- **`design/api-contract.md` now under-describes the service and needs three responses added**,
+  each implemented because the contract named no status for a case that really happens. They are
+  recorded here rather than written into the contract, since it is a reviewed artifact:
+  `409 {"error":"token_in_use"}` from `/v1/rotate` when the requested hash is another
+  installation's; `409 {"error":"rotation_conflict"}` from `/v1/rotate` when a concurrent rotation
+  displaced the caller's credential before its own update ran; and
+  `422 {"error":"invalid_batch"}` from `/v1/ingest` for data the schema refuses (an
+  `active_duration_ms` above its `latency_ms`, a duplicate `(conversation_id, sequence_number)`, a
+  child row whose parent is in neither the batch nor the database). The last one matters to §9.5:
+  these were `500`s, which the drainer's `422`-isolation path cannot reach, so one malformed row
+  would have blocked the queue for good.
+- **The schema cannot express "a token hash is unique among live credentials"**, because the
+  previous-token grace window is time-bounded and `now()` is not immutable in an index. The lookup
+  therefore fails closed — a hash matching more than one installation authenticates as none — which
+  is correct but query-shaped rather than structural. The clean fix is a credentials table keyed on
+  the hash, which is a design decision, not an implementation one.
 - **Gate: this proposal, `design.md`, and the schema/API contract in `design/` must be reviewed
   and approved by CIP's legal or privacy office before any task above is picked up** — the
   two-tier consent model, message-content sharing specifically, the 30-day retention default,

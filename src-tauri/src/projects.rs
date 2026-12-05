@@ -209,6 +209,8 @@ pub fn open(summary: &ProjectSummary, origin: Origin) -> AppResult<Project> {
     let paths = ProjectPaths::new(&summary.folder)?;
     let conn = db::open(&paths.database())?;
     let project = Project::new(summary.id, paths, conn, origin);
+    // Before the replies: a reply swept here has its own model calls already resolved.
+    conversations::usage::recover_interrupted_calls(&project)?;
     conversations::recover_interrupted(&project)?;
     quarto::remove_stale_renders(&project);
     Ok(project)
