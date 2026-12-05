@@ -16,11 +16,12 @@ export async function readBody<Schema extends z.ZodType>(
   return parsed.data;
 }
 
-// An absent body reads as `{}`, so an endpoint that takes no fields (`POST /v1/revoke`) needs no
-// body at all while still rejecting one carrying unknown keys.
+// Only a wholly absent body reads as `{}`, so an endpoint that takes no fields (`POST /v1/revoke`)
+// needs no body at all while still rejecting one carrying unknown keys. A body that is present but
+// not JSON — whitespace included — is a malformed request, not an empty one.
 async function readJson(c: Context): Promise<unknown> {
   const text = await c.req.text();
-  if (text.trim() === "") return {};
+  if (text === "") return {};
   try {
     return JSON.parse(text);
   } catch {

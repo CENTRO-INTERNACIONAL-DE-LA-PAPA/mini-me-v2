@@ -1,53 +1,27 @@
-import { createHash, randomBytes, randomUUID } from "node:crypto";
+import { randomUUID } from "node:crypto";
 import type { Hono } from "hono";
 import { afterAll, beforeAll, expect, test } from "vitest";
 import { createApp } from "../src/app.ts";
 import type { AppEnv } from "../src/context.ts";
+import { hashOf, newToken, testClient, type Result } from "./support/client.ts";
 import { applyMigrations, startPostgres, type TestPostgres } from "./support/postgres.ts";
 
 let db: TestPostgres;
 let app: Hono<AppEnv>;
+let post: (path: string, body: Record<string, unknown>, token?: string) => Promise<Result>;
+let postRaw: (path: string, body: string, token?: string) => Promise<Result>;
+let enroll: () => Promise<{ installationId: string; token: string }>;
 
 beforeAll(async () => {
   db = await startPostgres();
   await applyMigrations(db.pool);
   app = createApp(db.pool);
+  ({ post, postRaw, enroll } = testClient(app));
 });
 
 afterAll(async () => {
   await db?.stop();
 });
-
-type Json = Record<string, unknown>;
-type Result = { status: number; body: Json };
-
-function newToken(): string {
-  return randomBytes(32).toString("base64url");
-}
-
-function hashOf(token: string): string {
-  return createHash("sha256").update(token, "utf8").digest("base64url");
-}
-
-async function post(path: string, body: Json, token?: string): Promise<Result> {
-  const headers: Record<string, string> = { "content-type": "application/json" };
-  if (token !== undefined) headers.authorization = `Bearer ${token}`;
-  const response = await app.request(path, { method: "POST", headers, body: JSON.stringify(body) });
-  return { status: response.status, body: (await response.json()) as Json };
-}
-
-type Enrolled = { installationId: string; token: string };
-
-async function enroll(): Promise<Enrolled> {
-  const enrolled = { installationId: randomUUID(), token: newToken() };
-  const created = await post("/v1/enroll", {
-    installation_id: enrolled.installationId,
-    channel: "dev",
-    token_hash: hashOf(enrolled.token),
-  });
-  expect(created).toEqual({ status: 201, body: {} });
-  return enrolled;
-}
 
 function reEnroll(installationId: string, token: string): Promise<Result> {
   return post("/v1/enroll", {
@@ -57,10 +31,16 @@ function reEnroll(installationId: string, token: string): Promise<Result> {
   });
 }
 
-// Rotating a token to the hash it already has changes nothing, which makes it the one call that
-// asks whether a token authenticates without also asking anything of the record.
-function authenticates(token: string): Promise<Result> {
-  return post("/v1/rotate", { new_token_hash: hashOf(token) }, token);
+// Whether a token authenticates is all this asks. A consent update naming a revision the record
+// does not hold is refused before anything is written, so asking leaves the record exactly as it
+// was — unlike a rotation, which would answer the question by changing the answer.
+const AUTHENTICATED = 409;
+const UNAUTHENTICATED = 401;
+const NO_SUCH_REVISION = 9_999;
+
+async function authenticating(token: string): Promise<number> {
+  const probe = { share_metrics: false, share_history: false, expected_rev: NO_SUCH_REVISION };
+  return (await post("/v1/consent", probe, token)).status;
 }
 
 // Administrative revocation is not an endpoint: it is this statement, run by whoever administers
@@ -111,8 +91,8 @@ test("re-enrolling repeats the first credential or is refused, and never replace
     body: { error: "already_enrolled" },
   });
 
-  expect((await authenticates(token)).status).toBe(200);
-  expect((await authenticates(replacement)).status).toBe(401);
+  expect(await authenticating(token)).toBe(AUTHENTICATED);
+  expect(await authenticating(replacement)).toBe(UNAUTHENTICATED);
 });
 
 test("a revoked identity cannot be re-enrolled under its old id, and the refusal says how it was revoked", async () => {
@@ -139,8 +119,8 @@ test("either token authenticates during the rotation grace window, and only the 
     status: 200,
     body: {},
   });
-  expect((await authenticates(rotated)).status).toBe(200);
-  expect((await authenticates(token)).status).toBe(200);
+  expect(await authenticating(rotated)).toBe(AUTHENTICATED);
+  expect(await authenticating(token)).toBe(AUTHENTICATED);
 
   // A client that never saw the response above retries the same rotation under the token it still
   // believes in; the record must not chain a second window around a token already superseded.
@@ -157,11 +137,11 @@ test("either token authenticates during the rotation grace window, and only the 
     "UPDATE installations SET previous_token_expires_at = now() - interval '1 second' WHERE installation_id = $1",
     [installationId],
   );
-  expect((await authenticates(token)).status).toBe(401);
-  expect((await authenticates(rotated)).status).toBe(200);
+  expect(await authenticating(token)).toBe(UNAUTHENTICATED);
+  expect(await authenticating(rotated)).toBe(AUTHENTICATED);
 });
 
-test("a hash held as one installation's superseded token resolves to the installation holding it now", async () => {
+test("a hash two installations both match authenticates as neither", async () => {
   const rotating = await enroll();
   await post("/v1/rotate", { new_token_hash: hashOf(newToken()) }, rotating.token);
 
@@ -178,22 +158,22 @@ test("a hash held as one installation's superseded token resolves to the install
 
   const consent = { share_metrics: true, share_history: false, expected_rev: 0 };
   expect(await post("/v1/consent", consent, holder.token)).toEqual({
-    status: 200,
-    body: { consent_rev: 1 },
+    status: 401,
+    body: { error: "unauthenticated" },
   });
   expect(await consentRevisions(holder.installationId, rotating.installationId)).toEqual({
-    [holder.installationId]: 1,
+    [holder.installationId]: 0,
     [rotating.installationId]: 0,
   });
 
-  // The grace window closing must not take the current holder's own credential down with it.
+  // With the grace window closed only one row matches, and the hash is the holder's alone again.
   await db.pool.query(
     "UPDATE installations SET previous_token_expires_at = now() - interval '1 second' WHERE installation_id = $1",
     [rotating.installationId],
   );
-  expect(await post("/v1/consent", { ...consent, expected_rev: 1 }, holder.token)).toEqual({
+  expect(await post("/v1/consent", consent, holder.token)).toEqual({
     status: 200,
-    body: { consent_rev: 2 },
+    body: { consent_rev: 1 },
   });
 });
 
@@ -238,6 +218,15 @@ test("self-revocation is idempotent and never replaces an administrative revocat
   const administrative = await revocation(theirs.installationId);
   expect(await post("/v1/revoke", {}, theirs.token)).toEqual({ status: 200, body: {} });
   expect(await revocation(theirs.installationId)).toEqual(administrative);
+
+  // Revoking takes no fields, but a body that is present and not JSON is a malformed request, not
+  // an absent one: whitespace must not be read as the empty object that would revoke.
+  const untouched = await enroll();
+  expect(await postRaw("/v1/revoke", "   ", untouched.token)).toEqual({
+    status: 422,
+    body: { error: "invalid_body" },
+  });
+  expect((await revocation(untouched.installationId)).revoked_at).toBeNull();
 });
 
 test("an authenticated call from a revoked installation reports the reason that is stored", async () => {

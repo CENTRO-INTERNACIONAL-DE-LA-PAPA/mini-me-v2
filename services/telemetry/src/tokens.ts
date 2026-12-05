@@ -9,6 +9,10 @@ export function hashToken(token: string): Buffer {
   return createHash("sha256").update(token, "utf8").digest();
 }
 
+// Which of an installation's two stored hashes the caller actually presented. A write that must
+// not land on a credential displaced since the caller authenticated pins itself to this one.
+export type Credential = { hash: Buffer; current: boolean };
+
 export function hashesEqual(presented: Buffer, stored: Buffer | null): boolean {
   if (stored === null || presented.length !== stored.length) return false;
   return timingSafeEqual(presented, stored);

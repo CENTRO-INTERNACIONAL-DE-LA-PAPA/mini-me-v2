@@ -1,7 +1,7 @@
 import { createMiddleware } from "hono/factory";
 import type { AppEnv } from "./context.ts";
 import { findByTokenHash, revocationReason, type Installation } from "./installations.ts";
-import { hashToken, hashesEqual } from "./tokens.ts";
+import { hashToken, hashesEqual, type Credential } from "./tokens.ts";
 
 const BEARER = /^Bearer (\S+)$/;
 
@@ -12,9 +12,12 @@ function presentedToken(header: string | undefined): string | null {
 // Which credential was presented is decided here, in constant time, rather than inferred from the
 // row having come back at all; `previous_valid` is read from the same statement as the row, so
 // both halves of the decision are against one clock.
-function accepts(installation: Installation, presented: Buffer): boolean {
-  if (hashesEqual(presented, installation.token_hash)) return true;
-  return installation.previous_valid === true && hashesEqual(presented, installation.previous_token_hash);
+function presentedCredential(installation: Installation, presented: Buffer): Credential | null {
+  if (hashesEqual(presented, installation.token_hash)) return { hash: presented, current: true };
+  if (installation.previous_valid === true && hashesEqual(presented, installation.previous_token_hash)) {
+    return { hash: presented, current: false };
+  }
+  return null;
 }
 
 // Resolves the caller from the bearer token alone; no request carries a client-asserted
@@ -28,7 +31,8 @@ export function authenticate(options: { allowRevoked?: boolean } = {}) {
 
     const presented = hashToken(token);
     const installation = await findByTokenHash(c.get("db"), presented);
-    if (installation === null || !accepts(installation, presented)) {
+    const credential = installation === null ? null : presentedCredential(installation, presented);
+    if (installation === null || credential === null) {
       return c.json({ error: "unauthenticated" }, 401);
     }
     if (installation.revoked_at !== null && options.allowRevoked !== true) {
@@ -36,6 +40,7 @@ export function authenticate(options: { allowRevoked?: boolean } = {}) {
     }
 
     c.set("installation", installation);
+    c.set("credential", credential);
     await next();
   });
 }

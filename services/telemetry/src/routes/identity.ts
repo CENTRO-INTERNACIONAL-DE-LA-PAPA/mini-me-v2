@@ -5,6 +5,7 @@ import { readBody } from "../body.ts";
 import type { AppEnv } from "../context.ts";
 import { consentRev, findById, revocationReason } from "../installations.ts";
 import { isUniqueViolation } from "../pg-errors.ts";
+import { rateLimit } from "../rate-limit.ts";
 import { TOKEN_HASH_BYTES, hashesEqual } from "../tokens.ts";
 
 // How long the superseded token keeps authenticating after a rotation, so a client that never
@@ -34,7 +35,7 @@ const revokeBody = z.object({}).strict();
 
 export const identityRoutes = new Hono<AppEnv>();
 
-identityRoutes.post("/enroll", async (c) => {
+identityRoutes.post("/enroll", rateLimit("enroll"), async (c) => {
   const body = await readBody(c, enrollBody);
   const db = c.get("db");
 
@@ -70,17 +71,30 @@ identityRoutes.post("/rotate", authenticate(), async (c) => {
   const body = await readBody(c, rotateBody);
 
   // Every SET expression reads the row as it was, so one statement moves the current hash into
-  // the grace slot. Matching no row means the stored hash is already the requested one — this
-  // rotation committed on an earlier attempt whose response the client lost, and repeating it
-  // would restart the grace window around a token that is no longer in play.
+  // the grace slot. Matching no row means either that the stored hash is already the requested one
+  // — this rotation committed on an earlier attempt whose response the client lost, and repeating
+  // it would restart the grace window around a token that is no longer in play — or that the
+  // credential this caller authenticated with has since been displaced by a concurrent rotation,
+  // which only this statement can see: authentication read the row before that rotation committed.
+  // Either way the answer is the same no-op 200, and the record is left as the rotation that won
+  // made it.
+  const credential = c.get("credential");
   try {
     await c.get("db").query(
       `UPDATE installations
           SET previous_token_hash = token_hash,
               previous_token_expires_at = now() + $2::interval,
               token_hash = $3
-        WHERE installation_id = $1 AND token_hash <> $3`,
-      [c.get("installation").installation_id, TOKEN_GRACE_WINDOW, body.new_token_hash],
+        WHERE installation_id = $1 AND token_hash <> $3
+          AND CASE WHEN $5::boolean THEN token_hash = $4
+                   ELSE previous_token_hash = $4 AND previous_token_expires_at > now() END`,
+      [
+        c.get("installation").installation_id,
+        TOKEN_GRACE_WINDOW,
+        body.new_token_hash,
+        credential.hash,
+        credential.current,
+      ],
     );
   } catch (error) {
     // Another installation already holds this hash as its credential, so the caller has to pick a

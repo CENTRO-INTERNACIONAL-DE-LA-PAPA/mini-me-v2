@@ -318,7 +318,7 @@ unless told it is allowed on that machine; each task names what to ask the user 
    retained, then purged, with races prevented", "The server enforces both consent tiers
    independently…", "Rate limits and quotas…", "No credential or sensitive content in logs")
 
-- [ ] 9.1 Implement `POST /v1/ingest` per `design/api-contract.md`: bearer-only identity
+- [x] 9.1 Implement `POST /v1/ingest` per `design/api-contract.md`: bearer-only identity
   resolution, `.strict()` Zod schemas keyed by `operation_id`; collect every distinct
   `conversation_id` the batch touches, sort them into one deterministic order, and take an
   advisory-xact-lock for each in that order before any read/write (the lock call itself was
@@ -333,24 +333,59 @@ unless told it is allowed on that machine; each task names what to ask the user 
   one row), the `sync_rev` ordering guard, that a disallowed field/entry is dropped-and-skipped
   without failing the rest of the batch, that two concurrent requests touching the same
   conversation (one upsert, one delete) cannot interleave past each other, and that two concurrent
-  batches sharing two conversations in opposite orders do not deadlock
-- [ ] 9.2 Implement delete handling as a **soft** delete inside the ingest transaction: insert the
+  batches sharing two conversations in opposite orders do not deadlock **Done, verified 2026-12-05**:
+  new `services/telemetry/src/ingest.ts` (the `.strict()` schemas, the sorted
+  `pg_advisory_xact_lock` per conversation taken before any read, dependency-ordered upserts,
+  symmetric consent enforcement, one transaction, acknowledgement built only after `COMMIT`) and
+  `src/routes/ingest.ts`; `src/installations.ts` now also reads `channel`, which the request
+  never carries and every analytical row needs. `cd services/telemetry && npm test` — 17 tests
+  pass (3 files); `npx tsc --noEmit` clean. Each new test was shown to fail against a broken
+  implementation before being kept: dropping the sort in `lockOrder` turns the deadlock test red
+  (`expected [ 500, 200 ] to deeply equal [ 200, 200 ]` — a real Postgres deadlock), and removing
+  the lock call turns both the serialization test (`expected true to be false`) and the deadlock
+  test red. Note for the drainer (§9.5): a byte-identical resend acknowledges every operation,
+  but the `conversations` entry comes back `skipped: stale_sync_rev`, since its `sync_rev` is no
+  longer *greater* than what is stored — dequeued exactly like an applied one
+- [x] 9.2 Implement delete handling as a **soft** delete inside the ingest transaction: insert the
   tombstone (idempotent) and, only if not already deleted, set `deleted_at`/`purge_after` —
   **never** issue `DELETE FROM conversations` here (that statement belongs only to §9.3); verify
   that immediately afterward the conversation and its dependents are still physically present
   (`count = 1` each, as already shown live in design.md's Validation) while an ordinary
   `deleted_at IS NULL`-filtered query finds none of them, and that duplicate delete requests never
-  extend `purge_after`
-- [ ] 9.3 Implement the hourly purge trigger (its `DELETE FROM conversations WHERE deleted_at IS
+  extend `purge_after` **Done, verified 2026-12-05**: `softDelete` in
+  `services/telemetry/src/ingest.ts` inserts the tombstone `ON CONFLICT DO NOTHING` and sets
+  `deleted_at`/`purge_after` only `WHERE deleted_at IS NULL`; no `DELETE FROM conversations`
+  anywhere in the ingest path. Covered by `tests/ingest.test.ts`'s "a deleted conversation keeps
+  its data physically…": all four counts stay at 1 while the ordinary `deleted_at IS NULL` query
+  sees none of them, and a repeated delete leaves `purge_after` identical. Replacing the soft
+  delete with a hard one turns that test red (`expected { conversations: +0 … } to deeply equal
+  { conversations: 1 … }`)
+- [x] 9.3 Implement the hourly purge trigger (its `DELETE FROM conversations WHERE deleted_at IS
   NOT NULL AND purge_after <= now()` is the **only** place a hard delete happens during normal
   operation — cascading dependent-row removal via `ON DELETE CASCADE` was already validated
   directly for this exact statement shape) and the administrative immediate-erasure path (an
   access-controlled operation, not a public endpoint); verify a past-retention conversation is
   fully purged, cascading correctly, leaving only its tombstone, and that a late upsert attempt
-  against it is rejected both right after the soft-delete and after this purge has run
-- [ ] 9.4 Implement the Postgres-backed rate limiter (per-installation, per-IP, and the global
+  against it is rejected both right after the soft-delete and after this purge has run **Done, verified
+  2026-12-05**: `purgeExpired` in `services/telemetry/src/retention.ts`, invoked hourly by the new
+  `maintenance` function (`src/maintenance.ts`) through the `0 * * * *` schedule trigger declared
+  in `neon.ts` — a function of its own rather than a path on the service, so `/v1` stays exactly
+  the contract's surface. Immediate erasure stays a manual, access-controlled operation and is now
+  written out in `README.md` beside the administrative-revocation note, tombstone-first so an
+  in-flight batch cannot store the conversation again. Verified by the same test: the purge
+  removes the conversation and all three dependent tables, leaves the tombstone, and the late
+  upsert is `skipped: tombstoned` both before and after it. Declaring the trigger is repository
+  configuration only — applying it to the Neon project needs the user's go-ahead
+- [x] 9.4 Implement the Postgres-backed rate limiter (per-installation, per-IP, and the global
   aggregate counter keyed by the all-zeros sentinel installation id) and its hourly expiry sweep;
-  verify an over-limit request is refused without partial effect
+  verify an over-limit request is refused without partial effect **Done, verified 2026-12-05**: `services/telemetry/src/rate-limit.ts` — fixed windows in
+  `rate_limit_counters`, one statement bumping every scope at once (the caller's installation, a
+  version-8 UUID derived from its source address, and the all-zeros aggregate sentinel), a daily
+  per-installation quota alongside the per-minute one, `Retry-After` on the refusal, and
+  `sweepRateLimitCounters` run by the hourly `maintenance` function. Applied to `/v1/enroll` and
+  `/v1/ingest`; `/v1/ingest` also refuses a body over 1 MiB with `413` before reading it and caps
+  each array at 500 entries. `tests/ingest.test.ts`'s "a request over its rate limit is refused…"
+  shows the `429` leaving the database exactly as it was
 - [ ] 9.5 Implement the Rust-side drainer: batch by entity type from both `sync_outbox` and
   `pending_deletes`, resolve local content applying the generation-comparison eligibility check
   (§5.5), send, remove local rows only for `operation_id`s present in `applied` or `skipped`; on a
@@ -360,8 +395,15 @@ unless told it is allowed on that machine; each task names what to ask the user 
   `Retry-After`), leave rows queued for the next natural drain tick; verify a network error leaves
   rows queued and a later retry succeeds, and that a permanently-malformed single operation does
   not block the rest of the queue from draining
-- [ ] 9.6 Verify logging never includes a bearer token, full request bodies, or raw database
-  error detail, across a success, a validation failure, and a rate-limit rejection
+- [x] 9.6 Verify logging never includes a bearer token, full request bodies, or raw database
+  error detail, across a success, a validation failure, and a rate-limit rejection **Done,
+  verified 2026-12-05**: one request log line per response in `src/app.ts` (method, path, status,
+  installation id — never the token, the body or a field of it), and `onError` now reports the
+  error class plus the SQLSTATE from the existing `src/pg-errors.ts`, never the driver's message
+  or detail. `tests/ingest.test.ts`'s "no log line carries a token, a request body, or a database
+  error's own detail" captures `console.log`/`console.error` across a success, a `422`, a `500`
+  from a foreign-key violation and a `429`, asserts each was logged, and asserts no line contains
+  the bearer token, the conversation title or the message content
 
 ## 10. End-to-end verification
 

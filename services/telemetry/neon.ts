@@ -9,5 +9,14 @@ export default defineConfig({
       name: "mini-me telemetry",
       source: "src/index.ts",
     },
+    // Separate from the service above so the purge and the counter sweep are not one more path on
+    // the v1 surface the API contract describes.
+    maintenance: {
+      name: "mini-me telemetry maintenance",
+      source: "src/maintenance.ts",
+    },
+  },
+  triggers: {
+    hourly: { type: "schedule", function: "maintenance", cron: "0 * * * *" },
   },
 });
