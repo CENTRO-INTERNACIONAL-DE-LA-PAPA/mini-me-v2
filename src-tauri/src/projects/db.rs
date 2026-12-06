@@ -320,7 +320,7 @@ CREATE TABLE conversation_identities (
     first_queued_at           INTEGER NOT NULL
 );
 
--- A local durable queue of pointers ready to sync, drained in `queued_at, id` order -- never a
+-- A local durable queue of pointers ready to sync, drained in the order it was written -- never a
 -- copy of the entity's content. `metrics_gen_at_enqueue`/`history_gen_at_enqueue` each hold the
 -- matching Settings consent generation at the moment this row was queued, or null if that tier
 -- did not authorize it; a stamped generation older than the tier's current one means that tier

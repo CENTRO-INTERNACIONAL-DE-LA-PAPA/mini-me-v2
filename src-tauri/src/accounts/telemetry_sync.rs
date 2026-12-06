@@ -8,6 +8,7 @@ use std::time::Duration;
 use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use serde::Deserialize;
+use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use uuid::Uuid;
 
@@ -24,6 +25,61 @@ const TIMEOUT: Duration = Duration::from_secs(10);
 
 /// 256 bits, as the API contract asks of the token.
 const TOKEN_BYTES: usize = 32;
+
+/// One call to the service. Everything that talks to it goes through this, so a test can answer
+/// without a service running anywhere.
+pub trait Service {
+    /// POSTs `body` to `path`, presenting `token` as the bearer when the endpoint is
+    /// authenticated.
+    fn post(&self, path: &str, token: Option<&str>, body: &Value) -> Result<Answer, SyncError>;
+}
+
+/// What the service answered.
+pub struct Answer {
+    pub status: u16,
+    pub body: Value,
+    /// How long `Retry-After` asked the caller to wait before trying again, when it said.
+    pub retry_after: Option<Duration>,
+}
+
+/// The service over HTTPS, at the address the environment names.
+pub struct Http {
+    base: String,
+}
+
+impl Http {
+    /// Fails while no address is configured, which is what keeps the app from sending anything
+    /// anywhere until one is.
+    pub fn configured() -> Result<Self, SyncError> {
+        Ok(Self { base: service_url()? })
+    }
+}
+
+impl Service for Http {
+    fn post(&self, path: &str, token: Option<&str>, body: &Value) -> Result<Answer, SyncError> {
+        let base = &self.base;
+        let mut request = reqwest::blocking::Client::new()
+            .post(format!("{base}{path}"))
+            .timeout(TIMEOUT)
+            .json(body);
+        if let Some(token) = token {
+            request = request.bearer_auth(token);
+        }
+        let response = request.send().map_err(|_| SyncError::Unreachable)?;
+        let status = response.status().as_u16();
+        let retry_after = response
+            .headers()
+            .get(reqwest::header::RETRY_AFTER)
+            .and_then(|value| value.to_str().ok())
+            .and_then(|value| value.trim().parse::<u64>().ok())
+            .map(Duration::from_secs);
+        Ok(Answer {
+            status,
+            body: response.json().unwrap_or(Value::Null),
+            retry_after,
+        })
+    }
+}
 
 /// Who revoked an identity, which decides whether the app may ever enroll again on its own.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -84,6 +140,7 @@ pub fn next_step(error: &SyncError, admin_revoked: bool) -> NextStep {
 ///
 /// Nothing at all is enrolled while `admin_revoked` stands, however the consent toggles move.
 pub fn ensure_identity(
+    service: &dyn Service,
     current: Option<Uuid>,
     channel: &str,
     admin_revoked: bool,
@@ -102,15 +159,83 @@ pub fn ensure_identity(
         },
         None => fresh_start()?,
     };
-    let Err(error) = enroll(installation_id, channel) else {
+    let Err(error) = enroll(service, installation_id, channel) else {
         return Ok(installation_id);
     };
     if next_step(&error, admin_revoked) != NextStep::EnrollAfresh {
         return Err(error);
     }
     let fresh = fresh_start()?;
-    enroll(fresh, channel)?;
+    enroll(service, fresh, channel)?;
     Ok(fresh)
+}
+
+/// The two consent tiers as the user has them set, which the service stores and enforces for
+/// itself: until it is told, a freshly enrolled identity shares neither.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Consented {
+    pub share_metrics: bool,
+    pub share_history: bool,
+}
+
+/// How the service answers a consent update it refuses.
+#[derive(Deserialize)]
+struct Standing {
+    current_rev: u64,
+    share_metrics: bool,
+    share_history: bool,
+}
+
+/// Tells the service what the user consented to, returning the revision it holds afterward --
+/// which the caller persists, so the next update names the right one.
+///
+/// `expected_rev` makes the update a compare-and-swap. A refusal carries the state that stands:
+/// when that is already what was asked for there is nothing left to do, and otherwise the update
+/// is made once more against the revision the refusal named.
+pub fn report_consent(
+    service: &dyn Service,
+    token: &str,
+    want: Consented,
+    expected_rev: u64,
+) -> Result<u64, SyncError> {
+    match update_consent(service, token, want, expected_rev)? {
+        Ok(rev) => Ok(rev),
+        Err(standing) if (standing.share_metrics, standing.share_history)
+            == (want.share_metrics, want.share_history) =>
+        {
+            Ok(standing.current_rev)
+        }
+        Err(standing) => update_consent(service, token, want, standing.current_rev)?
+            .map_err(|_| SyncError::Unexpected),
+    }
+}
+
+/// `Ok(rev)` when the update applied, `Err(standing)` when the revision it named was stale.
+fn update_consent(
+    service: &dyn Service,
+    token: &str,
+    want: Consented,
+    expected_rev: u64,
+) -> Result<Result<u64, Standing>, SyncError> {
+    let body = json!({
+        "share_metrics": want.share_metrics,
+        "share_history": want.share_history,
+        "expected_rev": expected_rev,
+    });
+    let answer = service.post("/v1/consent", Some(token), &body)?;
+    match answer.status {
+        200 => match answer.body.get("consent_rev").and_then(Value::as_u64) {
+            Some(rev) => Ok(Ok(rev)),
+            None => Err(SyncError::Unexpected),
+        },
+        409 => match serde_json::from_value::<Standing>(answer.body) {
+            Ok(standing) => Ok(Err(standing)),
+            Err(_) => Err(SyncError::Unexpected),
+        },
+        401 => Err(refusal(serde_json::from_value(answer.body).ok())),
+        429 => Err(SyncError::Unreachable),
+        _ => Err(SyncError::Unexpected),
+    }
 }
 
 /// Drops whatever credential is held and names a new identity for it; nothing of the old one is
@@ -132,23 +257,21 @@ pub fn held_credential() -> Result<String, SyncError> {
 /// Registers `installation_id`, reusing the credential already stored when there is one -- that
 /// retry is what makes a lost answer harmless -- and generating and storing one first when there
 /// is not, so the credential exists locally before anything is told about it.
-pub fn enroll(installation_id: Uuid, channel: &str) -> Result<(), SyncError> {
-    let base = service_url()?;
+pub fn enroll(
+    service: &dyn Service,
+    installation_id: Uuid,
+    channel: &str,
+) -> Result<(), SyncError> {
     let token = credential()?;
-    let body = serde_json::json!({
+    let body = json!({
         "installation_id": installation_id,
         "channel": channel,
         "token_hash": token_hash(&token),
     });
-    let response = reqwest::blocking::Client::new()
-        .post(format!("{base}/v1/enroll"))
-        .timeout(TIMEOUT)
-        .json(&body)
-        .send()
-        .map_err(|_| SyncError::Unreachable)?;
-    match response.status().as_u16() {
+    let answer = service.post("/v1/enroll", None, &body)?;
+    match answer.status {
         200 | 201 => Ok(()),
-        409 => Err(refusal(response.json::<Refusal>().ok())),
+        409 => Err(refusal(serde_json::from_value(answer.body).ok())),
         429 => Err(SyncError::Unreachable),
         _ => Err(SyncError::Unexpected),
     }
@@ -207,7 +330,100 @@ fn service_url() -> Result<String, SyncError> {
 
 #[cfg(test)]
 mod tests {
+    use std::sync::Mutex;
+
     use super::*;
+
+    /// Stands in for the service, keeping consent the way it really does: a state that starts
+    /// shared-nothing, a revision that only advances, and a refusal carrying what stands.
+    struct FakeConsent {
+        stored: Mutex<(Consented, u64)>,
+        calls: Mutex<usize>,
+    }
+
+    impl FakeConsent {
+        fn holding(share_metrics: bool, share_history: bool, rev: u64) -> Self {
+            Self {
+                stored: Mutex::new((Consented { share_metrics, share_history }, rev)),
+                calls: Mutex::new(0),
+            }
+        }
+
+        fn consent(&self) -> Consented {
+            self.stored.lock().unwrap().0
+        }
+
+        /// How many requests the last call took, counted from zero again.
+        fn requests(&self) -> usize {
+            std::mem::take(&mut *self.calls.lock().unwrap())
+        }
+    }
+
+    impl Service for FakeConsent {
+        fn post(&self, path: &str, token: Option<&str>, body: &Value) -> Result<Answer, SyncError> {
+            assert_eq!(path, "/v1/consent");
+            assert_eq!(token, Some("held"), "the consent call is authenticated");
+            *self.calls.lock().unwrap() += 1;
+            let mut stored = self.stored.lock().unwrap();
+            let want = Consented {
+                share_metrics: body["share_metrics"].as_bool().unwrap(),
+                share_history: body["share_history"].as_bool().unwrap(),
+            };
+            if body["expected_rev"].as_u64().unwrap() != stored.1 {
+                return Ok(Answer {
+                    status: 409,
+                    body: json!({
+                        "current_rev": stored.1,
+                        "share_metrics": stored.0.share_metrics,
+                        "share_history": stored.0.share_history,
+                    }),
+                    retry_after: None,
+                });
+            }
+            *stored = (want, stored.1 + 1);
+            Ok(Answer { status: 200, body: json!({ "consent_rev": stored.1 }), retry_after: None })
+        }
+    }
+
+    #[test]
+    fn the_service_is_told_what_was_consented_to_however_stale_the_revision() {
+        // A freshly enrolled identity shares nothing until it is told otherwise.
+        let service = FakeConsent::holding(false, false, 0);
+        let metrics_only = Consented { share_metrics: true, share_history: false };
+        assert_eq!(report_consent(&service, "held", metrics_only, 0).unwrap(), 1);
+        assert_eq!(service.consent(), metrics_only);
+        assert_eq!(service.requests(), 1);
+
+        let both = Consented { share_metrics: true, share_history: true };
+        assert_eq!(report_consent(&service, "held", both, 1).unwrap(), 2);
+        assert_eq!(service.consent(), both);
+        service.requests();
+
+        // The stored revision has moved on without this app knowing, so its update is refused.
+        *service.stored.lock().unwrap() = (both, 5);
+        let history_only = Consented { share_metrics: false, share_history: true };
+        assert_eq!(
+            report_consent(&service, "held", history_only, 2).unwrap(),
+            6,
+            "the refusal carried the revision that stands, and the update was made again on it"
+        );
+        assert_eq!(service.consent(), history_only);
+        assert_eq!(service.requests(), 2);
+
+        // A refusal whose state is already the one asked for leaves nothing to do.
+        *service.stored.lock().unwrap() = (history_only, 9);
+        assert_eq!(report_consent(&service, "held", history_only, 6).unwrap(), 9);
+        assert_eq!(service.requests(), 1, "nothing is sent twice to say what already stands");
+    }
+
+    /// Answers nothing: the cases it is used for are settled before any request is made.
+    struct Unreached;
+
+    impl Service for Unreached {
+        fn post(&self, _: &str, _: Option<&str>, _: &Value) -> Result<Answer, SyncError> {
+            panic!("no request belongs in this case");
+        }
+    }
 
     #[test]
     fn only_a_credential_that_can_never_be_proven_again_earns_a_fresh_identity() {
@@ -230,7 +446,7 @@ mod tests {
         // otherwise would, so turning a toggle off and back on cannot work around it.
         assert_eq!(next_step(&lost, true), NextStep::Stop);
         assert_eq!(next_step(&SyncError::AlreadyEnrolled, true), NextStep::Stop);
-        let refused = ensure_identity(None, "dev", true);
+        let refused = ensure_identity(&Unreached, None, "dev", true);
         assert!(
             matches!(refused, Err(SyncError::Revoked(RevokedBy::Administrator))),
             "{refused:?}"

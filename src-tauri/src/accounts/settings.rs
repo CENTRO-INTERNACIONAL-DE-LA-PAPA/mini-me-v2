@@ -59,6 +59,10 @@ pub struct Settings {
     /// The telemetry identity usage data is shared under; none until the app has enrolled.
     #[serde(default)]
     pub telemetry_installation_id: Option<Uuid>,
+    /// The consent revision the service last reported holding for this identity. It is what
+    /// makes the next update a compare-and-swap, so it starts again at 0 with a new identity.
+    #[serde(default)]
+    pub telemetry_consent_rev: u64,
     /// Bumped by one each time "Share usage metrics" goes from on to off, so every operation
     /// stamped with an older value is one that tier no longer authorizes -- permanently, however
     /// often it is turned back on.
@@ -262,6 +266,7 @@ impl Settings {
             share_usage_metrics: sharing_on(),
             share_conversation_history: false,
             telemetry_installation_id: None,
+            telemetry_consent_rev: 0,
             share_metrics_generation: 0,
             share_history_generation: 0,
             telemetry_admin_revoked: false,
@@ -328,6 +333,13 @@ impl Settings {
 
     pub fn set_share_history(&mut self, on: bool) {
         turn(on, &mut self.share_conversation_history, &mut self.share_history_generation);
+    }
+
+    /// Records the identity sharing now runs under. The service holds no consent for a new one
+    /// and counts its revisions from zero, so the stored revision starts again with it.
+    pub fn enrolled(&mut self, identity: Uuid) {
+        self.telemetry_installation_id = Some(identity);
+        self.telemetry_consent_rev = 0;
     }
 
     pub fn consent(&self) -> Consent {

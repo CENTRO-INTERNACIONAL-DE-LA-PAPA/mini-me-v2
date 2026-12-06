@@ -68,8 +68,8 @@ pub fn insert(conn: &Connection, consent: &Consent) -> AppResult<ConversationSum
         status: None,
     };
     conn.execute(
-        "INSERT INTO conversations (id, title, created_at, last_activity_at, sync_rev) \
-         VALUES (?1, ?2, ?3, ?4, 1)",
+        "INSERT INTO conversations (id, title, created_at, last_activity_at) \
+         VALUES (?1, ?2, ?3, ?4)",
         params![summary.id.to_string(), summary.title, now, now],
     )?;
     outbox::queue(conn, consent, summary.id, &[(Entity::Conversation, summary.id)])?;
@@ -93,11 +93,11 @@ pub fn rename(project: &Project, conversation_id: Uuid, title: &str) -> AppResul
     }
     let state = project.lock();
     state.require_conversation(conversation_id)?;
-    // `sync_rev` is what makes a title change visible to sync: it adds no event, so `last_seq`
-    // alone would leave the new title indistinguishable from a stale retry of the old one.
+    // A title change adds no event, so `last_seq` leaves the new title indistinguishable from a
+    // stale retry of the old one; queuing the upsert is what moves `sync_rev` and tells them apart.
     let tx = state.conn.unchecked_transaction()?;
     tx.execute(
-        "UPDATE conversations SET title = ?1, sync_rev = sync_rev + 1 WHERE id = ?2",
+        "UPDATE conversations SET title = ?1 WHERE id = ?2",
         params![title, conversation_id.to_string()],
     )?;
     outbox::queue(
@@ -179,7 +179,7 @@ pub fn set_title_if_default(project: &Project, conversation_id: Uuid, title: &st
     let state = project.lock();
     let tx = state.conn.unchecked_transaction()?;
     let changed = tx.execute(
-        "UPDATE conversations SET title = ?1, sync_rev = sync_rev + 1 WHERE id = ?2 AND title = ?3",
+        "UPDATE conversations SET title = ?1 WHERE id = ?2 AND title = ?3",
         params![title, conversation_id.to_string(), DEFAULT_TITLE],
     )?;
     if changed > 0 {
@@ -1002,4 +1002,36 @@ mod tests {
         assert_eq!(saved, paused);
     }
 
+    #[test]
+    fn each_message_takes_the_next_position_in_its_own_conversation() {
+        let (_dir, project) = temp_project();
+        let first_conversation = create(&project).unwrap().id;
+        let second_conversation = create(&project).unwrap().id;
+        let question = send_message(&project, first_conversation, text("one"), new_id()).unwrap();
+        let reply = start_reply(&project, first_conversation, question.id, echo()).unwrap();
+        let elsewhere = send_message(&project, second_conversation, text("one"), new_id()).unwrap();
+
+        let state = project.lock();
+        let position = |message: Uuid| -> i64 {
+            state
+                .conn
+                .query_row(
+                    "SELECT sequence_number FROM messages WHERE id = ?1",
+                    params![message.to_string()],
+                    |row| row.get(0),
+                )
+                .unwrap()
+        };
+        assert_eq!(position(question.id), 1);
+        assert_eq!(position(reply), 2, "consecutive within one Conversation");
+        assert_eq!(position(elsewhere.id), 1, "each Conversation counts from one");
+
+        // The remote `UNIQUE(conversation_id, sequence_number)` has a local counterpart, so a
+        // repeat cannot reach the service even if two sends somehow settled on one position.
+        let repeat = state.conn.execute(
+            "UPDATE messages SET sequence_number = 1 WHERE id = ?1",
+            params![reply.to_string()],
+        );
+        assert!(repeat.is_err(), "a second message at position 1 is refused");
+    }
 }

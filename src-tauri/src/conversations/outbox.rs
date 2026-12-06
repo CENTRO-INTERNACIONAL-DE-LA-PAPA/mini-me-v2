@@ -135,12 +135,14 @@ pub fn next_batch(conn: &Connection, now: Generations) -> AppResult<NextBatch> {
     Ok(batch)
 }
 
-/// The queue in drain order, oldest first.
+/// The queue in the order it was written, which is also the order it has to drain in: a reply
+/// queued together with the message it answers must not reach the service in an earlier batch
+/// than that message.
 pub fn pending(conn: &Connection) -> AppResult<Vec<Queued>> {
     let mut stmt = conn.prepare(
         "SELECT id, telemetry_installation_id, entity_type, entity_id, op, \
          metrics_gen_at_enqueue, history_gen_at_enqueue FROM sync_outbox \
-         ORDER BY queued_at, id",
+         ORDER BY queued_at, rowid",
     )?;
     let rows = stmt.query_map([], |row| {
         Ok(QueuedRow {
@@ -188,6 +190,58 @@ pub fn remove(conn: &Connection, operations: &[Uuid]) -> AppResult<()> {
     Ok(())
 }
 
+/// `entities` with the message every queued reply answers, and so on up the chain, each placed
+/// before the message naming it.
+///
+/// The service refuses a batch whose `reply_to` names a message it has never received, which is
+/// what a reply queued after sharing began mid-conversation would otherwise do. Queuing the
+/// parent again when it was already sent costs one idempotent upsert; leaving it out costs the
+/// whole batch.
+fn with_parents(conn: &Connection, entities: &[(Entity, Uuid)]) -> AppResult<Vec<(Entity, Uuid)>> {
+    let mut queued: Vec<(Entity, Uuid)> = Vec::with_capacity(entities.len());
+    let mut seen: HashSet<Uuid> = HashSet::new();
+    for (entity, id) in entities {
+        if *entity != Entity::Message {
+            queued.push((*entity, *id));
+            continue;
+        }
+        let mut chain = Vec::new();
+        let mut next = Some(*id);
+        while let Some(message_id) = next {
+            if !seen.insert(message_id) {
+                break;
+            }
+            chain.push(message_id);
+            next = replied_to(conn, message_id)?;
+        }
+        queued.extend(chain.into_iter().rev().map(|id| (Entity::Message, id)));
+    }
+    Ok(queued)
+}
+
+fn replied_to(conn: &Connection, message_id: Uuid) -> AppResult<Option<Uuid>> {
+    let parent: Option<String> = conn
+        .query_row(
+            "SELECT reply_to FROM messages WHERE id = ?1",
+            params![message_id.to_string()],
+            |row| row.get(0),
+        )
+        .optional()?
+        .flatten();
+    parent.map(|id| parse_id(&id, "Message")).transpose()
+}
+
+/// The only thing that ever moves `sync_rev`. It orders one conversation's upserts for the
+/// service, which keeps the newest and skips anything not strictly newer, so every queued upsert
+/// has to carry a number no earlier one carried. It means nothing locally.
+fn advance(conn: &Connection, conversation_id: Uuid) -> AppResult<()> {
+    conn.execute(
+        "UPDATE conversations SET sync_rev = sync_rev + 1 WHERE id = ?1",
+        params![conversation_id.to_string()],
+    )?;
+    Ok(())
+}
+
 /// The generation of each tier that authorizes queuing `entity` right now.
 struct Stamps {
     metrics: Option<i64>,
@@ -223,15 +277,18 @@ pub fn queue(
     if owner(conn, conversation_id)?.is_some_and(|owner| owner != identity) {
         return Ok(());
     }
-    let queued: Vec<_> = entities
-        .iter()
-        .filter_map(|(entity, id)| stamps(consent, *entity).map(|stamps| (*entity, *id, stamps)))
+    let queued: Vec<_> = with_parents(conn, entities)?
+        .into_iter()
+        .filter_map(|(entity, id)| stamps(consent, entity).map(|stamps| (entity, id, stamps)))
         .collect();
     if queued.is_empty() {
         return Ok(());
     }
     let queued_at = now_ms();
     record_owner(conn, conversation_id, &identity, queued_at)?;
+    if queued.iter().any(|(entity, ..)| *entity == Entity::Conversation) {
+        advance(conn, conversation_id)?;
+    }
     for (entity, entity_id, stamps) in queued {
         conn.execute(
             "INSERT INTO sync_outbox (id, telemetry_installation_id, entity_type, entity_id, op, \
@@ -701,6 +758,65 @@ mod tests {
         assert!(
             sync_rev() > before,
             "a title adds no event, so only sync_rev can tell the service which is newer"
+        );
+    }
+
+    #[test]
+    fn a_reply_queues_the_message_it_answers_even_when_sharing_began_after_it() {
+        let consent = Arc::new(Mutex::new(Consent::default()));
+        let (_dir, project) = temp_project_sharing(Arc::clone(&consent));
+        let conversation = create(&project).unwrap().id;
+        let question = send_message(&project, conversation, text("why"), new_id()).unwrap();
+        let reply = start_reply(&project, conversation, question.id, echo()).unwrap();
+        assert!(
+            pending(&project.lock().conn).unwrap().is_empty(),
+            "nothing was shared while the question was asked"
+        );
+        *consent.lock().unwrap() = sharing(new_id());
+
+        complete_reply(&project, reply).unwrap();
+
+        let messages: Vec<Uuid> = pending(&project.lock().conn)
+            .unwrap()
+            .iter()
+            .filter(|operation| operation.entity == Entity::Message)
+            .map(|operation| operation.entity_id)
+            .collect();
+        assert_eq!(
+            messages,
+            vec![question.id, reply],
+            "the question the service never received goes with the reply naming it, and first"
+        );
+    }
+
+    #[test]
+    fn every_queued_upsert_of_one_conversation_is_newer_than_the_last() {
+        let (_dir, project) = temp_project_sharing(Arc::new(Mutex::new(sharing(new_id()))));
+        let sync_rev = |conversation: Uuid| -> i64 {
+            project
+                .lock()
+                .conn
+                .query_row(
+                    "SELECT sync_rev FROM conversations WHERE id = ?1",
+                    params![conversation.to_string()],
+                    |row| row.get(0),
+                )
+                .unwrap()
+        };
+        let conversation = create(&project).unwrap().id;
+        let created = sync_rev(conversation);
+        let question = send_message(&project, conversation, text("why"), new_id()).unwrap();
+        let asked = sync_rev(conversation);
+        let reply = start_reply(&project, conversation, question.id, echo()).unwrap();
+
+        complete_reply(&project, reply).unwrap();
+
+        let ended = sync_rev(conversation);
+        assert!(created > 0, "a Conversation is queued the moment it exists");
+        assert!(asked > created, "{asked} is not newer than {created}");
+        assert!(
+            ended > asked,
+            "a reply that ends queues its Conversation, and the service keeps only what is              strictly newer than what it holds: {ended} is not newer than {asked}"
         );
     }
 

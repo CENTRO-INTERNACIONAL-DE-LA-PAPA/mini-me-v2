@@ -20,12 +20,13 @@ use crate::accounts::settings::{
     AiSettings, CodeApproval, Consent, CustomEndpoint, DebugSettings, HomeSettings, Settings,
 };
 use crate::accounts::telemetry_db;
+use crate::accounts::telemetry_drain;
 use crate::accounts::telemetry_sync::{self, RevokedBy, SyncError};
 use crate::accounts::user_profile::{ProfileStore, UserProfile};
 use crate::app::features::{self, FEATURES, FeatureFlag};
 use crate::app::updates::{UpdateStatus, Updates};
 use crate::conversations::history::HISTORY_BUDGET_CHARS;
-use crate::conversations::outbox;
+use crate::conversations::outbox::{self, Generations};
 use crate::conversations::{self, ConversationSummary, SendMessageInput};
 use crate::documents::comments;
 use crate::documents::quarto;
@@ -64,6 +65,14 @@ const MODEL_TEST_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(6
 
 /// How long a draft may go without new text before it is stopped.
 const DRAFT_IDLE: std::time::Duration = std::time::Duration::from_secs(90);
+
+/// How often the usage-data queues are offered to the service. A pass that fails leaves
+/// everything queued for the next one, so this cadence is also the retry backoff.
+const DRAIN_EVERY: Duration = Duration::from_secs(60);
+
+/// The longest a `Retry-After` can hold the next pass back, so an outlandish value cannot stop
+/// sharing for the rest of the session.
+const DRAIN_BACKOFF: Duration = Duration::from_secs(3600);
 
 /// The key account Jev's routing uses.
 
@@ -172,6 +181,8 @@ impl AppState {
         if !cfg!(debug_assertions) {
             updates.spawn(app.clone());
         }
+        let draining = app.clone();
+        std::thread::spawn(move || Self::drain_periodically(&draining));
         Ok(Self {
             is_canary,
             app_version,
@@ -190,6 +201,60 @@ impl AppState {
             ai2,
             dropped: Mutex::new(Vec::new()),
         })
+    }
+
+    /// One pass over every open Project's queue and over the deletions their Projects left
+    /// behind, returning how long the service asked to be left alone for.
+    ///
+    /// Nothing leaves the device until an address is configured and an identity enrolled, and a
+    /// pass that reaches nobody simply leaves everything queued for the next one -- that cadence
+    /// is the retry backoff.
+    pub fn drain_usage_data(&self) -> Option<Duration> {
+        let settings = self.settings();
+        let identity = settings.telemetry_installation_id?;
+        if settings.telemetry_admin_revoked {
+            return None;
+        }
+        let service = telemetry_sync::Http::configured().ok()?;
+        let token = telemetry_sync::held_credential().ok()?;
+        let sender = telemetry_drain::Sender { service: &service, token: &token };
+        let now = Generations::of(&settings.consent());
+
+        let mut wait = None;
+        let projects: Vec<Arc<Project>> = locked(&self.open_projects).values().cloned().collect();
+        for project in projects {
+            let batch = telemetry_drain::batch(&project.lock().conn, project.id, identity, now);
+            let Ok(batch) = batch else { continue };
+            if batch.is_empty() {
+                continue;
+            }
+            let drained = telemetry_drain::send(&sender, batch);
+            wait = wait.max(drained.retry_after);
+            let _ = telemetry_drain::settle(&project.lock().conn, &drained);
+        }
+
+        if let Ok(conn) = telemetry_db::open(&self.config_dir)
+            && let Ok(batch) = telemetry_drain::owed_batch(&conn, identity)
+            && !batch.is_empty()
+        {
+            let drained = telemetry_drain::send(&sender, batch);
+            wait = wait.max(drained.retry_after);
+            let _ = telemetry_drain::settle_owed(&conn, &drained);
+        }
+        wait
+    }
+
+    /// Offers the queues to the service for as long as the app runs, waiting first: the state it
+    /// needs is only managed once `init` has returned.
+    fn drain_periodically(app: &AppHandle) {
+        loop {
+            std::thread::sleep(DRAIN_EVERY);
+            if let Some(state) = app.try_state::<AppState>()
+                && let Some(wait) = state.drain_usage_data()
+            {
+                std::thread::sleep(wait.min(DRAIN_BACKOFF));
+            }
+        }
     }
 
     /// Replaces the previous drop's paths.
@@ -223,35 +288,75 @@ impl AppState {
     }
 
     /// Flips one tier of consent, saving it together with the generation its off transition
-    /// advances, and enrolls an identity if sharing has just started without one. An
-    /// administrative revocation the app remembers stops the enrollment and is reported as
-    /// such, rather than the toggle quietly doing nothing.
+    /// advances, enrolling an identity if sharing has just started without one, and telling the
+    /// service what the user now consented to. An administrative revocation the app remembers
+    /// stops the enrollment and is reported as such, rather than the toggle quietly doing nothing.
     fn share(&self, on: bool, turn: fn(&mut Settings, bool)) -> AppResult<UsageSharing> {
         let settings = self.change_consent(|settings| turn(settings, on))?;
-        let enrolled = settings.telemetry_installation_id.is_some();
-        if !on || enrolled || settings.telemetry_admin_revoked {
+        if settings.telemetry_admin_revoked {
             return Ok(UsageSharing::of(&settings));
         }
+        let settings = match settings.telemetry_installation_id {
+            Some(_) => settings,
+            // Turning a tier on is what starts an identity; turning one off never does.
+            None if on => self.enroll()?,
+            None => return Ok(UsageSharing::of(&settings)),
+        };
+        self.report_consent(settings)
+    }
+
+    /// Registers a telemetry identity, remembering an administrative revocation for good: from
+    /// here on no consent toggle enrolls anything at all.
+    fn enroll(&self) -> AppResult<Settings> {
         let channel = self.channel();
-        let revoked = settings.telemetry_admin_revoked;
-        // `reqwest`'s blocking client must not run inside the async runtime Tauri commands use.
-        let enrolling = std::thread::spawn(move || {
-            telemetry_sync::ensure_identity(None, channel, revoked)
-        })
-        .join()
-        .unwrap_or(Err(SyncError::Unreachable));
-        let settings = match enrolling {
-            Ok(identity) => {
-                self.change_consent(|settings| settings.telemetry_installation_id = Some(identity))?
-            }
-            // Remembered for good: from here on no consent toggle enrolls anything at all.
+        match self.off_the_runtime(move |service| {
+            telemetry_sync::ensure_identity(service, None, channel, false)
+        }) {
+            Ok(identity) => self.change_consent(|settings| settings.enrolled(identity)),
             Err(SyncError::Revoked(RevokedBy::Administrator)) => {
-                self.change_consent(|settings| settings.telemetry_admin_revoked = true)?
+                self.change_consent(|settings| settings.telemetry_admin_revoked = true)
             }
             // Nothing is queued without an identity, and the next attempt costs nothing.
-            Err(_) => settings,
+            Err(_) => Ok(self.settings()),
+        }
+    }
+
+    /// Reports the consent now in force. The service stores it per identity and enforces it for
+    /// itself, so without this call a freshly enrolled identity has every metric dropped and
+    /// every title left out however the toggles are set.
+    fn report_consent(&self, settings: Settings) -> AppResult<UsageSharing> {
+        if settings.telemetry_installation_id.is_none() {
+            return Ok(UsageSharing::of(&settings));
+        }
+        let want = telemetry_sync::Consented {
+            share_metrics: settings.share_usage_metrics,
+            share_history: settings.share_conversation_history,
+        };
+        let expected_rev = settings.telemetry_consent_rev;
+        let reported = self.off_the_runtime(move |service| {
+            let token = telemetry_sync::held_credential()?;
+            telemetry_sync::report_consent(service, &token, want, expected_rev)
+        });
+        let settings = match reported {
+            Ok(rev) => self.change_consent(|settings| settings.telemetry_consent_rev = rev)?,
+            // The toggle itself is saved either way; the service learns of it on the next one.
+            Err(error) => {
+                eprintln!("the usage-data service was not told what was consented to: {error:?}");
+                settings
+            }
         };
         Ok(UsageSharing::of(&settings))
+    }
+
+    /// Runs `call` against the configured service on a thread of its own: `reqwest`'s blocking
+    /// client must not run inside the async runtime Tauri commands use.
+    fn off_the_runtime<T: Send + 'static>(
+        &self,
+        call: impl FnOnce(&dyn telemetry_sync::Service) -> Result<T, SyncError> + Send + 'static,
+    ) -> Result<T, SyncError> {
+        std::thread::spawn(move || call(&telemetry_sync::Http::configured()?))
+            .join()
+            .unwrap_or(Err(SyncError::Unreachable))
     }
 
     /// Saves the change, then makes the consent it leaves behind visible to every open Project.

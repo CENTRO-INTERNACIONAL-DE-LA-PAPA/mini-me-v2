@@ -2430,6 +2430,7 @@ dependencies = [
  "tauri-plugin-opener",
  "tauri-plugin-updater",
  "tempfile",
+ "time",
  "uuid",
 ]
 

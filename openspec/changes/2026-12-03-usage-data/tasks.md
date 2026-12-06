@@ -315,6 +315,80 @@ unless told it is allowed on that machine; each task names what to ask the user 
   from disk, reopens the database on its own and builds a batch: every queued operation is
   discarded, none is sent, and no sweep of that database happened or could have. It goes red if
   eligibility is judged by a stamp existing rather than by its generation
+- [x] 5.7 Tell the server what the user consented to. Nothing calls `POST /v1/consent`, and
+  `installations.share_metrics`/`share_history` default to false (`design/remote-schema.sql:62`),
+  so a freshly enrolled identity has every metric dropped as `consent_metrics_off` and every
+  title nulled however the local toggles are set — the two tiers are enforced correctly on both
+  sides and still never agree. Send the current state at enrollment and on every toggle, through
+  the contract's `expected_rev` compare-and-swap, persisting the revision the server returns in
+  `Settings`; on a stale-revision refusal, take the state the response carries and retry once.
+  Verify the server's stored consent matches the local toggles after enrollment, after each
+  toggle, and after a refused stale update **Done, verified 2026-12-05**: `telemetry_sync` now
+  reaches the service through a `Service` trait (`Http` over HTTPS, a fake in tests), which
+  `enroll` uses too rather than writing the request a second time. `report_consent` sends the
+  compare-and-swap and, on a refusal, uses the state it carries: already what was asked for
+  means nothing to do, otherwise one more update on the revision the refusal named.
+  `AppState::share` saves the toggle, enrolls when a tier was turned on and nothing has enrolled,
+  and then reports consent on **every** toggle — including turning one off, which the previous
+  early return skipped. `Settings.telemetry_consent_rev` holds the revision, reset to 0 by
+  `Settings::enrolled` since a new identity counts from zero. `cargo test telemetry_sync`
+  (Linux) — 4 tests pass, including
+  `the_service_is_told_what_was_consented_to_however_stale_the_revision` (after enrollment, after
+  each toggle, after a refusal whose state differs, and after one whose state already stands —
+  asserting the request counts, so the retry is one call and the no-op none). Returning the error
+  instead of retrying turns it red. **Not covered by a test**: `AppState::share` itself needs a
+  `tauri::State`; what it decides is `report_consent`, tested directly
+- [x] 5.8 Assign `messages.sequence_number` when a message is created. §2.1 backfilled the
+  pre-existing rows and left new ones NULL; the column is `NOT NULL CHECK (sequence_number > 0)`
+  remotely, so no message queued today can be ingested at all. Assign it in the same transaction
+  as the insert, per conversation, so the `UNIQUE(conversation_id, sequence_number)` index holds
+  under concurrent sends. Verify two messages created in one conversation get consecutive numbers
+  and that a duplicate is impossible **Done, verified 2026-12-05**: the position is read and
+  written by the one `INSERT ... SELECT COALESCE(MAX(sequence_number), 0) + 1 FROM messages WHERE
+  conversation_id = ?2` in `store.rs`'s `MessageCreated` projection, inside the same transaction
+  as the event. SQLite admits one writer at a time, so two concurrent sends cannot settle on the
+  same number, and `messages_conversation_sequence` refuses a repeat if one somehow did.
+  `cargo test conversations::` (Linux) — 16 tests pass, including
+  `each_message_takes_the_next_position_in_its_own_conversation` (consecutive within one
+  Conversation, counting from one in each, and a duplicate refused by the index). Putting the
+  plain `VALUES` insert back turns it red (`InvalidColumnType(0, "sequence_number", Null)`)
+- [x] 5.9 Keep a reply's `reply_to` parent resolvable remotely. A reply queued after consent was
+  turned on mid-conversation can name a parent the server never received, which ingest refuses as
+  `invalid_batch`. Decide the rule and implement it — queue the parent alongside the reply, or
+  send `reply_to` only when the parent is known to have been queued — and say which in the task
+  note. Verify a reply whose parent was never queued does not fail its batch **Done, verified
+  2026-12-05**: **the rule chosen is "queue the parent too"**. The alternative needs durable
+  evidence that a given message was once sent, and there is none: an acknowledged `sync_outbox`
+  row is removed by design, and `conversation_identities` records the conversation, not its
+  messages. Any stand-in for that evidence (comparing a message's `created_at` against
+  `first_queued_at`, say) is a heuristic that still orphans a reply whose parent was created
+  while both tiers were off. `outbox::with_parents` instead walks each queued message's
+  `reply_to` chain and places every ancestor before it, so the parent is in the same batch or an
+  earlier one; the service's own `parentsFirst` orders them within the request. The cost is one
+  idempotent upsert per reply, and — worth a careful look — a parent written before sharing began
+  is sent under the consent in force **now**, content included if history is on then. That is a
+  fresh enqueue under current consent, not a stale stamp regaining authorization, but it is
+  visible behaviour the privacy review should see. `cargo test conversations::outbox` (Linux) —
+  10 tests pass, including `a_reply_queues_the_message_it_answers_even_when_sharing_began_after_it`
+  (nothing queued while the question is asked; completing the reply queues the question and then
+  the reply, in that order). `pending` also now drains in `queued_at, rowid` rather than
+  `queued_at, id` order, so a batch boundary cannot put a reply ahead of its parent
+- [x] 5.10 Bump `sync_rev` when a terminal reply queues its conversation. The upsert carries the
+  conversation's unchanged `sync_rev`, so the server's ordering guard answers
+  `skipped: stale_sync_rev` every time and `last_activity_at` never advances remotely. Verify a
+  reply's conversation upsert is applied, not skipped, and that `last_activity_at` moves
+  **Done, verified 2026-12-05**: fixed one level up from this task's wording, because the same
+  bug is in every other path that queues a conversation — `send_message` after the first one,
+  and `system_reply`, would each have been skipped too. `outbox::advance` is now the **only**
+  writer of `sync_rev`, called whenever a conversation upsert is actually queued; `insert`,
+  `rename` and `set_title_if_default` no longer bump it themselves, so there is one rule in one
+  place: a queued upsert always carries a number no earlier one carried. A conversation nothing
+  is queued for keeps its `sync_rev`, which orders nothing. `last_activity_at` is read from the
+  conversation row at send time, so it moves with the reply that `persist_all` already records.
+  `cargo test conversations::outbox` (Linux) —
+  `every_queued_upsert_of_one_conversation_is_newer_than_the_last` passes (creation, the
+  question, then the reply ending), as does §5.3's existing title test, which now depends on the
+  same single writer. Dropping the `advance` call turns both red
 
 ## 6. Consent, identity, and Settings UI (requirements: "Two independent, separately-revocable
    consent tiers", "Automatic, transparent enrollment…", "Re-registering an active identity…",
@@ -531,7 +605,7 @@ unless told it is allowed on that machine; each task names what to ask the user 
   `/v1/ingest`; `/v1/ingest` also refuses a body over 1 MiB with `413` before reading it and caps
   each array at 500 entries. `tests/ingest.test.ts`'s "a request over its rate limit is refused…"
   shows the `429` leaving the database exactly as it was
-- [ ] 9.5 Implement the Rust-side drainer: batch by entity type from both `sync_outbox` and
+- [x] 9.5 Implement the Rust-side drainer: batch by entity type from both `sync_outbox` and
   `pending_deletes`, resolve local content applying the generation-comparison eligibility check
   (§5.5), send, remove local rows only for `operation_id`s present in `applied` or `skipped`; on a
   `422`, retry the same operations individually (batch
@@ -539,7 +613,32 @@ unless told it is allowed on that machine; each task names what to ask the user 
   any operation that still `422`s alone; on a network error, timeout, or `429` (respecting any
   `Retry-After`), leave rows queued for the next natural drain tick; verify a network error leaves
   rows queued and a later retry succeeds, and that a permanently-malformed single operation does
-  not block the rest of the queue from draining
+  not block the rest of the queue from draining **Done, verified 2026-12-05**: new
+  `src-tauri/src/accounts/telemetry_drain.rs`. A pass is three steps — `batch`/`owed_batch` read
+  what is owed, `send` makes the request, `settle`/`settle_owed` remove what settled — rather
+  than one, so **no request is ever made while a Project's lock is held**; one function holding
+  the connection throughout would have stopped every reply in that Project for as long as the
+  service took to answer. `batch` applies §5.5's eligibility through `outbox::next_batch`, drops
+  operations stamped with another identity, and leaves queued anything not yet sendable (a
+  message still streaming, an invocation still running). Only operation ids in `applied` **or**
+  `skipped` are removed; a `422` is retried an operation at a time and one that still `422`s
+  alone is logged and dropped, never retried for ever; a network error, a timeout or a `429`
+  settles nothing and carries `Retry-After` back to the caller. `cargo test telemetry_drain`
+  (Linux) — 3 tests pass:
+  `a_pass_the_service_never_answers_leaves_everything_queued_for_the_next` (nothing dequeued, the
+  later attempt drains the lot in one request),
+  `one_operation_the_service_will_never_take_does_not_hold_back_the_rest` (the whole batch first,
+  then one at a time, the queue empty afterward) and
+  `a_batch_carries_each_entity_as_the_service_reads_it` (the payload's shape, RFC 3339 times, the
+  title present only because history is on). Both of the first two go red against a drainer that
+  dequeues on a transient failure or does not isolate a `422`. **Wired, which the task does not
+  spell out but §5.5's 13 `dead_code` warnings did**: `AppState::drain_periodically` runs a pass
+  every 60 seconds over every open Project plus `telemetry.sqlite`, honouring `Retry-After` up to
+  an hour. Nothing leaves the device until `MINI_ME_TELEMETRY_URL` is set and an identity has
+  enrolled — **the 60-second cadence, and that there is now a background sender at all, deserve
+  the user's explicit look before release**. `time` is a new direct dependency (already in
+  `Cargo.lock` transitively, so no new crate enters the build), for the RFC 3339 timestamps the
+  service takes
 - [x] 9.6 Verify logging never includes a bearer token, full request bodies, or raw database
   error detail, across a success, a validation failure, and a rate-limit rejection **Done,
   verified 2026-12-05**: one request log line per response in `src/app.ts` (method, path, status,

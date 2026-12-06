@@ -36,6 +36,8 @@ percent-encoding = "2"
 reqwest = { version = "0.13", features = ["blocking", "json", "form"] }
 sha2 = "0.10"
 getrandom = "0.3"
+# Already in the lock as a transitive dependency; the usage-data service takes RFC 3339 times.
+time = { version = "0.3", features = ["formatting"] }
 diffy = "0.5.2"
 
 [target.'cfg(unix)'.dependencies]

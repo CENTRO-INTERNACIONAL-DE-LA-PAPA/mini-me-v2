@@ -798,10 +798,15 @@ pub(crate) fn parse_id(value: &str, what: &str) -> AppResult<Uuid> {
 fn apply_projection(tx: &Transaction<'_>, event: &Event) -> AppResult<()> {
     match &event.kind {
         EventKind::MessageCreated { message } => {
+            // `sequence_number` is read and written in this one statement, so two messages
+            // reaching the same conversation can never settle on the same position: SQLite
+            // admits one writer at a time, and `messages_conversation_sequence` refuses a
+            // repeat even if one somehow did.
             tx.execute(
                 "INSERT INTO messages (id, conversation_id, author_kind, author_id, content, \
-                 status, reply_to, attachments, text_components, created_at) \
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
+                 status, reply_to, attachments, text_components, created_at, sequence_number) \
+                 SELECT ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, \
+                 COALESCE(MAX(sequence_number), 0) + 1 FROM messages WHERE conversation_id = ?2",
                 params![
                     message.id.to_string(),
                     event.conversation_id.to_string(),
