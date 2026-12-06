@@ -34,6 +34,8 @@ tauri-plugin-notification = "2"
 keyring = { version = "3", features = ["apple-native", "windows-native", "sync-secret-service", "crypto-rust"] }
 percent-encoding = "2"
 reqwest = { version = "0.13", features = ["blocking", "json", "form"] }
+sha2 = "0.10"
+getrandom = "0.3"
 diffy = "0.5.2"
 
 [target.'cfg(unix)'.dependencies]

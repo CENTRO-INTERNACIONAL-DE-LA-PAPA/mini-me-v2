@@ -4,8 +4,10 @@
 use rusqlite::{Connection, params};
 use uuid::Uuid;
 
+use crate::accounts::settings::Consent;
+use crate::conversations::outbox::{self, Entity};
 use crate::error::AppResult;
-use crate::projects::store::Project;
+use crate::projects::store::{Project, parse_id};
 use crate::protocol::now_ms;
 use crate::sidecar::link::ModelCallStatus;
 
@@ -83,7 +85,7 @@ pub fn call_started(conn: &Connection, call: &Started) -> AppResult<()> {
 pub fn call_finished(conn: &Connection, call: &Finished) -> AppResult<()> {
     conn.execute(
         "UPDATE model_calls SET status = ?2, error_code = ?3, tokens_in = ?4, tokens_out = ?5, \
-         duration_ms = ?6, ttft_ms = ?7, completed_at = ?8 \
+         duration_ms = ?6, ttft_ms = ?7, completed_at = MAX(started_at, ?8) \
          WHERE id = ?1 AND status = 'running'",
         params![
             call.id.to_string(),
@@ -99,18 +101,67 @@ pub fn call_finished(conn: &Connection, call: &Finished) -> AppResult<()> {
     Ok(())
 }
 
-/// Ends a reply's usage data: its invocations that are still running become `cancelled`, so its
-/// metrics are computed once nothing of it is still in flight. `error_code` is the reply's own.
-pub fn end_of_reply(conn: &Connection, message_id: Uuid, error_code: Option<&str>) -> AppResult<()> {
-    cancel_running_calls(conn, message_id)?;
-    record_response_metrics(conn, message_id, error_code)
+/// Ends a reply's usage data, in the caller's transaction: its invocations that are still
+/// running become `cancelled`, so its metrics are computed once nothing of it is still in
+/// flight, and everything the reply produced is queued for sync alongside. `error_code` is the
+/// reply's own. All of it commits with the event that made the reply terminal, or none of it
+/// does.
+pub fn end_of_reply(
+    conn: &Connection,
+    consent: &Consent,
+    message_id: Uuid,
+    error_code: Option<&str>,
+) -> AppResult<()> {
+    let reply = reply_row(conn, message_id)?;
+    cancel_running_calls(conn, reply.message_id)?;
+    record_response_metrics(conn, &reply, error_code)?;
+    queue_for_sync(conn, consent, &reply)
+}
+
+/// The reply, its metrics and every invocation it made, as one conversation's worth of work.
+fn queue_for_sync(conn: &Connection, consent: &Consent, reply: &Reply) -> AppResult<()> {
+    let mut queued = vec![
+        (Entity::Conversation, reply.conversation_id),
+        (Entity::Message, reply.message_id),
+        (Entity::ResponseMetric, reply.message_id),
+    ];
+    let mut stmt = conn.prepare("SELECT id FROM model_calls WHERE message_id = ?1")?;
+    let calls = stmt.query_map(params![reply.message_id.to_string()], |row| {
+        row.get::<_, String>(0)
+    })?;
+    for call in calls {
+        queued.push((Entity::ModelCall, parse_id(&call?, "model call")?));
+    }
+    outbox::queue(conn, consent, reply.conversation_id, &queued)
+}
+
+/// Where a reply sits and when it began, read once for everything that ends it.
+struct Reply {
+    message_id: Uuid,
+    conversation_id: Uuid,
+    created_at: i64,
+}
+
+fn reply_row(conn: &Connection, message_id: Uuid) -> AppResult<Reply> {
+    let (conversation_id, created_at) = conn.query_row(
+        "SELECT conversation_id, created_at FROM messages WHERE id = ?1",
+        params![message_id.to_string()],
+        |row| Ok((row.get::<_, String>(0)?, row.get::<_, i64>(1)?)),
+    )?;
+    Ok(Reply {
+        message_id,
+        conversation_id: parse_id(&conversation_id, "Conversation")?,
+        created_at,
+    })
 }
 
 /// A reply can end while a parallel branch's invocation is still going; that invocation never
-/// reports again, and no number is invented for it.
+/// reports again, and no number is invented for it. An invocation ended no earlier than it
+/// began, so a clock put back between the two is held to that rather than writing an end before
+/// the start -- which the row's own constraint refuses.
 fn cancel_running_calls(conn: &Connection, message_id: Uuid) -> AppResult<()> {
     conn.execute(
-        "UPDATE model_calls SET status = 'cancelled', completed_at = ?2 \
+        "UPDATE model_calls SET status = 'cancelled', completed_at = MAX(started_at, ?2) \
          WHERE message_id = ?1 AND status = 'running'",
         params![message_id.to_string(), now_ms()],
     )?;
@@ -119,10 +170,13 @@ fn cancel_running_calls(conn: &Connection, message_id: Uuid) -> AppResult<()> {
 
 /// Resolves invocations left running by a previous session, which only a stopped sidecar or a
 /// stopped app can leave behind. Runs before `conversations::recover_interrupted`, so the replies
-/// it fails already have their invocations resolved when their metrics are computed.
+/// it fails already have their invocations resolved when their metrics are computed. It runs as
+/// a Project opens, so it must never be able to refuse a row: an invocation whose start is in
+/// the future of a corrected clock ends at its own start, not before it.
 pub fn recover_interrupted_calls(project: &Project) -> AppResult<()> {
     project.lock().conn.execute(
-        "UPDATE model_calls SET status = 'failed', error_code = ?1, completed_at = ?2 \
+        "UPDATE model_calls SET status = 'failed', error_code = ?1, \
+         completed_at = MAX(started_at, ?2) \
          WHERE status = 'running'",
         params![INTERRUPTED, now_ms()],
     )?;
@@ -135,19 +189,18 @@ pub fn recover_interrupted_calls(project: &Project) -> AppResult<()> {
 /// reply's model calls, which overlap, nest and need not produce any visible text.
 fn record_response_metrics(
     conn: &Connection,
-    message_id: Uuid,
+    reply: &Reply,
     error_code: Option<&str>,
 ) -> AppResult<()> {
-    let id = message_id.to_string();
-    let (conversation_id, created_at) = conn.query_row(
-        "SELECT conversation_id, created_at FROM messages WHERE id = ?1",
-        params![id],
-        |row| Ok((row.get::<_, String>(0)?, row.get::<_, i64>(1)?)),
-    )?;
-    let completed_at = now_ms();
-    let latency_ms = (completed_at - created_at).max(0);
-    let span = reply_span(conn, &conversation_id, &id, completed_at)?;
-    let ttft_ms = span.first_text_at.map(|at| (at - created_at).clamp(0, latency_ms));
+    let id = reply.message_id.to_string();
+    let conversation_id = reply.conversation_id.to_string();
+    let span = reply_span(conn, &conversation_id, &id)?;
+    // The reply ended when its own terminal event says it did. Sampling the clock here instead
+    // would charge it for whatever happened between that event and this write -- a machine
+    // suspended in between, for one.
+    let completed_at = span.ended_at.unwrap_or_else(now_ms);
+    let latency_ms = (completed_at - reply.created_at).max(0);
+    let ttft_ms = span.first_text_at.map(|at| (at - reply.created_at).clamp(0, latency_ms));
     let active_duration_ms = (latency_ms - span.paused_ms).max(0);
     conn.execute(
         "INSERT INTO response_metrics (message_id, conversation_id, latency_ms, \
@@ -173,18 +226,16 @@ struct ReplySpan {
     first_text_at: Option<i64>,
     /// How long it waited at its approvals altogether.
     paused_ms: i64,
+    /// When the reply's own terminal event says it ended.
+    ended_at: Option<i64>,
 }
 
-fn reply_span(
-    conn: &Connection,
-    conversation_id: &str,
-    message_id: &str,
-    ended_at: i64,
-) -> AppResult<ReplySpan> {
+fn reply_span(conn: &Connection, conversation_id: &str, message_id: &str) -> AppResult<ReplySpan> {
     let mut stmt = conn.prepare(
         "SELECT type, ts, json_extract(body, '$.payload.text') FROM events \
          WHERE conversation_id = ?1 AND json_extract(body, '$.payload.message_id') = ?2 \
-           AND type IN ('message.delta', 'message.paused', 'message.resumed') \
+           AND type IN ('message.delta', 'message.paused', 'message.resumed', \
+                        'message.completed', 'message.failed', 'message.cancelled') \
          ORDER BY seq",
     )?;
     let mut rows = stmt.query(params![conversation_id, message_id])?;
@@ -201,16 +252,17 @@ fn reply_span(
                 }
             }
             "message.paused" => paused_since = Some(ts),
-            _ => {
+            "message.resumed" => {
                 if let Some(since) = paused_since.take() {
                     span.paused_ms += (ts - since).max(0);
                 }
             }
+            _ => span.ended_at = Some(ts),
         }
     }
     // A reply stopped while it waited was waiting right up to its last moment.
     if let Some(since) = paused_since {
-        span.paused_ms += (ended_at - since).max(0);
+        span.paused_ms += (span.ended_at.unwrap_or(since) - since).max(0);
     }
     Ok(span)
 }
@@ -335,6 +387,43 @@ mod tests {
             .unwrap();
         assert_eq!(still_running, 0);
         assert_eq!(metrics, Some(INTERRUPTED.to_string()));
+    }
+
+    #[test]
+    fn a_clock_put_back_never_ends_an_invocation_before_it_began() {
+        const AHEAD: i64 = 3_600_000;
+        for resolve in ["swept", "recovered"] {
+            let (_dir, project) = temp_project();
+            let (conversation, reply) = streaming_reply(&project);
+            let call = running_call(&project, conversation, reply);
+            // The clock ran an hour fast when the invocation started and has since been put
+            // right, so the moment it is resolved is already behind its own start.
+            project
+                .lock()
+                .conn
+                .execute(
+                    "UPDATE model_calls SET started_at = ?2 WHERE id = ?1",
+                    params![call.to_string(), now_ms() + AHEAD],
+                )
+                .unwrap();
+
+            if resolve == "swept" {
+                complete_reply(&project, reply).unwrap();
+            } else {
+                recover_interrupted_calls(&project).unwrap();
+            }
+
+            let ended_before_it_began: i64 = project
+                .lock()
+                .conn
+                .query_row(
+                    "SELECT COUNT(*) FROM model_calls WHERE completed_at < started_at",
+                    [],
+                    |row| row.get(0),
+                )
+                .unwrap();
+            assert_eq!(ended_before_it_began, 0, "{resolve}");
+        }
     }
 
     #[test]

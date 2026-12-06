@@ -17,10 +17,13 @@ pub const PROVIDERS: [(&str, &str); 5] = [
 ];
 
 pub const TYPESAFE: &str = "typesafe";
+/// The credential this installation presents to the usage-data service. Self-generated, never
+/// shown to the user, and the only proof of a telemetry identity there is.
+pub const TELEMETRY_TOKEN: &str = "telemetry_token";
 
-/// Every key the keychain holds: the AI providers, Typesafe for routing, and the Ai2
-/// account's tokens for Asta.
-const KEY_ACCOUNTS: [(&str, &str); 8] = [
+/// Every key the keychain holds: the AI providers, Typesafe for routing, the Ai2 account's
+/// tokens for Asta, and the usage-data credential.
+const KEY_ACCOUNTS: [(&str, &str); 9] = [
     PROVIDERS[0],
     PROVIDERS[1],
     PROVIDERS[2],
@@ -29,6 +32,7 @@ const KEY_ACCOUNTS: [(&str, &str); 8] = [
     (TYPESAFE, "Typesafe"),
     ("ai2", "Ai2"),
     ("dataverse", "CIP Dataverse"),
+    (TELEMETRY_TOKEN, "Mini-Me usage data"),
 ];
 
 /// One entry per key account under this service, until `use_keychain_service` names the app's.
@@ -116,6 +120,16 @@ impl KeychainSecrets {
     pub fn remove(provider: &str) -> AppResult<()> {
         match Self::entry(provider)?.delete_credential() {
             Ok(()) | Err(keyring::Error::NoEntry) => Ok(()),
+            Err(e) => Err(keychain_error(e)),
+        }
+    }
+
+    /// The key `account` holds, told apart from the keychain not being usable: `Ok(None)` is
+    /// the entry being gone for good, an error is not knowing.
+    pub fn find(account: &str) -> AppResult<Option<Secret>> {
+        match Self::entry(account)?.get_password() {
+            Ok(key) => Ok(Some(Secret::new(key))),
+            Err(keyring::Error::NoEntry) => Ok(None),
             Err(e) => Err(keychain_error(e)),
         }
     }

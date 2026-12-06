@@ -50,6 +50,44 @@ pub struct Settings {
     pub locked_features: Vec<String>,
     #[serde(default)]
     pub code_approval: CodeApproval,
+    /// Technical telemetry: timings, tokens and error codes, never a title or message text.
+    #[serde(default = "sharing_on")]
+    pub share_usage_metrics: bool,
+    /// Conversation titles and message text.
+    #[serde(default)]
+    pub share_conversation_history: bool,
+    /// The telemetry identity usage data is shared under; none until the app has enrolled.
+    #[serde(default)]
+    pub telemetry_installation_id: Option<Uuid>,
+    /// Bumped by one each time "Share usage metrics" goes from on to off, so every operation
+    /// stamped with an older value is one that tier no longer authorizes -- permanently, however
+    /// often it is turned back on.
+    #[serde(default)]
+    pub share_metrics_generation: u64,
+    /// The same counter for "Share conversation history".
+    #[serde(default)]
+    pub share_history_generation: u64,
+    /// The service revoked this installation administratively. While it stands, turning a consent
+    /// toggle on never enrolls a fresh identity.
+    #[serde(default)]
+    pub telemetry_admin_revoked: bool,
+}
+
+/// Usage metrics are shared unless the user turns them off, including in settings written before
+/// the toggle existed.
+fn sharing_on() -> bool {
+    true
+}
+
+/// What an open Project needs to know about sharing, kept in step with `Settings` by the consent
+/// IPC handlers and read wherever a sync operation is queued.
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub struct Consent {
+    pub share_metrics: bool,
+    pub share_history: bool,
+    pub metrics_generation: u64,
+    pub history_generation: u64,
+    pub telemetry_installation_id: Option<Uuid>,
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -175,6 +213,14 @@ impl AiSettings {
     }
 }
 
+/// The on-to-off transition, and only it, advances `generation`.
+fn turn(on: bool, tier: &mut bool, generation: &mut u64) {
+    if *tier && !on {
+        *generation += 1;
+    }
+    *tier = on;
+}
+
 fn check_endpoint(endpoint: &str) -> AppResult<()> {
     if endpoint.is_empty() {
         return Err(AppError::invalid_input("Type the URL of the custom endpoint."));
@@ -213,6 +259,12 @@ impl Settings {
             unlocked_features: Vec::new(),
             locked_features: Vec::new(),
             code_approval: CodeApproval::Ask,
+            share_usage_metrics: sharing_on(),
+            share_conversation_history: false,
+            telemetry_installation_id: None,
+            share_metrics_generation: 0,
+            share_history_generation: 0,
+            telemetry_admin_revoked: false,
         };
         settings.save(config_dir)?;
         Ok(settings)
@@ -268,6 +320,26 @@ impl Settings {
         }
     }
 
+    /// Turning a tier off bumps its generation; turning it on, or turning off what is already
+    /// off, leaves every number alone.
+    pub fn set_share_metrics(&mut self, on: bool) {
+        turn(on, &mut self.share_usage_metrics, &mut self.share_metrics_generation);
+    }
+
+    pub fn set_share_history(&mut self, on: bool) {
+        turn(on, &mut self.share_conversation_history, &mut self.share_history_generation);
+    }
+
+    pub fn consent(&self) -> Consent {
+        Consent {
+            share_metrics: self.share_usage_metrics,
+            share_history: self.share_conversation_history,
+            metrics_generation: self.share_metrics_generation,
+            history_generation: self.share_history_generation,
+            telemetry_installation_id: self.telemetry_installation_id,
+        }
+    }
+
     pub fn origin(&self) -> Origin {
         Origin {
             installation_id: self.installation_id,
@@ -307,6 +379,12 @@ mod tests {
         assert!(settings.developer_mode(true));
         assert_eq!(settings.ai.model(), None);
         assert!(settings.unlocked_features.is_empty() && settings.locked_features.is_empty());
+        assert_eq!(
+            settings.consent(),
+            Consent { share_metrics: true, ..Consent::default() },
+            "metrics are shared and history is not, in a file written before either existed"
+        );
+        assert!(!settings.telemetry_admin_revoked);
 
         let without_custom = r#"{ "installation_id": "0199d0a0-0000-7000-8000-0000000000e1",
                                   "user_id": "0199d0a0-0000-7000-8000-0000000000e2",
@@ -314,6 +392,29 @@ mod tests {
         std::fs::write(dir.path().join(FILE_NAME), without_custom).unwrap();
         let settings = Settings::load_or_create(dir.path(), "0.5.2").unwrap();
         assert_eq!(settings.ai.custom, CustomEndpoint::default());
+    }
+
+    #[test]
+    fn turning_a_tier_off_advances_only_its_own_generation() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut settings = Settings::load_or_create(dir.path(), "0.5.2").unwrap();
+        settings.set_share_history(true);
+        assert_eq!(settings.consent().history_generation, 0, "turning one on advances nothing");
+
+        settings.set_share_metrics(false);
+        let after_one_off = settings.consent();
+        assert_eq!(after_one_off.metrics_generation, 1);
+        assert_eq!(after_one_off.history_generation, 0, "the other tier is untouched");
+
+        settings.set_share_metrics(false);
+        settings.set_share_metrics(true);
+        assert_eq!(settings.consent().metrics_generation, 1, "only an on-to-off transition counts");
+
+        settings.set_share_history(false);
+        settings.save(dir.path()).unwrap();
+        let reopened = Settings::load_or_create(dir.path(), "0.5.2").unwrap();
+        assert_eq!(reopened.consent().metrics_generation, 1);
+        assert_eq!(reopened.consent().history_generation, 1);
     }
 
     #[test]

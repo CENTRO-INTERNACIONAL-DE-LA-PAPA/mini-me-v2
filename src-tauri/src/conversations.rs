@@ -3,12 +3,15 @@
 
 pub mod components;
 pub mod history;
+pub mod outbox;
 pub mod usage;
 
 use rusqlite::{Connection, OptionalExtension, params};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
+use crate::accounts::settings::Consent;
+use crate::conversations::outbox::Entity;
 use crate::documents::comments;
 use crate::error::{AppError, AppResult};
 use crate::projects::approvals;
@@ -50,11 +53,12 @@ pub struct SendMessageInput {
 }
 
 pub fn create(project: &Project) -> AppResult<ConversationSummary> {
-    insert(&project.lock().conn)
+    let state = project.lock();
+    insert(&state.conn, &state.consent())
 }
 
 /// `conn` may be inside a transaction.
-pub fn insert(conn: &Connection) -> AppResult<ConversationSummary> {
+pub fn insert(conn: &Connection, consent: &Consent) -> AppResult<ConversationSummary> {
     let now = now_ms();
     let summary = ConversationSummary {
         id: new_id(),
@@ -64,10 +68,11 @@ pub fn insert(conn: &Connection) -> AppResult<ConversationSummary> {
         status: None,
     };
     conn.execute(
-        "INSERT INTO conversations (id, title, created_at, last_activity_at) \
-         VALUES (?1, ?2, ?3, ?4)",
+        "INSERT INTO conversations (id, title, created_at, last_activity_at, sync_rev) \
+         VALUES (?1, ?2, ?3, ?4, 1)",
         params![summary.id.to_string(), summary.title, now, now],
     )?;
+    outbox::queue(conn, consent, summary.id, &[(Entity::Conversation, summary.id)])?;
     Ok(summary)
 }
 
@@ -88,10 +93,20 @@ pub fn rename(project: &Project, conversation_id: Uuid, title: &str) -> AppResul
     }
     let state = project.lock();
     state.require_conversation(conversation_id)?;
-    state.conn.execute(
-        "UPDATE conversations SET title = ?1 WHERE id = ?2",
+    // `sync_rev` is what makes a title change visible to sync: it adds no event, so `last_seq`
+    // alone would leave the new title indistinguishable from a stale retry of the old one.
+    let tx = state.conn.unchecked_transaction()?;
+    tx.execute(
+        "UPDATE conversations SET title = ?1, sync_rev = sync_rev + 1 WHERE id = ?2",
         params![title, conversation_id.to_string()],
     )?;
+    outbox::queue(
+        &tx,
+        &state.consent(),
+        conversation_id,
+        &[(Entity::Conversation, conversation_id)],
+    )?;
+    tx.commit()?;
     Ok(())
 }
 
@@ -106,6 +121,9 @@ pub fn delete_rows(state: &ProjectState, conversation_id: Uuid) -> AppResult<()>
     let id = conversation_id.to_string();
     let messages = "SELECT id FROM messages WHERE conversation_id = ?1";
     let tx = state.conn.unchecked_transaction()?;
+    // Before the rows themselves: the deletion reads the identity that shared the Conversation,
+    // and drops the queued operations that would otherwise point at content about to go.
+    outbox::queue_delete(&tx, conversation_id)?;
     let statements = [
         format!(
             "UPDATE overview SET featured_component = NULL WHERE featured_component IN \
@@ -115,6 +133,9 @@ pub fn delete_rows(state: &ProjectState, conversation_id: Uuid) -> AppResult<()>
         format!("DELETE FROM reactions WHERE message_id IN ({messages})"),
         format!("DELETE FROM components WHERE message_id IN ({messages})"),
         format!("DELETE FROM message_steps WHERE message_id IN ({messages})"),
+        format!("DELETE FROM response_metrics WHERE message_id IN ({messages})"),
+        format!("DELETE FROM model_calls WHERE message_id IN ({messages})"),
+        "DELETE FROM conversation_identities WHERE conversation_id = ?1".to_string(),
         "DELETE FROM debug_records WHERE conversation_id = ?1".to_string(),
         "DELETE FROM messages WHERE conversation_id = ?1".to_string(),
         "DELETE FROM events WHERE conversation_id = ?1".to_string(),
@@ -155,10 +176,21 @@ pub fn set_title_if_default(project: &Project, conversation_id: Uuid, title: &st
     if title.is_empty() {
         return Ok(false);
     }
-    let changed = project.lock().conn.execute(
-        "UPDATE conversations SET title = ?1 WHERE id = ?2 AND title = ?3",
+    let state = project.lock();
+    let tx = state.conn.unchecked_transaction()?;
+    let changed = tx.execute(
+        "UPDATE conversations SET title = ?1, sync_rev = sync_rev + 1 WHERE id = ?2 AND title = ?3",
         params![title, conversation_id.to_string(), DEFAULT_TITLE],
     )?;
+    if changed > 0 {
+        outbox::queue(
+            &tx,
+            &state.consent(),
+            conversation_id,
+            &[(Entity::Conversation, conversation_id)],
+        )?;
+    }
+    tx.commit()?;
     Ok(changed > 0)
 }
 
@@ -255,11 +287,12 @@ pub fn send_message(
         text_components: input.text_components,
         ..Message::new(author, input.content, MessageStatus::Complete, None)
     };
-    state.persist(
+    let consent = state.consent();
+    let queued = [(Entity::Conversation, conversation_id), (Entity::Message, message.id)];
+    state.persist_all(
         conversation_id,
-        EventKind::MessageCreated {
-            message: message.clone(),
-        },
+        vec![EventKind::MessageCreated { message: message.clone() }],
+        |tx| outbox::queue(tx, &consent, conversation_id, &queued),
     )?;
     Ok(message)
 }
@@ -436,8 +469,12 @@ pub fn complete_reply(project: &Project, message_id: Uuid) -> AppResult<Message>
         .map(|(_, message)| message)
         .ok_or_else(|| AppError::not_found("Reply not found"))?;
     let content = message.content.clone();
-    state.persist(conversation, EventKind::MessageCompleted { message_id, content })?;
-    usage::end_of_reply(&state.conn, message_id, None)?;
+    let consent = state.consent();
+    state.persist_all(
+        conversation,
+        vec![EventKind::MessageCompleted { message_id, content }],
+        |tx| usage::end_of_reply(tx, &consent, message_id, None),
+    )?;
     message.status = MessageStatus::Complete;
     Ok(message)
 }
@@ -449,17 +486,17 @@ pub fn fail_reply(project: &Project, message_id: Uuid, code: &str, message: &str
 
 fn fail_locked(state: &mut ProjectState, message_id: Uuid, code: &str, message: &str) -> AppResult<()> {
     let conversation = streaming_reply(state, message_id)?;
-    state.persist(
-        conversation,
-        EventKind::MessageFailed {
-            message_id,
-            error: ErrorInfo {
-                code: code.to_string(),
-                message: message.to_string(),
-            },
+    let consent = state.consent();
+    let failed = EventKind::MessageFailed {
+        message_id,
+        error: ErrorInfo {
+            code: code.to_string(),
+            message: message.to_string(),
         },
-    )?;
-    usage::end_of_reply(&state.conn, message_id, Some(code))?;
+    };
+    state.persist_all(conversation, vec![failed], |tx| {
+        usage::end_of_reply(tx, &consent, message_id, Some(code))
+    })?;
     Ok(())
 }
 
@@ -477,12 +514,17 @@ pub fn append_progress(
     reply_event(project, message_id, kind)
 }
 
-/// A reply that has already ended is left as it is.
+/// A reply that has already ended is left as it is, so a cancellation arriving after the reply
+/// was stopped records nothing a second time.
 pub fn cancel_reply(project: &Project, message_id: Uuid) -> AppResult<()> {
     let mut state = project.lock();
-    let conversation = streaming_reply(&state, message_id)?;
-    state.persist(conversation, EventKind::MessageCancelled { message_id })?;
-    usage::end_of_reply(&state.conn, message_id, None)?;
+    let Some((conversation, MessageStatus::Streaming)) = state.message_place(message_id)? else {
+        return Ok(());
+    };
+    let consent = state.consent();
+    state.persist_all(conversation, vec![EventKind::MessageCancelled { message_id }], |tx| {
+        usage::end_of_reply(tx, &consent, message_id, None)
+    })?;
     Ok(())
 }
 
@@ -493,11 +535,12 @@ pub fn stop_reply(project: &Project, conversation_id: Uuid) -> AppResult<Vec<Uui
     let in_progress = [MessageStatus::Streaming, MessageStatus::Paused];
     let mut stopped = Vec::new();
     let replies = state.messages_with_status(&in_progress, Some(conversation_id))?;
+    let consent = state.consent();
     for MessageAt { message: message_id, .. } in replies {
         let kinds = vec![EventKind::MessageCancelled { message_id }];
         state.persist_all(conversation_id, kinds, |tx| {
             tx.execute("DELETE FROM paused_runs WHERE message_id = ?1", params![message_id.to_string()])?;
-            usage::end_of_reply(tx, message_id, None)
+            usage::end_of_reply(tx, &consent, message_id, None)
         })?;
         stopped.push(message_id);
     }
@@ -699,10 +742,11 @@ pub fn answer_approval(
         kinds.push(EventKind::MessageCompleted { message_id, content });
     }
     let ends_the_reply = !answer.resumes();
+    let consent = state.consent();
     state.persist_all(conversation, kinds, |tx| {
         tx.execute("DELETE FROM paused_runs WHERE message_id = ?1", params![message_id.to_string()])?;
         if ends_the_reply {
-            usage::end_of_reply(tx, message_id, None)?;
+            usage::end_of_reply(tx, &consent, message_id, None)?;
         }
         Ok(())
     })?;
@@ -742,11 +786,13 @@ pub fn system_reply(
 ) -> AppResult<Message> {
     let author = Author { kind: AuthorKind::System, id: id.to_string() };
     let message = Message::new(author, content.to_string(), MessageStatus::Complete, Some(reply_to));
-    project.lock().persist(
+    let mut state = project.lock();
+    let consent = state.consent();
+    let queued = [(Entity::Conversation, conversation_id), (Entity::Message, message.id)];
+    state.persist_all(
         conversation_id,
-        EventKind::MessageCreated {
-            message: message.clone(),
-        },
+        vec![EventKind::MessageCreated { message: message.clone() }],
+        |tx| outbox::queue(tx, &consent, conversation_id, &queued),
     )?;
     Ok(message)
 }
@@ -831,10 +877,13 @@ mod tests {
             rows.collect::<Result<_, _>>().unwrap()
         };
         // Parents in the order their dependents are made: a component needs its message.
+        // Only a foreign key pointing at the parent's own `id` ties a row to it: a
+        // composite one naming (message_id, conversation_id) lists its second column here
+        // too, and that column is not what makes the row the parent's.
         for parent in ["conversations", "messages", "components"] {
             let tables = names(
                 "SELECT m.name FROM sqlite_master m, pragma_foreign_key_list(m.name) f \
-                 WHERE m.type = 'table' AND f.\"table\" = ?1",
+                 WHERE m.type = 'table' AND f.\"table\" = ?1 AND f.\"to\" = 'id'",
                 parent,
             );
             let parent_id: String = conn
@@ -843,7 +892,8 @@ mod tests {
             for table in tables {
                 let column: String = conn
                     .query_row(
-                        "SELECT \"from\" FROM pragma_foreign_key_list(?1) WHERE \"table\" = ?2",
+                        "SELECT \"from\" FROM pragma_foreign_key_list(?1) \
+                         WHERE \"table\" = ?2 AND \"to\" = 'id'",
                         params![table, parent],
                         |row| row.get(0),
                     )
@@ -855,10 +905,30 @@ mod tests {
                         .unwrap();
                     continue;
                 }
-                let columns = names("SELECT name FROM pragma_table_info(?1)", &table);
+                // A filler each column accepts: nothing where the column may be empty, 0
+                // where it may not, and the one status a model call carrying no outcome has.
+                // A key column counts as one that may not: SQLite leaves a TEXT primary key
+                // nullable unless it says otherwise, and a row keyed on nothing is no row.
+                let columns = {
+                    let mut info = conn
+                        .prepare("SELECT name, \"notnull\", pk FROM pragma_table_info(?1)")
+                        .unwrap();
+                    let read = info
+                        .query_map(params![table], |row| {
+                            let needed = row.get::<_, i64>(1)? == 1 || row.get::<_, i64>(2)? > 0;
+                            Ok((row.get::<_, String>(0)?, needed))
+                        })
+                        .unwrap();
+                    read.collect::<Result<Vec<_>, _>>().unwrap()
+                };
                 let values: Vec<String> = columns
                     .iter()
-                    .map(|name| if *name == column { format!("'{parent_id}'") } else { "0".into() })
+                    .map(|(name, needed)| match (table.as_str(), name.as_str()) {
+                        _ if *name == column => format!("'{parent_id}'"),
+                        ("model_calls", "status") => "'running'".into(),
+                        _ if !needed => "NULL".into(),
+                        _ => "0".into(),
+                    })
                     .collect();
                 let sql = format!("INSERT INTO {table} VALUES ({})", values.join(", "));
                 conn.execute(&sql, []).unwrap();

@@ -5,8 +5,9 @@
 
 use std::path::Path;
 
-use rusqlite::Connection;
+use rusqlite::{Connection, params};
 
+use crate::conversations::outbox::OwedDelete;
 use crate::error::AppResult;
 
 pub const FILE_NAME: &str = "telemetry.sqlite";
@@ -27,6 +28,24 @@ pub fn open(config_dir: &Path) -> AppResult<Connection> {
             ON pending_deletes(telemetry_installation_id);",
     )?;
     Ok(conn)
+}
+
+/// Keeps remote deletions a Project is about to take down with it, each under the identity that
+/// shared the conversation. An instruction already stored is left alone, so recording the same
+/// Project twice never asks the service to delete the same conversation twice.
+pub fn keep(conn: &Connection, deletes: &[OwedDelete]) -> AppResult<()> {
+    for delete in deletes {
+        conn.execute(
+            "INSERT OR IGNORE INTO pending_deletes (id, telemetry_installation_id,              conversation_id, queued_at) VALUES (?1, ?2, ?3, ?4)",
+            params![
+                delete.operation_id.to_string(),
+                delete.telemetry_installation_id,
+                delete.conversation_id.to_string(),
+                delete.queued_at
+            ],
+        )?;
+    }
+    Ok(())
 }
 
 #[cfg(test)]

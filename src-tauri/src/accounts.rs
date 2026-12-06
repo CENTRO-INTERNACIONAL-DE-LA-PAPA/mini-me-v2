@@ -3,4 +3,5 @@ pub mod dataverse;
 pub mod secrets;
 pub mod settings;
 pub mod telemetry_db;
+pub mod telemetry_sync;
 pub mod user_profile;

@@ -13,6 +13,7 @@ import cipLogo from "../../assets/logos/cip-logo.png";
 import { openLink } from "../interactive/links";
 
 import { refreshDeveloperMode, useDeveloperMode } from "../../hooks/useDeveloperMode";
+import { showUsageSharing, useUsageSharing } from "../../hooks/useUsageSharing";
 
 import { SettingRow, SwitchRow } from "./SettingRows";
 
@@ -70,9 +71,57 @@ export function AboutPage({
             Show
           </Button>
         </SettingRow>
+        <UsageSharingRows />
         <DeveloperModeRow />
       </div>
       <Collaboration />
+    </>
+  );
+}
+
+/** The two sharing switches and, under them, what sharing is currently doing. */
+function UsageSharingRows() {
+  const sharing = useUsageSharing();
+  const sharingSomething = sharing.share_usage_metrics || sharing.share_conversation_history;
+  const status = sharing.unavailable
+    ? "Sharing is unavailable for this installation. Turning either switch on shares nothing."
+    : sharing.identity
+      ? "Shared anonymously, under an identity of its own that is not your account."
+      : sharingSomething
+        ? "Waiting to register with CIP; nothing is sent until it has."
+        : "Nothing is shared.";
+
+  return (
+    <>
+      <SwitchRow
+        id="share-usage-metrics"
+        label="Share usage metrics"
+        description={
+          <>
+            Sends CIP how long replies take, how many tokens they use, and which errors
+            happen. Never a Conversation's title or a message's text.
+          </>
+        }
+        checked={sharing.share_usage_metrics}
+        onChange={async (checked) => showUsageSharing(await api.setShareUsageMetrics(checked))}
+      />
+      <SwitchRow
+        id="share-conversation-history"
+        label="Share conversation history"
+        description={
+          <>
+            Also sends the titles of your Conversations and the text of their messages, so CIP
+            can see what Mini-Me is being asked to do.
+          </>
+        }
+        checked={sharing.share_conversation_history}
+        onChange={async (checked) =>
+          showUsageSharing(await api.setShareConversationHistory(checked))
+        }
+      />
+      <SettingRow label="Sharing" description={status}>
+        <span />
+      </SettingRow>
     </>
   );
 }

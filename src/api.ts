@@ -31,6 +31,7 @@ import type {
   QuartoStatus,
   ReplyDebugSettings,
   ThirdParty,
+  UsageSharing,
   Overview,
   PausedApproval,
   ProjectSummary,
@@ -296,6 +297,12 @@ export const api = {
   /** Whether developer options are shown: on in Mini-Me Canary and off in Mini-Me until set. */
   getDeveloperMode: () => invoke<boolean>("get_developer_mode"),
   setDeveloperMode: (on: boolean) => invoke<void>("set_developer_mode", { on }),
+  /** Whether usage data is shared with CIP, and whether sharing is available at all. */
+  getUsageSharing: () => invoke<UsageSharing>("get_usage_sharing"),
+  /** Each returns the state that stands afterward, including "sharing unavailable". */
+  setShareUsageMetrics: (on: boolean) => invoke<UsageSharing>("set_share_usage_metrics", { on }),
+  setShareConversationHistory: (on: boolean) =>
+    invoke<UsageSharing>("set_share_conversation_history", { on }),
   /** The feature flags that are on. */
   listFeatureFlags: () => invoke<FeatureFlag[]>("list_feature_flags"),
   /** Turns on the flag `id` names; fails with the code `wrong_id` when it is none. */

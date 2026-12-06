@@ -127,7 +127,7 @@ fn insert_thread(
 ) -> AppResult<(Uuid, i64)> {
     // One transaction, so a thread's Conversation never shows up as an ordinary Conversation.
     let tx = state.conn.unchecked_transaction()?;
-    let conversation = conversations::insert(&tx)?;
+    let conversation = conversations::insert(&tx, &state.consent())?;
     tx.execute(
         "INSERT INTO comment_threads (conversation_id, asset_id, passage_start, passage_end, \
          quote, created_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6)",

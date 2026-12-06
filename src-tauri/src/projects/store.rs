@@ -15,6 +15,7 @@ use rusqlite::{Connection, OptionalExtension, Transaction, params};
 use serde_json::Value;
 use uuid::Uuid;
 
+use crate::accounts::settings::Consent;
 use crate::conversations::history::ComponentLabel;
 use crate::error::{AppError, AppResult};
 use crate::projects::paths::ProjectPaths;
@@ -75,11 +76,19 @@ pub struct ProjectState {
     pub conn: Connection,
     project_id: Uuid,
     origin: Origin,
+    /// Shared with `AppState`, so a consent toggle reaches an already-open Project.
+    consent: Arc<Mutex<Consent>>,
     subscribers: HashMap<Uuid, Vec<Subscription>>,
 }
 
 impl Project {
-    pub fn new(id: Uuid, paths: ProjectPaths, conn: Connection, origin: Origin) -> Self {
+    pub fn new(
+        id: Uuid,
+        paths: ProjectPaths,
+        conn: Connection,
+        origin: Origin,
+        consent: Arc<Mutex<Consent>>,
+    ) -> Self {
         Self {
             id,
             paths,
@@ -87,6 +96,7 @@ impl Project {
                 conn,
                 project_id: id,
                 origin,
+                consent,
                 subscribers: HashMap::new(),
             }),
         }
@@ -135,6 +145,11 @@ impl Project {
 }
 
 impl ProjectState {
+    /// What sharing allows as of now, which a toggle can have changed since the Project opened.
+    pub fn consent(&self) -> Consent {
+        *locked(&self.consent)
+    }
+
     pub fn require_conversation(&self, conversation_id: Uuid) -> AppResult<()> {
         let exists: Option<i64> = self
             .conn

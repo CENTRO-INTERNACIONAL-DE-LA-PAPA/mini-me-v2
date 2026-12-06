@@ -192,15 +192,26 @@ unless told it is allowed on that machine; each task names what to ask the user 
    conversation may have been shared…", "A conversation's owning telemetry identity is fixed for
    its local life", "A pending remote deletion survives…")
 
-- [ ] 5.1 Add `share_metrics_generation`/`share_history_generation: u64` (both starting at `0`) to
+- [x] 5.1 Add `share_metrics_generation`/`share_history_generation: u64` (both starting at `0`) to
   `Settings`, each incremented by exactly 1 by its own IPC handler on an on-to-off transition of
   that specific tier only (never on turning on, never redundantly); add the shared
   `Arc<Mutex<Consent>>` — `{ share_metrics, share_history, metrics_generation, history_generation
   }` — to `AppState`, updated in lockstep with `Settings` by the same IPC handlers, cloned into
   `Project::new` via `projects::open`; verify a toggle-off increments exactly its own tier's
   generation (never the other's), a redundant off-call does not double-increment, and the change
-  is visible in an already-open Project without reopening it
-- [ ] 5.2 Move `complete_reply`, `fail_locked` (covering `fail_reply` and `recover_interrupted`),
+  is visible in an already-open Project without reopening it **Done, verified 2026-12-05**: both
+  counters live in `Settings`, advanced only by `set_share_metrics`/`set_share_history` through
+  one `turn` helper, and only on an on-to-off transition. `AppState` holds the shared
+  `Arc<Mutex<Consent>>`, replaced by `change_consent` in the same call that saves `Settings`, and
+  cloned into `Project::new` through `projects::open`. `Consent` carries a **fifth** field the
+  task does not list, `telemetry_installation_id` — §5.2's ownership check and every outbox stamp
+  need the current identity, and the cell is the only thing already reaching `ProjectState`.
+  `cargo test settings::tests` (Linux) — `turning_a_tier_off_advances_only_its_own_generation`
+  passes, covering its own tier, the other left alone, a redundant off, turning on, and both
+  surviving a save and reload; the already-open-Project half is what
+  `outbox::tests::every_path_that_ends_a_reply_queues_its_metrics_and_its_calls` relies on, since
+  it turns sharing on through the cell a Project already holds
+- [x] 5.2 Move `complete_reply`, `fail_locked` (covering `fail_reply` and `recover_interrupted`),
   and a terminal-aware `cancel_reply` from `persist` onto `persist_all`, each `also` closure:
   sweep running model calls (§4.2), insert `response_metrics`, check `conversation_identities` for
   this conversation (if a row exists under a *different* identity than the current one, skip
@@ -212,13 +223,37 @@ unless told it is allowed on that machine; each task names what to ask the user 
   way; verify with a unit test per path that the terminal event, its metrics, and its
   outbox/identity rows are all written together (simulate a failure inside the closure and assert
   none of them commit), and that a conversation already owned by a different identity queues
-  nothing
-- [ ] 5.3 Extend `send_message`/`system_reply` to queue a content-tier outbox entry (stamped per
+  nothing **Done, verified 2026-12-05**: all three moved onto `persist_all`, and `cancel_reply`
+  now leaves a reply that has already ended alone instead of failing, which is what its own
+  comment always claimed. The three steps are one call, `usage::end_of_reply(tx, &consent,
+  message_id, error_code)`, inside each `also` closure at all five sites; it sweeps, writes
+  `response_metrics`, then queues through the new `conversations/outbox.rs`, which checks
+  `conversation_identities` first and stamps each row from the shared cell's current
+  generations. `cargo test outbox::` (Linux) — 7 tests pass, including
+  `every_path_that_ends_a_reply_queues_its_metrics_and_its_calls` (one case per terminal path,
+  sharing turned on only after the Conversation exists so the queue can only hold what the
+  ending put there), `a_reply_that_cannot_record_its_metrics_queues_nothing_and_does_not_end`
+  (a `response_metrics` row already present makes the closure fail partway: the reply stays
+  Streaming, the invocation stays `running`, the queue and `conversation_identities` stay empty)
+  and `a_conversation_owned_by_another_identity_queues_nothing_under_either`. Each was shown to
+  go red against a broken implementation: putting `end_of_reply` back after `persist` fails the
+  atomicity test, and dropping the owner check fails the ownership one
+- [x] 5.3 Extend `send_message`/`system_reply` to queue a content-tier outbox entry (stamped per
   5.2's rule) when "Share conversation history" is on; change `conversations::create`/`insert` and
   `rename`/`set_title_if_default` to bump `sync_rev` and queue a conversation-upsert entry in the
   same transaction; verify a title-only rename is queued and its `sync_rev` is strictly greater
-  than before
-- [ ] 5.4 Extend `delete_rows` to remove pending upserts for the deleted conversation, read the
+  than before **Done, verified 2026-12-05**: `insert` writes `sync_rev = 1` and queues the
+  conversation; `rename` and `set_title_if_default` bump `sync_rev` and queue inside one
+  transaction with the `UPDATE`; `send_message`/`system_reply` moved onto `persist_all` and queue
+  the message with its conversation. One departure from this task's wording, following design.md
+  §6 "Metadata-only parent rows" rather than the summary here: a message is queued when
+  **either** tier is on, not only history, because `response_metrics`/`model_calls` hold foreign
+  keys through `messages` and a metrics-only installation still needs the parent row. The row
+  carries `content` only when history's stamp is set, which is what keeps it content-free.
+  `cargo test outbox::` (Linux) —
+  `a_title_change_alone_is_queued_and_moves_the_conversation_forward` passes; dropping the
+  `sync_rev + 1` from `rename` turns it red
+- [x] 5.4 Extend `delete_rows` to remove pending upserts for the deleted conversation, read the
   single `conversation_identities` row for it (if any), and queue one delete op under its recorded
   identity — carrying neither generation stamp, exempt from every consent check at enqueue and
   drain time; copy every still-pending delete op, preserving its recorded owning identity and
@@ -227,8 +262,24 @@ unless told it is allowed on that machine; each task names what to ask the user 
   ones with an already-pending delete row; verify: a conversation deleted without ever syncing
   produces no queued delete; a pending delete survives a simulated Project deletion even when
   nothing was left in `sync_outbox` for it; a delete op still sends when both consent tiers are,
-  and have always been, off
-- [ ] 5.5 Implement the drainer's generation-comparison eligibility check, reading
+  and have always been, off **Done, verified 2026-12-05**: `delete_rows` now calls
+  `outbox::queue_delete` first — dropping every pending upsert for the conversation, reading its
+  one `conversation_identities` row, and queuing a `'delete'` under that identity with neither
+  stamp — and then also clears `response_metrics`, `model_calls` and `conversation_identities`,
+  which it did not before. `ipc::delete_project` calls `keep_owed_deletes` before the folder
+  goes: `outbox::owed_deletes` returns the deletions already queued, keeping their own operation
+  id and identity, plus one fresh instruction for every conversation still recorded as shared,
+  and `telemetry_db::keep` stores them outside the Project. This also fixes the suite's one
+  pre-existing failure, `deleting_a_conversation_clears_every_table_that_points_at_it`: it filled
+  every non-key column with `0`, which `model_calls.status` refuses, and followed composite
+  foreign keys by whichever column `pragma_foreign_key_list` returned first. It now follows only
+  the key pointing at the parent's own `id` and fills each column with a value its constraints
+  accept. `cargo test conversations::` (Linux) — 15 tests pass, including that one and
+  `only_a_conversation_that_was_shared_leaves_a_deletion_behind` (nothing queued for a
+  conversation never shared; one delete, still `Send`, for one shared under both tiers since
+  turned off) and `a_deletion_outlives_the_project_that_owed_it`. Narrowing `owed_deletes` to
+  what is still queued turns the last one red
+- [x] 5.5 Implement the drainer's generation-comparison eligibility check, reading
   `share_metrics_generation`/`share_history_generation` fresh from `Settings` at the moment each
   batch is built (not from any per-row sweep, and not cached from an earlier read): for a
   `response_metric`/`model_call` row, send only if `metrics_gen_at_enqueue` equals the metrics
@@ -239,13 +290,31 @@ unless told it is allowed on that machine; each task names what to ask the user 
   metrics generation than current is discarded even though metrics is on again now; a
   `conversation`/`message` row stamped with only a (now-stale) metrics generation and a NULL
   history stamp is discarded entirely, not sent metadata-only; the same checks for history produce
-  symmetric results
-- [ ] 5.6 Verify the generation mechanism's durability directly: write a `sync_outbox` row stamped
+  symmetric results **Done, verified 2026-12-05**: `outbox::eligibility` compares each
+  stamp with the generation `Generations::of` reads from `Settings`, and `outbox::next_batch`
+  applies it to the whole queue at the moment the batch is built. No tier's on/off state is
+  consulted anywhere: an on-to-off transition is what advances a generation, so a stamp that
+  still matches already means the tier has been on continuously. `cargo test outbox::` (Linux) —
+  `a_stamp_from_before_its_tier_was_turned_off_never_authorizes_anything_again` passes, covering
+  a stale metrics stamp discarded while metrics is on again, a `message` with only a stale
+  metrics stamp discarded rather than sent metadata-only, a stale history stamp withholding only
+  the content, and history alone carrying the title. Judging by whether a stamp exists rather
+  than by its value turns it red. **Not done here, and not this task's**: nothing calls
+  `next_batch`/`remove`/`pending` outside their tests yet, so the lib build reports 13
+  `dead_code` warnings across `outbox.rs` — the drainer in §9.5 is what consumes them, the same
+  way §2.2 left `telemetry_db::open` unwired
+- [x] 5.6 Verify the generation mechanism's durability directly: write a `sync_outbox` row stamped
   at generation N for a Project, close it (no live connection), bump the relevant `Settings`
   generation to N+1 through a toggle off/on cycle while that Project stays closed, reopen the
   Project and drain it; confirm the row is discarded (or sent metadata-only, as applicable) exactly
   as if the Project had remained open throughout — this is the fix for the sweep-based approach's
-  gap on closed Projects, and needs no sweep of that Project's database at all
+  gap on closed Projects, and needs no sweep of that Project's database at all **Done, verified 2026-12-05**: `cargo test outbox::` (Linux) —
+  `a_tier_turned_off_while_a_project_was_closed_still_invalidates_its_queue` queues a
+  conversation and a message under generation 0, drops the `Project` so nothing holds its
+  database, cycles both tiers off and on through a `Settings` saved to disk, reloads `Settings`
+  from disk, reopens the database on its own and builds a batch: every queued operation is
+  discarded, none is sent, and no sweep of that database happened or could have. It goes red if
+  eligibility is judged by a stamp existing rather than by its generation
 
 ## 6. Consent, identity, and Settings UI (requirements: "Two independent, separately-revocable
    consent tiers", "Automatic, transparent enrollment…", "Re-registering an active identity…",
@@ -253,14 +322,28 @@ unless told it is allowed on that machine; each task names what to ask the user 
    re-enrollment", "Administrative revocation cannot be bypassed by the official client's own
    consent toggle")
 
-- [ ] 6.1 Add `share_usage_metrics`/`share_conversation_history` toggles,
+- [x] 6.1 Add `share_usage_metrics`/`share_conversation_history` toggles,
   `telemetry_installation_id`, `share_metrics_generation`/`share_history_generation` (§5.1), and a
   persisted `telemetry_admin_revoked: bool` flag to `Settings`; add IPC commands mirroring
   `get_developer_mode`/`set_developer_mode`; verify a settings file without these fields still
-  loads
-- [ ] 6.2 Add a `telemetry_token` entry to `KEY_ACCOUNTS` (`accounts/secrets.rs`); verify save/
-  read/remove round-trips
-- [ ] 6.3 Implement the Rust-side client in a new `telemetry_sync.rs`: generate and persist the
+  loads **Done, verified 2026-12-05**: all six fields added, with
+  `share_usage_metrics` defaulting on and `share_conversation_history` off, as the spec's "Two
+  independent, separately-revocable consent tiers" requires — a privacy-visible default that the
+  pending legal review should confirm before release. IPC: `get_usage_sharing`,
+  `set_share_usage_metrics`, `set_share_conversation_history`, registered in `lib.rs` beside
+  `get_developer_mode`/`set_developer_mode`. `cargo test settings::tests` (Linux) —
+  `settings_without_ai_load_with_defaults` now also asserts a file holding only the two ids loads
+  with metrics on, history off, both generations 0, no identity and no administrative
+  revocation
+- [x] 6.2 Add a `telemetry_token` entry to `KEY_ACCOUNTS` (`accounts/secrets.rs`); verify save/
+  read/remove round-trips **Done, verified 2026-12-05**: `TELEMETRY_TOKEN` added to
+  `KEY_ACCOUNTS` (now 9), alongside a new `KeychainSecrets::find`, which tells "there is no
+  entry" apart from "the keychain could not be asked" — a distinction §6.3 depends on and
+  `KeychainSecrets::get` cannot make. **The live round trip was not run**: it needs a real OS
+  keychain, which the Linux test box has no secret service for, and `cargo test` on this Windows
+  machine does not start under its antivirus. Please run the save/read/remove round trip in the
+  app on Windows before this is called verified
+- [x] 6.3 Implement the Rust-side client in a new `telemetry_sync.rs`: generate and persist the
   token before calling `/v1/enroll`; distinguish four cases when a call fails: a temporary
   keychain error, a network error, a definitively lost local credential (nothing in the keychain —
   the only case that triggers automatic re-enrollment under a fresh identity), and a `409`/`revoked`
@@ -272,15 +355,47 @@ unless told it is allowed on that machine; each task names what to ask the user 
   identity to be minted automatically either immediately or via a subsequent toggle while the flag
   is set, and that a fresh identity (when one is minted) never touches the old one's already-synced
   or still-queued data (rows stamped with the old identity are dropped, per §5.2's ownership check,
-  not re-sent under the new one)
-- [ ] 6.4 Make the consent-toggle-on IPC handler check `telemetry_admin_revoked` before attempting
+  not re-sent under the new one) **Done, verified 2026-12-05**: new
+  `src-tauri/src/accounts/telemetry_sync.rs`. `enroll` reuses the credential already in the
+  keychain, or generates and stores one before the request, so a lost answer is a harmless
+  retry. `SyncError` names the four cases apart — `Keychain` (ask again later), `Unreachable`,
+  `CredentialLost` (nothing in the keychain) and `Revoked(RevokedBy)` — and `next_step` turns
+  only the first two into waiting, only `CredentialLost`/`AlreadyEnrolled` into a fresh identity,
+  and everything else into stopping. `admin_revoked` short-circuits every case to `Stop`, and
+  `ensure_identity` refuses before touching the keychain at all while it stands. `cargo test
+  telemetry_sync::` (Linux) — 3 tests pass, including
+  `only_a_credential_that_can_never_be_proven_again_earns_a_fresh_identity` (a revocation whose
+  credential is still held never mints one; the remembered administrative revocation stops even
+  the lost-credential path, which is the toggle-off-and-on bypass) and
+  `the_service_reports_who_revoked_an_identity`. The old identity's rows are left alone by §5.2's
+  ownership check, covered by
+  `outbox::tests::a_conversation_owned_by_another_identity_queues_nothing_under_either`. **Two
+  things needing the user**: the service address is read from the `MINI_ME_TELEMETRY_URL`
+  environment variable with **no default**, since the Neon Function is not deployed — until one
+  is set, enrollment reports `NotConfigured` and nothing is ever sent; and `sha2` and
+  `getrandom` are now direct dependencies (both were already in `Cargo.lock` as transitive ones,
+  so no new crate enters the build)
+- [x] 6.4 Make the consent-toggle-on IPC handler check `telemetry_admin_revoked` before attempting
   enrollment: if set, refuse to enroll and return a distinct state the UI can show as
   "sharing unavailable" rather than silently doing nothing or erroring generically; verify toggling
   on while the flag is set produces this distinct state, not a silent no-op and not a fresh
-  enrollment
-- [ ] 6.5 Add the two Settings rows and a minimal sync-status line to `AboutPage.tsx` (including
+  enrollment **Done, verified 2026-12-05**: `AppState::share` saves the toggle and
+  its generation first, then enrolls only when the tier was turned on, nothing has enrolled yet,
+  and `telemetry_admin_revoked` is clear; it returns a `UsageSharing` carrying
+  `unavailable: true` in that last case, which the Settings row shows as its own line. An
+  enrollment refused with `reason: "admin"` sets the flag then and there, so it survives
+  restarts. Enrollment runs on a plain thread, as `reqwest`'s blocking client must outside the
+  async runtime. **Not covered by a test**: the handler itself needs a `tauri::State`, and the
+  decision it makes is `telemetry_sync::next_step`, which is tested directly in §6.3
+- [x] 6.5 Add the two Settings rows and a minimal sync-status line to `AboutPage.tsx` (including
   the "sharing unavailable" state from 6.4), mirroring the existing Developer Mode row; verify in
-  the app (ask the user to run `npm run tauri dev` if not already running)
+  the app (ask the user to run `npm run tauri dev` if not already running) **Done, verified 2026-12-05 as far as this machine allows**: two
+  `SwitchRow`s and a status line in `AboutPage.tsx`, built like the Developer mode row above
+  them, reading `UsageSharing` through the new `useUsageSharing` shared value and showing
+  whichever of four states holds — unavailable, registered, waiting to register, or sharing
+  nothing. `npx tsc --noEmit` — clean; `npm test` — 9 files, 23 tests pass, unchanged.
+  **In-app verification is left to the user**: `npm run tauri dev` needs a GUI session and was
+  not run here
 
 ## 7. Remote service scaffolding and schema (`services/telemetry/`)
 

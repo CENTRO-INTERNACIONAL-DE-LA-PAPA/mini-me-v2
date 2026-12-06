@@ -17,12 +17,15 @@ use crate::accounts::ai2::{Ai2, Ai2Status, AppSecrets};
 use crate::accounts::dataverse::{self, Dataset, DataverseFile, Search, SearchPage};
 use crate::accounts::secrets::{self, KeychainSecrets};
 use crate::accounts::settings::{
-    AiSettings, CodeApproval, CustomEndpoint, DebugSettings, HomeSettings, Settings,
+    AiSettings, CodeApproval, Consent, CustomEndpoint, DebugSettings, HomeSettings, Settings,
 };
+use crate::accounts::telemetry_db;
+use crate::accounts::telemetry_sync::{self, RevokedBy, SyncError};
 use crate::accounts::user_profile::{ProfileStore, UserProfile};
 use crate::app::features::{self, FEATURES, FeatureFlag};
 use crate::app::updates::{UpdateStatus, Updates};
 use crate::conversations::history::HISTORY_BUDGET_CHARS;
+use crate::conversations::outbox;
 use crate::conversations::{self, ConversationSummary, SendMessageInput};
 use crate::documents::comments;
 use crate::documents::quarto;
@@ -72,6 +75,9 @@ pub struct AppState {
     app_version: String,
     data_root: PathBuf,
     settings: Mutex<Settings>,
+    /// The consent half of `settings`, shared with every open Project so a toggle reaches one
+    /// without it being reopened.
+    consent: Arc<Mutex<Consent>>,
     /// The last Quarto lookup, shared with the check that gates a running Mini-Me's document tools.
     quarto: Arc<quarto::Known>,
     open_projects: Mutex<HashMap<Uuid, Arc<Project>>>,
@@ -169,6 +175,7 @@ impl AppState {
         Ok(Self {
             is_canary,
             app_version,
+            consent: Arc::new(Mutex::new(settings.consent())),
             settings: Mutex::new(settings),
             quarto,
             data_root,
@@ -193,6 +200,65 @@ impl AppState {
     /// Whether developer options and the web inspector are available.
     pub fn developer_mode(&self) -> bool {
         self.settings().developer_mode(self.is_canary)
+    }
+
+    /// Moves every remote deletion the Project owes outside its folder, before that folder goes
+    /// and takes its own queue with it. Reads the conversations recorded as shared, not only
+    /// those with a deletion already queued: an acknowledged operation leaves no queue row.
+    fn keep_owed_deletes(&self, project: &Project) -> AppResult<()> {
+        let owed = outbox::owed_deletes(&project.lock().conn)?;
+        if owed.is_empty() {
+            return Ok(());
+        }
+        telemetry_db::keep(&telemetry_db::open(&self.config_dir)?, &owed)
+    }
+
+    /// Which build this is, as the usage-data service records it.
+    fn channel(&self) -> &'static str {
+        match (cfg!(debug_assertions), self.is_canary) {
+            (true, _) => "dev",
+            (false, true) => "canary",
+            (false, false) => "production",
+        }
+    }
+
+    /// Flips one tier of consent, saving it together with the generation its off transition
+    /// advances, and enrolls an identity if sharing has just started without one. An
+    /// administrative revocation the app remembers stops the enrollment and is reported as
+    /// such, rather than the toggle quietly doing nothing.
+    fn share(&self, on: bool, turn: fn(&mut Settings, bool)) -> AppResult<UsageSharing> {
+        let settings = self.change_consent(|settings| turn(settings, on))?;
+        let enrolled = settings.telemetry_installation_id.is_some();
+        if !on || enrolled || settings.telemetry_admin_revoked {
+            return Ok(UsageSharing::of(&settings));
+        }
+        let channel = self.channel();
+        let revoked = settings.telemetry_admin_revoked;
+        // `reqwest`'s blocking client must not run inside the async runtime Tauri commands use.
+        let enrolling = std::thread::spawn(move || {
+            telemetry_sync::ensure_identity(None, channel, revoked)
+        })
+        .join()
+        .unwrap_or(Err(SyncError::Unreachable));
+        let settings = match enrolling {
+            Ok(identity) => {
+                self.change_consent(|settings| settings.telemetry_installation_id = Some(identity))?
+            }
+            // Remembered for good: from here on no consent toggle enrolls anything at all.
+            Err(SyncError::Revoked(RevokedBy::Administrator)) => {
+                self.change_consent(|settings| settings.telemetry_admin_revoked = true)?
+            }
+            // Nothing is queued without an identity, and the next attempt costs nothing.
+            Err(_) => settings,
+        };
+        Ok(UsageSharing::of(&settings))
+    }
+
+    /// Saves the change, then makes the consent it leaves behind visible to every open Project.
+    fn change_consent(&self, change: impl FnOnce(&mut Settings)) -> AppResult<Settings> {
+        let settings = self.updated_settings(change)?;
+        *locked(&self.consent) = settings.consent();
+        Ok(settings.clone())
     }
 
     /// Saves the flags, then tells running Traits which are on.
@@ -250,7 +316,8 @@ impl AppState {
             return Ok(Arc::clone(project));
         }
         let summary = self.find_summary(project_id)?;
-        let project = Arc::new(projects::open(&summary, self.settings().origin())?);
+        let project =
+            Arc::new(projects::open(&summary, self.settings().origin(), Arc::clone(&self.consent))?);
         open.insert(project_id, Arc::clone(&project));
         Ok(project)
     }
@@ -370,6 +437,7 @@ pub async fn delete_project(state: State<'_, AppState>, project_id: Uuid) -> App
     for conversation in conversations::list(&project)? {
         state.stop_replies(&project, conversation.id)?;
     }
+    state.keep_owed_deletes(&project)?;
     locked(&state.open_projects).remove(&project_id);
     // A stopped run holds the database until it ends; removing the folder sooner fails on Windows.
     let (project, released) = blocking("storage", move || {
@@ -506,6 +574,51 @@ pub async fn set_developer_mode(state: State<'_, AppState>, on: bool) -> AppResu
 }
 
 /// Applies to runs started from now on.
+/// What Settings shows about sharing usage data.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct UsageSharing {
+    pub share_usage_metrics: bool,
+    pub share_conversation_history: bool,
+    /// This installation was revoked administratively, so turning a toggle on shares nothing.
+    pub unavailable: bool,
+    /// The telemetry identity data is shared under; none until something has enrolled.
+    pub identity: Option<Uuid>,
+}
+
+impl UsageSharing {
+    fn of(settings: &Settings) -> Self {
+        Self {
+            share_usage_metrics: settings.share_usage_metrics,
+            share_conversation_history: settings.share_conversation_history,
+            unavailable: settings.telemetry_admin_revoked,
+            identity: settings.telemetry_installation_id,
+        }
+    }
+}
+
+#[tauri::command(rename_all = "snake_case")]
+pub async fn get_usage_sharing(state: State<'_, AppState>) -> AppResult<UsageSharing> {
+    Ok(UsageSharing::of(&state.settings()))
+}
+
+/// Technical telemetry only: timings, tokens and error codes, never a title or message text.
+#[tauri::command(rename_all = "snake_case")]
+pub async fn set_share_usage_metrics(
+    state: State<'_, AppState>,
+    on: bool,
+) -> AppResult<UsageSharing> {
+    state.share(on, Settings::set_share_metrics)
+}
+
+/// Conversation titles and message text.
+#[tauri::command(rename_all = "snake_case")]
+pub async fn set_share_conversation_history(
+    state: State<'_, AppState>,
+    on: bool,
+) -> AppResult<UsageSharing> {
+    state.share(on, Settings::set_share_history)
+}
+
 #[tauri::command(rename_all = "snake_case")]
 pub async fn set_reply_debug(state: State<'_, AppState>, debug: DebugSettings) -> AppResult<()> {
     let settings = state.updated_settings(|settings| settings.debug = debug)?;
