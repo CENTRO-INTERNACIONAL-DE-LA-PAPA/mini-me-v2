@@ -8,6 +8,7 @@ const UNKNOWN: UsageSharing = {
   share_conversation_history: false,
   unavailable: false,
   identity: null,
+  trouble: null,
 };
 
 const usageSharing = sharedValue(() => api.getUsageSharing(), UNKNOWN);

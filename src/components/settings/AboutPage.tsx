@@ -21,6 +21,20 @@ import { SettingRow, SwitchRow } from "./SettingRows";
 
 const REPOSITORY_URL = "https://github.com/CENTRO-INTERNACIONAL-DE-LA-PAPA/mini-me-v2";
 
+/**
+ * Why registering has not succeeded. Mini-Me keeps trying, so these say what the person can do
+ * about it rather than reporting an error: without them "waiting to register" is all they ever
+ * see, and a keychain that refuses looks exactly like a registration about to succeed.
+ */
+const TROUBLE: Record<string, string | undefined> = {
+  keychain:
+    "Mini-Me could not use this computer's keychain, so it has nowhere to keep what it needs to register. Nothing is shared until it can.",
+  insecure:
+    "The address Mini-Me was given for CIP is not encrypted, so nothing is sent to it.",
+  unconfigured: "This build of Mini-Me has nowhere to share to, so nothing is sent.",
+  offline: "CIP could not be reached. Mini-Me keeps trying; nothing is sent until it registers.",
+};
+
 export function AboutPage({
   onOpenWhatsNew,
   onOpenLicense,
@@ -94,7 +108,8 @@ function UsageSharingRows() {
       ? "Nothing is shared."
       : sharing.identity
         ? "Shared anonymously, under an identity of its own that is not your account."
-        : "Waiting to register with CIP; nothing is sent until it has.";
+        : (TROUBLE[sharing.trouble ?? "none"] ??
+          "Waiting to register with CIP; nothing is sent until it has.");
 
   return (
     <>

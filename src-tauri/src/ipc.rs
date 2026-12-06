@@ -93,6 +93,8 @@ pub struct AppState {
     /// register one and leave the keychain holding a credential the saved identity never
     /// presented -- which would send one identity's queue authenticated as another.
     enrolling: Mutex<()>,
+    /// Why registering last failed, until one succeeds.
+    trouble: Mutex<Option<Trouble>>,
     /// The last Quarto lookup, shared with the check that gates a running Mini-Me's document tools.
     quarto: Arc<quarto::Known>,
     open_projects: Mutex<HashMap<Uuid, Arc<Project>>>,
@@ -194,6 +196,7 @@ impl AppState {
             app_version,
             consent: Arc::new(Mutex::new(settings.consent())),
             enrolling: Mutex::new(()),
+            trouble: Mutex::new(None),
             settings: Mutex::new(settings),
             quarto,
             data_root,
@@ -405,13 +408,13 @@ impl AppState {
     fn share(&self, on: bool, turn: fn(&mut Settings, bool)) -> AppResult<UsageSharing> {
         let settings = self.change_consent(|settings| turn(settings, on))?;
         if settings.telemetry_admin_revoked {
-            return Ok(UsageSharing::of(&settings));
+            return Ok(self.sharing(&settings));
         }
         let settings = match settings.telemetry_installation_id {
             Some(_) => settings,
             // Turning a tier on is what starts an identity; turning one off never does.
             None if on => self.enroll(None)?,
-            None => return Ok(UsageSharing::of(&settings)),
+            None => return Ok(self.sharing(&settings)),
         };
         self.report_consent(settings)
     }
@@ -443,9 +446,28 @@ impl AppState {
             telemetry_sync::ensure_identity(service, pending, channel, admin_revoked, &record_pending)
         });
         match attempt {
-            Ok(attempt) => self.record_enrollment(attempt),
-            // Nothing is queued without an identity, and the next attempt costs nothing.
-            Err(_) => Ok(self.settings()),
+            Ok(attempt) => {
+                *locked(&self.trouble) = attempt.confirmed.as_ref().err().and_then(Trouble::of);
+                self.record_enrollment(attempt)
+            }
+            // Nothing is queued without an identity, and the next attempt costs nothing -- but
+            // the reason is kept, or Settings could only ever say "waiting to register".
+            Err(error) => {
+                *locked(&self.trouble) = Trouble::of(&error);
+                Ok(self.settings())
+            }
+        }
+    }
+
+    /// What Settings shows about sharing, including why registering has not succeeded yet.
+    fn sharing(&self, settings: &Settings) -> UsageSharing {
+        UsageSharing {
+            share_usage_metrics: settings.share_usage_metrics,
+            share_conversation_history: settings.share_conversation_history,
+            unavailable: settings.telemetry_admin_revoked,
+            identity: settings.telemetry_installation_id,
+            // An identity that registered has nothing left to explain.
+            trouble: settings.telemetry_installation_id.is_none().then(|| *locked(&self.trouble)).flatten(),
         }
     }
 
@@ -474,14 +496,14 @@ impl AppState {
     /// every title left out however the toggles are set.
     fn report_consent(&self, settings: Settings) -> AppResult<UsageSharing> {
         let Some(identity) = settings.telemetry_installation_id else {
-            return Ok(UsageSharing::of(&settings));
+            return Ok(self.sharing(&settings));
         };
         // The keychain holds the credential of an identity being registered in place of this
         // one, which would have the service record this consent against that other identity.
         // The next drain finishes that registration, and the toggle is reported under whatever
         // identity it leaves behind.
         if !telemetry_sync::credential_proves(identity, settings.telemetry_enrolling) {
-            return Ok(UsageSharing::of(&settings));
+            return Ok(self.sharing(&settings));
         }
         let expected_rev = settings.telemetry_consent_rev;
         let consent = Arc::clone(&self.consent);
@@ -506,7 +528,7 @@ impl AppState {
             })?,
             Err(error) => self.consent_refused(error, settings)?,
         };
-        Ok(UsageSharing::of(&settings))
+        Ok(self.sharing(&settings))
     }
 
     /// What a refused consent update leaves behind. An administrative revocation is remembered
@@ -885,22 +907,44 @@ pub struct UsageSharing {
     pub unavailable: bool,
     /// The telemetry identity data is shared under; none until something has enrolled.
     pub identity: Option<Uuid>,
+    /// Why the last attempt to register did not succeed, while none has. Registering is retried
+    /// every drain, so without this a user whose keychain refuses sees "waiting to register"
+    /// for ever and cannot tell it apart from the second before it works.
+    pub trouble: Option<Trouble>,
 }
 
-impl UsageSharing {
-    fn of(settings: &Settings) -> Self {
-        Self {
-            share_usage_metrics: settings.share_usage_metrics,
-            share_conversation_history: settings.share_conversation_history,
-            unavailable: settings.telemetry_admin_revoked,
-            identity: settings.telemetry_installation_id,
+/// What stopped an identity being registered, in the terms the person reading Settings can act
+/// on: everything they cannot do anything about reads the same.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Trouble {
+    /// This build has no service address, so sharing can never start.
+    Unconfigured,
+    /// The address configured is not encrypted, and nothing is sent to one that is not.
+    Insecure,
+    /// This computer's keychain refused, so the credential could not be kept.
+    Keychain,
+    /// The service did not answer. Trying again is all that is needed.
+    Offline,
+}
+
+impl Trouble {
+    fn of(error: &SyncError) -> Option<Self> {
+        match error {
+            SyncError::NotConfigured => Some(Trouble::Unconfigured),
+            SyncError::Insecure => Some(Trouble::Insecure),
+            SyncError::Keychain | SyncError::Unrecorded => Some(Trouble::Keychain),
+            SyncError::Unreachable | SyncError::Unexpected => Some(Trouble::Offline),
+            // Revocation has its own state, and a lost or duplicate credential is answered by
+            // registering afresh rather than by telling the user to do something.
+            SyncError::CredentialLost | SyncError::Revoked(_) | SyncError::AlreadyEnrolled => None,
         }
     }
 }
 
 #[tauri::command(rename_all = "snake_case")]
 pub async fn get_usage_sharing(state: State<'_, AppState>) -> AppResult<UsageSharing> {
-    Ok(UsageSharing::of(&state.settings()))
+    Ok(state.sharing(&state.settings()))
 }
 
 /// Technical telemetry only: timings, tokens and error codes, never a title or message text.

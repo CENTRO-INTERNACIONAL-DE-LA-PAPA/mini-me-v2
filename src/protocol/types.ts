@@ -515,6 +515,9 @@ export interface HomeSettings {
 }
 
 /** What Settings shows about sharing usage data with CIP. */
+/** What stopped an identity being registered, in terms the person reading Settings can act on. */
+export type Trouble = "unconfigured" | "insecure" | "keychain" | "offline";
+
 export interface UsageSharing {
   /** Timings, token counts and error codes; never a title or message text. */
   share_usage_metrics: boolean;
@@ -524,6 +527,11 @@ export interface UsageSharing {
   unavailable: boolean;
   /** The identity data is shared under; null until something has enrolled. */
   identity: Uuid | null;
+  /**
+   * Why registering has not succeeded, while it has not. Registering is retried every drain, so
+   * without this "waiting to register" never stops being the answer.
+   */
+  trouble: Trouble | null;
 }
 
 /** A feature flag that is on: an experimental feature turned on by its key. */
