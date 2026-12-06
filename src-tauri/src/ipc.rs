@@ -225,11 +225,19 @@ impl AppState {
             return None;
         }
         let Some(identity) = settings.telemetry_installation_id else {
-            // Sharing is on and nothing has registered: a registration written down before its
-            // answer arrived, or one that never got that far. Either way this is what tries
-            // again, so the user does not have to reach for a toggle, and what keeps `trouble`
-            // saying why -- it is remembered in memory only, so a restart starts from nothing.
-            if settings.share_usage_metrics || settings.share_conversation_history {
+            // A registration written down before its answer arrived, and then a stop: the toggle
+            // is still on and the identity still recorded, but nothing drains under one that was
+            // never confirmed. Finishing it here is what the user would otherwise have to reach
+            // for a toggle to do.
+            //
+            // Only one already begun. Retrying whenever nothing has registered would also fire
+            // after a revocation cleared the identity, minting a fresh one without the explicit
+            // off-and-on the spec requires, and after an opt-out saved while this tick was
+            // reading. A failure that never got as far as writing an identity down is one
+            // retrying cannot help with: there is nowhere to send to.
+            if settings.telemetry_enrolling.is_some()
+                && (settings.share_usage_metrics || settings.share_conversation_history)
+            {
                 let _ = self.enroll(None);
             }
             return None;
@@ -466,8 +474,17 @@ impl AppState {
             identity: settings.telemetry_installation_id,
             // Kept while sharing is on even once an identity exists: a registration that failed
             // in place of a lost credential leaves one saved that nothing can be sent under.
+            //
+            // An address that is missing or not encrypted is read here rather than remembered
+            // from an attempt, so it still answers after a restart, when nothing has tried yet.
             trouble: (settings.share_usage_metrics || settings.share_conversation_history)
-                .then(|| *locked(&self.trouble))
+                .then(|| {
+                    telemetry_sync::Http::configured()
+                        .err()
+                        .as_ref()
+                        .and_then(Trouble::of)
+                        .or(*locked(&self.trouble))
+                })
                 .flatten(),
         }
     }

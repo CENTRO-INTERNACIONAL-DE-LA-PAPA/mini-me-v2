@@ -743,6 +743,12 @@ conversation content.
   child row whose parent is in neither the batch nor the database). The last one matters to §9.5:
   these were `500`s, which the drainer's `422`-isolation path cannot reach, so one malformed row
   would have blocked the queue for good.
+- **Two pre-existing weaknesses in how an enrollment answer is read.** `POST /v1/enroll` is
+  taken as successful from its status code alone, so a gateway answering `200` with an HTML page
+  would have the client save an identity the service never registered and call it shared. And a
+  `429` carrying `Retry-After` is classed as the service being unreachable, so the client retries
+  on its own minute rather than the pace it was asked for, and says it could not reach CIP when
+  CIP answered. Neither is new to this change; both are worth closing before real traffic.
 - **About does not hear a change made while it is open.** Why sharing has not started is read
   when the page mounts and when a toggle answers, so a registration that succeeds — or starts
   failing — on a drain tick while the page is on screen is not shown until it is reopened. The
