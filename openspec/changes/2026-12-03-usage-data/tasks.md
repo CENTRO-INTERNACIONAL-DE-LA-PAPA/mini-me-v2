@@ -743,6 +743,9 @@ conversation content.
   child row whose parent is in neither the batch nor the database). The last one matters to §9.5:
   these were `500`s, which the drainer's `422`-isolation path cannot reach, so one malformed row
   would have blocked the queue for good.
+- **Settled: metrics may default to on.** CIP's privacy review accepted the default, on the
+  grounds that every workshop attendee is told about the sharing and shown how to turn it off if
+  they would rather not. The remaining items in the gate below are unaffected.
 - **A part-removed Project's deletions: a trade-off you should settle, not a defect.** Removing a
   Project is not one step, and the two ways it can fail want opposite answers. The instructions it
   owes the service are written down before the removal, so stopping midway loses nothing; what is
