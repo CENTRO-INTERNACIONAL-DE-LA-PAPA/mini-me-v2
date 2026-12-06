@@ -743,6 +743,15 @@ conversation content.
   child row whose parent is in neither the batch nor the database). The last one matters to §9.5:
   these were `500`s, which the drainer's `422`-isolation path cannot reach, so one malformed row
   would have blocked the queue for good.
+- **Open defect: a retry can discard a rename queued while it was in flight.** Building one
+  operation again reads and coalesces the whole queue, which merges a conversation's later upserts
+  into its earliest row and deletes them. If that conversation's own request was already built and
+  is in flight, the acknowledgement settles it on the title it carried, while the rename's row has
+  already been removed — so the service keeps the older title and the rename is gone. Coalescing
+  during a retry is what lets a rename reach the operation being retried, so the two requirements
+  pull against each other; the fix is probably one change to what a retry is allowed to settle,
+  not a patch at either end. Not attempted, because it could not be test-verified while the Linux
+  runner was unreachable.
 - **`telemetry.sqlite`'s `pending_deletes` has a column the design file does not list.** Deleting
   a Project has to satisfy two things at once: nothing it owes the service may become sendable
   until its folder is really gone (or a removal that fails would tombstone conversations the user

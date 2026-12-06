@@ -221,7 +221,18 @@ impl AppState {
         if settings.telemetry_admin_revoked {
             return None;
         }
-        let identity = settings.telemetry_installation_id?;
+        let Some(identity) = settings.telemetry_installation_id else {
+            // A registration written down before its answer arrived, and then a stop: the toggle
+            // is still on and the identity still recorded, but nothing drains under one that was
+            // never confirmed. Finishing it here is what the user would otherwise have to reach
+            // for a toggle to do.
+            if settings.telemetry_enrolling.is_some()
+                && (settings.share_usage_metrics || settings.share_conversation_history)
+            {
+                let _ = self.enroll(None);
+            }
+            return None;
+        };
         // A registration started in place of this identity holds the keychain, and the credential
         // there proves only the identity it was minted for: sending this one's queue with it
         // would have the service store this one's data under the other. The registration is
@@ -271,8 +282,21 @@ impl AppState {
             }
             let rebuild = |operation_id| {
                 let state = project.lock();
-                let now = Generations::of(&self.settings().consent());
-                telemetry_drain::rebuild(&state.conn, project.id, identity, operation_id, now)
+                let settings = self.settings();
+                let carries = if reconciled && settings.telemetry_consent_reported {
+                    telemetry_drain::Carries::Everything
+                } else {
+                    telemetry_drain::Carries::DeletionsOnly
+                };
+                let now = Generations::of(&settings.consent());
+                telemetry_drain::rebuild(
+                    &state.conn,
+                    project.id,
+                    identity,
+                    operation_id,
+                    now,
+                    carries,
+                )
             };
             let drained = telemetry_drain::send(&sender, batch, &rebuild);
             let _ = telemetry_drain::settle(&project.lock().conn, &drained);
@@ -722,9 +746,13 @@ pub async fn delete_project(state: State<'_, AppState>, project_id: Uuid) -> App
     // Conversations that still exist, and a tombstone is permanent.
     state.keep_owed_deletes(&summary.folder, &owed)?;
     if let Err(not_deleted) = projects::delete(&summary.folder) {
-        // The folder is still there, so nothing kept for it can be sent anyway: dropping the
-        // instructions is tidying up, and failing at that changes nothing.
-        let _ = state.forget_owed_deletes(&summary.folder);
+        // A whole Project can be opened again and read these back, so dropping them is tidying
+        // up and failing at that changes nothing. One the removal already took the database
+        // from cannot: these are then the only record that its Conversations were ever shared,
+        // and without them the service keeps them for ever.
+        if projects::is_whole(&summary.folder) {
+            let _ = state.forget_owed_deletes(&summary.folder);
+        }
         return Err(not_deleted);
     }
     state.update_settings(|settings| {

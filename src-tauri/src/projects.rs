@@ -142,6 +142,13 @@ pub fn delete(folder: &Path) -> AppResult<()> {
     Ok(std::fs::remove_dir_all(folder)?)
 }
 
+/// Whether `folder` is still a Project rather than what a part-finished removal left: removing a
+/// folder is not one step, and a failure after the database has gone leaves something `list`
+/// passes over and nothing can open again.
+pub fn is_whole(folder: &Path) -> bool {
+    folder.join("project.sqlite").is_file()
+}
+
 /// Reads a folder's Project metadata without migrating or writing anything.
 fn read_summary(folder: &Path) -> Option<ProjectSummary> {
     let database = folder.join("project.sqlite");

@@ -202,6 +202,7 @@ pub fn rebuild(
     identity: Uuid,
     operation_id: Uuid,
     now: Generations,
+    carries: Carries,
 ) -> Rebuilt {
     // Nothing is removed on the strength of a read that did not come back.
     let Ok(queue) = outbox::next_batch(conn, now) else {
@@ -217,6 +218,13 @@ pub fn rebuild(
     };
     if sending.operation.telemetry_installation_id != identity.to_string() {
         return Rebuilt::Settle;
+    }
+    // Offering an operation again alone is a fresh decision to send it, so it answers to the same
+    // gate the batch did: a tier the service has not been told about yet would have it drop what
+    // it holds no consent for and acknowledge it as skipped, taking the only queued copy with it.
+    // A deletion is exempt, here as everywhere.
+    if carries == Carries::DeletionsOnly && !sending.operation.delete {
+        return Rebuilt::Leave;
     }
     match resolve(conn, project_id, &sending) {
         Ok(Resolved::Ready(entry)) => Rebuilt::Ready(entry),
@@ -768,7 +776,8 @@ mod tests {
     /// batch the service refused and each single-operation request that follows it.
     fn rebuilding(project: &Project, identity: Uuid, now: Generations) -> impl Fn(Uuid) -> Rebuilt {
         move |operation_id| {
-            rebuild(&project.lock().conn, project.id, identity, operation_id, now)
+            let conn = &project.lock().conn;
+            rebuild(conn, project.id, identity, operation_id, now, Carries::Everything)
         }
     }
 
