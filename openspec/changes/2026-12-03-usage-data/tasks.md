@@ -743,15 +743,22 @@ conversation content.
   child row whose parent is in neither the batch nor the database). The last one matters to §9.5:
   these were `500`s, which the drainer's `422`-isolation path cannot reach, so one malformed row
   would have blocked the queue for good.
-- **`telemetry.sqlite`'s `pending_deletes` has a column the design file does not list.** Deleting
-  a Project has to satisfy two things at once: nothing it owes the service may become sendable
-  until its folder is really gone (or a removal that fails would tombstone conversations the user
-  still has), and nothing may be lost if the process stops between the two steps. The
-  implementation persists the instructions **before** the removal and treats "its Project folder
-  no longer exists" as what makes a row sendable, so the folder itself is the marker and no
-  separate release write can be lost to a crash. That needs `project_folder TEXT NOT NULL` on
-  `pending_deletes`, which `design/local-schema.sql:220` does not have. The migration carries it;
-  the design file needs it added by whoever owns that artifact.
+- **A part-removed Project's deletions: a trade-off you should settle, not a defect.** Removing a
+  Project is not one step, and the two ways it can fail want opposite answers. The instructions it
+  owes the service are written down before the removal, so stopping midway loses nothing; what is
+  left is deciding when they may be sent. **The implementation sends them once the folder is no
+  longer a Project** (its `project.sqlite` has gone), because a removal that took the database and
+  then failed on a file Windows held open leaves a folder the app no longer lists and the user can
+  no longer ask to delete — waiting for it to disappear would strand the deletion for good, and
+  the user did ask for it. The cost: if that `project.sqlite` is then restored from a backup, the
+  Project comes back locally while the service has already tombstoned its conversations, and they
+  can never sync again. The alternative — wait for the whole folder — swaps a stranded deletion
+  for that. Both outcomes are permanent; this one at least does what the user asked. Say if you
+  want it the other way.
+- **`telemetry.sqlite`'s `pending_deletes` has a column the design file does not list.** The above
+  needs `project_folder TEXT NOT NULL` on `pending_deletes`, which `design/local-schema.sql:220`
+  does not have. The migration carries it; the design file needs it added by whoever owns that
+  artifact.
 - **`sync_outbox` cannot say "authorized by history, as a pointer only", and a configuration
   needs it.** A `conversation`/`message` upsert has exactly three encodings — metrics only,
   history only, both — and "history only" already means "named row, send its text". A message
