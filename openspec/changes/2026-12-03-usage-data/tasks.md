@@ -743,6 +743,15 @@ conversation content.
   child row whose parent is in neither the batch nor the database). The last one matters to §9.5:
   these were `500`s, which the drainer's `422`-isolation path cannot reach, so one malformed row
   would have blocked the queue for good.
+- **`telemetry.sqlite`'s `pending_deletes` has a column the design file does not list.** Deleting
+  a Project has to satisfy two things at once: nothing it owes the service may become sendable
+  until its folder is really gone (or a removal that fails would tombstone conversations the user
+  still has), and nothing may be lost if the process stops between the two steps. The
+  implementation persists the instructions **before** the removal and treats "its Project folder
+  no longer exists" as what makes a row sendable, so the folder itself is the marker and no
+  separate release write can be lost to a crash. That needs `project_folder TEXT NOT NULL` on
+  `pending_deletes`, which `design/local-schema.sql:220` does not have. The migration carries it;
+  the design file needs it added by whoever owns that artifact.
 - **`sync_outbox` cannot say "authorized by history, as a pointer only", and a configuration
   needs it.** A `conversation`/`message` upsert has exactly three encodings — metrics only,
   history only, both — and "history only" already means "named row, send its text". A message

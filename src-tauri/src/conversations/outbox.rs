@@ -93,7 +93,7 @@ pub enum Eligibility {
 /// on-to-off transition is exactly what advances the generation, so a matching stamp already
 /// implies the tier is on now. A `response_metric`/`model_call` operation never carries history's
 /// stamp, so `content` is false for one by construction, and it sends on metrics' stamp alone.
-pub fn eligibility(operation: &Queued, now: Generations) -> Eligibility {
+fn eligibility(operation: &Queued, now: Generations) -> Eligibility {
     if operation.delete {
         return Eligibility::Send { content: false };
     }
@@ -121,22 +121,23 @@ pub struct NextBatch {
     pub discard: Vec<Uuid>,
 }
 
-/// Splits the queue against `now`, which the caller reads fresh from `Settings` as it builds the
-/// batch -- never from a value cached earlier, and never from a sweep of the queue itself, which
-/// could not have reached a Project that was closed when a tier was turned off.
+/// Coalesces the queue, then splits what is left against `now` -- which the caller reads fresh
+/// from `Settings` as it builds the batch, never from a value cached earlier, and never from a
+/// sweep of the queue itself, which could not have reached a Project that was closed when a tier
+/// was turned off.
 pub fn next_batch(conn: &Connection, now: Generations) -> AppResult<NextBatch> {
     let mut batch = NextBatch::default();
-    for operation in pending(conn)? {
+    for operation in coalesce_conversations(conn, pending(conn)?)? {
         match eligibility(&operation, now) {
             Eligibility::Send { content } => batch.send.push(Sending { operation, content }),
             Eligibility::Discard => batch.discard.push(operation.operation_id),
         }
     }
-    drop_superseded_conversations(&mut batch);
     Ok(batch)
 }
 
-/// Keeps one queued upsert of each conversation -- the earliest -- dropping the others unsent.
+/// Leaves one queued upsert of each conversation -- the earliest, stamped with every
+/// authorization the ones behind it carried -- and removes those, in the queue itself.
 ///
 /// Every upsert reads its conversation's row at send time, so two of them carry the same
 /// `sync_rev` -- and the service keeps the first and skips the second as stale, silently losing
@@ -144,32 +145,57 @@ pub fn next_batch(conn: &Connection, now: Generations) -> AppResult<NextBatch> {
 /// is exactly that loss. The one kept is the earliest because a conversation's row has to reach
 /// the service no later than the messages that name it: a request carries a bounded number of
 /// operations, so an upsert moved behind a hundred queued messages would leave that first request
-/// naming a conversation the service does not have. It carries the title whenever any of the
-/// upserts it stands for was authorized to, since all of them read the same row.
-fn drop_superseded_conversations(batch: &mut NextBatch) {
+/// naming a conversation the service does not have.
+///
+/// The merged stamps are written down rather than held for the length of one batch: a batch that
+/// fills, times out or is refused before this operation is sent must still find the rename's
+/// authorization on the one row that outlives it. Merging takes the later stamp of each tier,
+/// which is the only one that can still equal that tier's current generation.
+fn coalesce_conversations(conn: &Connection, queued: Vec<Queued>) -> AppResult<Vec<Queued>> {
     let mut kept: HashMap<Uuid, usize> = HashMap::new();
+    let mut merged: Vec<Queued> = Vec::with_capacity(queued.len());
+    let mut merged_into: HashSet<usize> = HashSet::new();
     let mut superseded: Vec<Uuid> = Vec::new();
-    for index in 0..batch.send.len() {
-        let operation = &batch.send[index].operation;
+    for operation in queued {
         if operation.delete || operation.entity != Entity::Conversation {
+            merged.push(operation);
             continue;
         }
-        let (conversation_id, operation_id) = (operation.entity_id, operation.operation_id);
-        match kept.get(&conversation_id) {
-            Some(&first) => {
-                batch.send[first].content |= batch.send[index].content;
-                superseded.push(operation_id);
+        match kept.get(&operation.entity_id) {
+            Some(&index) => {
+                let first = &mut merged[index];
+                first.metrics_gen_at_enqueue =
+                    first.metrics_gen_at_enqueue.max(operation.metrics_gen_at_enqueue);
+                first.history_gen_at_enqueue =
+                    first.history_gen_at_enqueue.max(operation.history_gen_at_enqueue);
+                merged_into.insert(index);
+                superseded.push(operation.operation_id);
             }
             None => {
-                kept.insert(conversation_id, index);
+                kept.insert(operation.entity_id, merged.len());
+                merged.push(operation);
             }
         }
     }
     if superseded.is_empty() {
-        return;
+        return Ok(merged);
     }
-    batch.send.retain(|sending| !superseded.contains(&sending.operation.operation_id));
-    batch.discard.extend(superseded);
+    let tx = conn.unchecked_transaction()?;
+    for first in merged_into {
+        let operation = &merged[first];
+        tx.execute(
+            "UPDATE sync_outbox SET metrics_gen_at_enqueue = ?2, history_gen_at_enqueue = ?3 \
+             WHERE id = ?1",
+            params![
+                operation.operation_id.to_string(),
+                operation.metrics_gen_at_enqueue.map(|stamp| stamp as i64),
+                operation.history_gen_at_enqueue.map(|stamp| stamp as i64)
+            ],
+        )?;
+    }
+    remove(&tx, &superseded)?;
+    tx.commit()?;
+    Ok(merged)
 }
 
 /// The queue in the order it was written, which is also the order it has to drain in: a reply
@@ -193,29 +219,6 @@ pub fn pending(conn: &Connection) -> AppResult<Vec<Queued>> {
         })
     })?;
     rows.collect::<Result<Vec<_>, _>>()?.into_iter().map(read).collect()
-}
-
-/// One queued operation by its own id, or nothing when it is no longer queued.
-pub fn one(conn: &Connection, operation_id: Uuid) -> AppResult<Option<Queued>> {
-    let row = conn
-        .query_row(
-            "SELECT id, telemetry_installation_id, entity_type, entity_id, op, \
-             metrics_gen_at_enqueue, history_gen_at_enqueue FROM sync_outbox WHERE id = ?1",
-            params![operation_id.to_string()],
-            |row| {
-                Ok(QueuedRow {
-                    id: row.get(0)?,
-                    telemetry_installation_id: row.get(1)?,
-                    entity_type: row.get(2)?,
-                    entity_id: row.get(3)?,
-                    op: row.get(4)?,
-                    metrics_gen_at_enqueue: row.get(5)?,
-                    history_gen_at_enqueue: row.get(6)?,
-                })
-            },
-        )
-        .optional()?;
-    row.map(read).transpose()
 }
 
 /// `sync_outbox` as it is stored.
@@ -809,7 +812,9 @@ mod tests {
         );
 
         let config = tempfile::tempdir().unwrap();
-        telemetry_db::keep(&telemetry_db::open(config.path()).unwrap(), &owed).unwrap();
+        let folder = project.paths.database();
+        let folder = folder.parent().unwrap();
+        telemetry_db::keep(&telemetry_db::open(config.path()).unwrap(), folder, &owed).unwrap();
         let reopened = telemetry_db::open(config.path()).unwrap();
         let kept_deletes: i64 = reopened
             .query_row("SELECT COUNT(*) FROM pending_deletes", [], |row| row.get(0))
@@ -947,12 +952,19 @@ mod tests {
             "a request carries a bounded number of operations, so an upsert behind its own \
              messages leaves them naming a Conversation the service does not have"
         );
-        assert_eq!(
-            queue.discard.len(),
-            2,
-            "creating, asking and renaming each queued one upsert: {:?}",
-            queue.discard
-        );
+        assert!(queue.discard.is_empty(), "every tier that queued these is on: {:?}", queue.discard);
+
+        // The batch above may never reach the service -- it can fill, time out or be refused
+        // before this conversation -- and the rename has left the queue either way, so what
+        // stays behind has to carry the title on its own.
+        let left = next_batch(&project.lock().conn, now).unwrap();
+        let upserts: Vec<&Sending> = left
+            .send
+            .iter()
+            .filter(|sending| sending.operation.entity == Entity::Conversation)
+            .collect();
+        assert_eq!(upserts.len(), 1, "{:?}", left.send);
+        assert!(upserts[0].content, "the rename's authorization was not written down");
     }
 
     #[test]
@@ -1096,7 +1108,7 @@ mod tests {
         let conn = crate::projects::db::open(&database).unwrap();
         let batch = next_batch(&conn, Generations::of(&reopened.consent())).unwrap();
         assert!(batch.send.is_empty(), "{:?}", batch.send);
-        assert_eq!(batch.discard.len(), queued);
+        assert!(!batch.discard.is_empty());
 
         remove(&conn, &batch.discard).unwrap();
         assert!(pending(&conn).unwrap().is_empty());

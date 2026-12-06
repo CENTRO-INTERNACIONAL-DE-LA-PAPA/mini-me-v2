@@ -246,21 +246,23 @@ impl AppState {
 
         let projects: Vec<Arc<Project>> = locked(&self.open_projects).values().cloned().collect();
         for project in projects {
-            // Asked again for each Project: a tier turned on since the last one is not yet known
-            // to the service, which drops what it holds no consent for and acknowledges it as
-            // safely skipped -- which dequeues it here for good.
+            // Asked again for each Project, and outside its lock because it may call the service.
             reconciled = reconciled && self.consent_is_known(self.settings());
-            let carries = if reconciled {
-                telemetry_drain::Carries::Everything
-            } else {
-                telemetry_drain::Carries::DeletionsOnly
-            };
             let batch = {
                 let state = project.lock();
-                // Read with the Project's lock held, not before waiting for it: a tier turned off
-                // while this pass waited must reach the batch it is about to build, or titles and
-                // message text go out under consent that has already been withdrawn.
-                let now = Generations::of(&self.settings().consent());
+                // One read of `Settings`, taken with the lock held rather than before waiting for
+                // it, decides both what the batch may carry and which generations it is built
+                // against. A tier turned off while this pass waited must reach the batch, or
+                // titles and message text go out under consent already withdrawn; a tier turned
+                // on in that same gap is not yet known to the service, which drops what it holds
+                // no consent for and acknowledges it as safely skipped -- dequeuing it for good.
+                let settings = self.settings();
+                let carries = if reconciled && settings.telemetry_consent_reported {
+                    telemetry_drain::Carries::Everything
+                } else {
+                    telemetry_drain::Carries::DeletionsOnly
+                };
+                let now = Generations::of(&settings.consent());
                 telemetry_drain::batch(&state.conn, project.id, identity, now, carries)
             };
             let Ok(batch) = batch else { continue };
@@ -348,14 +350,19 @@ impl AppState {
         self.settings().developer_mode(self.is_canary)
     }
 
-    /// Keeps the remote deletions a Project owed, now that its folder is gone. `telemetry.sqlite`
-    /// sits beside `settings.json`, outside every Project, which is what lets these outlive the
-    /// queue they were read from.
-    fn keep_owed_deletes(&self, owed: &[outbox::OwedDelete]) -> AppResult<()> {
+    /// Keeps the remote deletions a Project owes before its `folder` is removed.
+    /// `telemetry.sqlite` sits beside `settings.json`, outside every Project, which is what lets
+    /// these outlive the queue they were read from.
+    fn keep_owed_deletes(&self, folder: &Path, owed: &[outbox::OwedDelete]) -> AppResult<()> {
         if owed.is_empty() {
             return Ok(());
         }
-        telemetry_db::keep(&telemetry_db::open(&self.config_dir)?, owed)
+        telemetry_db::keep(&telemetry_db::open(&self.config_dir)?, folder, owed)
+    }
+
+    /// Drops them again, for a Project whose folder is still there after all.
+    fn forget_owed_deletes(&self, folder: &Path) -> AppResult<()> {
+        telemetry_db::forget(&telemetry_db::open(&self.config_dir)?, folder)
     }
 
     /// Which build this is, as the usage-data service records it.
@@ -399,8 +406,17 @@ impl AppState {
         let channel = self.channel();
         let admin_revoked = settings.telemetry_admin_revoked;
         let pending = settings.telemetry_enrolling;
-        let attempt = self.off_the_runtime(move |service| {
-            telemetry_sync::ensure_identity(service, pending, channel, admin_revoked)
+        // Saved before a credential is minted for it, so no credential ever exists that
+        // `Settings` cannot account for: a drain finding one it did not expect would present it
+        // for the identity it still names, and the service would store that queue under the
+        // identity the credential was really minted for.
+        let record_pending = |identity: Uuid| {
+            self.updated_settings(|settings| settings.telemetry_enrolling = Some(identity))
+                .map(drop)
+                .map_err(|_| SyncError::Unrecorded)
+        };
+        let attempt = self.off_the_runtime(|service| {
+            telemetry_sync::ensure_identity(service, pending, channel, admin_revoked, &record_pending)
         });
         match attempt {
             Ok(attempt) => self.record_enrollment(attempt),
@@ -409,9 +425,10 @@ impl AppState {
         }
     }
 
-    /// Saves what one registration left behind: a confirmed identity, an administrative
-    /// revocation remembered for good, or an identity whose answer never came -- kept so the
-    /// next attempt registers that same one again instead of stranding it behind a second.
+    /// Saves what one registration settled: a confirmed identity, or an administrative revocation
+    /// remembered for good. An identity whose answer never came is already written down -- that
+    /// is what let its credential be minted -- so the next attempt registers that same one again
+    /// instead of stranding it behind a second.
     fn record_enrollment(&self, attempt: telemetry_sync::Attempt) -> AppResult<Settings> {
         let identity = attempt.installation_id;
         match attempt.confirmed {
@@ -424,9 +441,7 @@ impl AppState {
             Err(SyncError::Revoked(RevokedBy::Itself)) => {
                 self.change_consent(Settings::forget_identity)
             }
-            Err(_) => self
-                .updated_settings(|settings| settings.telemetry_enrolling = Some(identity))
-                .map(|settings| settings.clone()),
+            Err(_) => Ok(self.settings()),
         }
     }
 
@@ -488,14 +503,16 @@ impl AppState {
     }
 
     /// Runs `call` against the configured service on a thread of its own: `reqwest`'s blocking
-    /// client must not run inside the async runtime Tauri commands use.
-    fn off_the_runtime<T: Send + 'static>(
+    /// client must not run inside the async runtime Tauri commands use. The thread is scoped and
+    /// joined here, so `call` may borrow this state to save what the service tells it.
+    fn off_the_runtime<T: Send>(
         &self,
-        call: impl FnOnce(&dyn telemetry_sync::Service) -> Result<T, SyncError> + Send + 'static,
+        call: impl FnOnce(&dyn telemetry_sync::Service) -> Result<T, SyncError> + Send,
     ) -> Result<T, SyncError> {
-        std::thread::spawn(move || call(&telemetry_sync::Http::configured()?))
-            .join()
-            .unwrap_or(Err(SyncError::Unreachable))
+        std::thread::scope(|threads| {
+            threads.spawn(|| call(&telemetry_sync::Http::configured()?)).join()
+        })
+        .unwrap_or(Err(SyncError::Unreachable))
     }
 
     /// Saves the change, then makes the consent it leaves behind visible to every open Project.
@@ -694,15 +711,22 @@ pub async fn delete_project(state: State<'_, AppState>, project_id: Uuid) -> App
             "The Project is still stopping its replies, so it was not deleted. Try again in a moment.",
         ));
     }
-    // Read while the Project's own database is still there; published only once its folder is
-    // gone for good. A remote deletion published for a Project that is then kept -- a file
-    // Windows holds open is enough -- would tombstone Conversations that still exist, and a
-    // tombstone is permanent. Reads the conversations recorded as shared, not only those with a
-    // deletion already queued: an acknowledged operation leaves no queue row.
+    // Read while the Project's own database is still there. Reads the conversations recorded as
+    // shared, not only those with a deletion already queued: an acknowledged operation leaves no
+    // queue row.
     let owed = outbox::owed_deletes(&project.lock().conn)?;
     drop(project);
-    projects::delete(&summary.folder)?;
-    state.keep_owed_deletes(&owed)?;
+    // Written down before the folder goes, because the instructions live nowhere else once it
+    // has; sendable only once it is really gone, because a remote deletion published for a
+    // Project that is then kept -- a file Windows holds open is enough -- would tombstone
+    // Conversations that still exist, and a tombstone is permanent.
+    state.keep_owed_deletes(&summary.folder, &owed)?;
+    if let Err(not_deleted) = projects::delete(&summary.folder) {
+        // The folder is still there, so nothing kept for it can be sent anyway: dropping the
+        // instructions is tidying up, and failing at that changes nothing.
+        let _ = state.forget_owed_deletes(&summary.folder);
+        return Err(not_deleted);
+    }
     state.update_settings(|settings| {
         settings.recent_projects.remove(&project_id);
     })

@@ -46,10 +46,6 @@ pub struct Answer {
 /// service a developer runs beside the app.
 const LOOPBACK: [&str; 3] = ["localhost", "127.0.0.1", "[::1]"];
 
-/// How many redirects one call follows, as `reqwest` would on its own: a custom policy replaces
-/// that limit rather than adding to it, and a chain without one never ends.
-const REDIRECTS: usize = 10;
-
 /// The service over HTTPS, at the address the environment names.
 pub struct Http {
     base: String,
@@ -63,23 +59,14 @@ impl Http {
     }
 }
 
-/// A client that follows a redirect only while it stays encrypted. Checking the configured
-/// address alone leaves the body -- the bearer token's requests and the message text in an ingest
-/// batch -- one `307` away from travelling in the clear, since a redirect is followed with the
-/// same body the first request carried.
+/// A client that follows no redirect at all. The one configured address is the only place the
+/// usage-data service answers from, so it has no reason to send a call elsewhere; following one
+/// would resend the body -- an ingest batch's titles and message text -- to whatever host the
+/// `Location` names, which stripping the bearer token does nothing to prevent. A `3xx` is
+/// therefore read as the unexpected answer it is.
 fn client() -> Result<reqwest::blocking::Client, SyncError> {
-    let policy = reqwest::redirect::Policy::custom(|attempt| {
-        if attempt.previous().len() >= REDIRECTS {
-            return attempt.stop();
-        }
-        if attempt.url().scheme() == "https" {
-            attempt.follow()
-        } else {
-            attempt.stop()
-        }
-    });
     reqwest::blocking::Client::builder()
-        .redirect(policy)
+        .redirect(reqwest::redirect::Policy::none())
         .build()
         .map_err(|_| SyncError::Unreachable)
 }
@@ -136,6 +123,9 @@ pub enum SyncError {
     Revoked(RevokedBy),
     /// The service already holds a different credential for this identity.
     AlreadyEnrolled,
+    /// The identity about to be registered could not be written down first, so no credential was
+    /// minted for it.
+    Unrecorded,
     /// An answer this version does not understand.
     Unexpected,
 }
@@ -160,7 +150,7 @@ pub fn next_step(error: &SyncError, admin_revoked: bool) -> NextStep {
     match error {
         _ if admin_revoked => NextStep::Stop,
         SyncError::CredentialLost | SyncError::AlreadyEnrolled => NextStep::EnrollAfresh,
-        SyncError::Keychain | SyncError::Unreachable => NextStep::Wait,
+        SyncError::Keychain | SyncError::Unreachable | SyncError::Unrecorded => NextStep::Wait,
         SyncError::NotConfigured
         | SyncError::Insecure
         | SyncError::Revoked(_)
@@ -191,6 +181,10 @@ pub struct Attempt {
     pub confirmed: Result<(), SyncError>,
 }
 
+/// Writes down the identity a registration is about to mint a credential for, durably enough to
+/// survive the app stopping, before that credential exists anywhere.
+pub type RecordPending<'a> = &'a dyn Fn(Uuid) -> Result<(), SyncError>;
+
 /// Registers the identity this installation shares under. `pending` is an identity minted for an
 /// earlier attempt that was never confirmed, to be registered again; a different identity comes
 /// back only when the credential `pending` was minted with can never be used again, and that
@@ -202,6 +196,7 @@ pub fn ensure_identity(
     pending: Option<Uuid>,
     channel: &str,
     admin_revoked: bool,
+    record_pending: RecordPending,
 ) -> Result<Attempt, SyncError> {
     if admin_revoked {
         return Err(SyncError::Revoked(RevokedBy::Administrator));
@@ -213,10 +208,10 @@ pub fn ensure_identity(
         // never issued it.
         Some(id) => match held_credential() {
             Ok(_) => id,
-            Err(SyncError::CredentialLost) => fresh_start()?,
+            Err(SyncError::CredentialLost) => fresh_start(record_pending)?,
             Err(other) => return Err(other),
         },
-        None => fresh_start()?,
+        None => fresh_start(record_pending)?,
     };
     let Err(error) = enroll(service, installation_id, channel) else {
         return Ok(Attempt { installation_id, confirmed: Ok(()) });
@@ -224,7 +219,7 @@ pub fn ensure_identity(
     if next_step(&error, admin_revoked) != NextStep::EnrollAfresh {
         return Ok(Attempt { installation_id, confirmed: Err(error) });
     }
-    let installation_id = fresh_start()?;
+    let installation_id = fresh_start(record_pending)?;
     let confirmed = enroll(service, installation_id, channel);
     Ok(Attempt { installation_id, confirmed })
 }
@@ -311,11 +306,19 @@ fn update_consent(
     }
 }
 
-/// Drops whatever credential is held and names a new identity for it; nothing of the old one is
-/// carried over.
-fn fresh_start() -> Result<Uuid, SyncError> {
+/// Names a new identity, writes it down, and only then drops whatever credential is held;
+/// nothing of the old one is carried over.
+///
+/// The order is the point. A credential the keychain holds proves whichever identity it was
+/// minted for, and the drainer presents it for whatever identity `Settings` names: between
+/// minting one and recording the identity it belongs to there must be no instant at all, or an
+/// app that stops in it comes back presenting the new identity's credential for the old
+/// identity's queue -- storing one tenant's conversations under another's.
+fn fresh_start(record_pending: RecordPending) -> Result<Uuid, SyncError> {
+    let installation_id = new_id();
+    record_pending(installation_id)?;
     forget_credential().map_err(|_| SyncError::Keychain)?;
-    Ok(new_id())
+    Ok(installation_id)
 }
 
 /// The credential an authenticated call presents. Nothing in the keychain is told apart from
@@ -565,11 +568,12 @@ mod tests {
     }
 
     #[test]
-    fn a_redirect_that_would_carry_the_body_in_the_clear_is_not_followed() {
-        // Never accepted, so a request reaching it at all is the whole failure.
+    fn a_redirect_is_never_followed_wherever_it_points() {
+        // Encrypted and still somebody else's host: the body -- the titles and message text of
+        // an ingest batch -- is what must not arrive there, and no scheme makes that acceptable.
         let elsewhere = TcpListener::bind("127.0.0.1:0").unwrap();
         elsewhere.set_nonblocking(true).unwrap();
-        let moved_to = format!("http://{}/v1/ingest", elsewhere.local_addr().unwrap());
+        let moved_to = format!("https://{}/v1/ingest", elsewhere.local_addr().unwrap());
 
         let redirecting = TcpListener::bind("127.0.0.1:0").unwrap();
         let base = format!("http://{}", redirecting.local_addr().unwrap());
@@ -592,10 +596,7 @@ mod tests {
             answer.status, 307,
             "the redirect is the answer, not a request to where it points"
         );
-        assert!(
-            elsewhere.accept().is_err(),
-            "the message text reached an address that would have carried it unencrypted"
-        );
+        assert!(elsewhere.accept().is_err(), "the message text reached another host");
     }
 
     /// Answers nothing: the cases it is used for are settled before any request is made.
@@ -628,11 +629,26 @@ mod tests {
         // otherwise would, so turning a toggle off and back on cannot work around it.
         assert_eq!(next_step(&lost, true), NextStep::Stop);
         assert_eq!(next_step(&SyncError::AlreadyEnrolled, true), NextStep::Stop);
-        let refused = ensure_identity(&Unreached, None, "dev", true).err();
+        let refused = ensure_identity(&Unreached, None, "dev", true, &unrecordable).err();
         assert!(
             matches!(refused, Some(SyncError::Revoked(RevokedBy::Administrator))),
             "{refused:?}"
         );
+    }
+
+    /// Stands in for a `Settings` save that fails, which must stop the registration before it
+    /// mints anything.
+    fn unrecordable(_: Uuid) -> Result<(), SyncError> {
+        Err(SyncError::Unrecorded)
+    }
+
+    #[test]
+    fn nothing_is_registered_for_an_identity_that_could_not_be_written_down_first() {
+        // `Unreached` panics on any request, so reaching the service at all is the failure: the
+        // identity has to be recorded before a credential is minted and offered for it.
+        let attempt = ensure_identity(&Unreached, None, "dev", false, &unrecordable);
+        assert!(matches!(attempt, Err(SyncError::Unrecorded)), "{:?}", attempt.err());
+        assert_eq!(next_step(&SyncError::Unrecorded, false), NextStep::Wait);
     }
 
     #[test]

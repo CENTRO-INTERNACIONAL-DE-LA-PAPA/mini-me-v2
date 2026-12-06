@@ -1,8 +1,9 @@
 //! Sending what the local queues owe the usage-data service, and removing only the operations it
 //! acknowledged. Nothing here decides what may be shared: the queue's enqueue-time stamps and
-//! `outbox::eligibility` do that, and the service enforces consent again for itself.
+//! `outbox::next_batch` do that, and the service enforces consent again for itself.
 
 use std::collections::{BTreeMap, HashSet};
+use std::path::Path;
 use std::time::Duration;
 
 use rusqlite::{Connection, OptionalExtension, params};
@@ -119,20 +120,42 @@ pub fn batch(
     Ok(batch)
 }
 
+/// One kept deletion as `telemetry.sqlite` stores it.
+struct Owed {
+    operation_id: String,
+    owner: String,
+    conversation_id: String,
+    /// The Project folder whose removal it waits on; it is sendable once that is gone.
+    project_folder: String,
+}
+
 /// The deletions whose Projects are gone, which `telemetry.sqlite` kept outside them. They carry
 /// no consent stamp and are never gated by either tier.
+///
+/// An instruction is written down before its Project's folder is removed, so that stopping in
+/// the middle of the removal loses nothing; the folder still being there is what says the
+/// removal has not succeeded yet, and a tombstone sent for a Project that then survives could
+/// never be taken back.
 pub fn owed_batch(conn: &Connection, identity: Uuid) -> AppResult<Batch> {
     let mut stmt = conn.prepare(
-        "SELECT id, telemetry_installation_id, conversation_id FROM pending_deletes \
-         ORDER BY queued_at, rowid",
+        "SELECT id, telemetry_installation_id, conversation_id, project_folder \
+         FROM pending_deletes ORDER BY queued_at, rowid",
     )?;
     let rows = stmt.query_map([], |row| {
-        Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?, row.get::<_, String>(2)?))
+        Ok(Owed {
+            operation_id: row.get(0)?,
+            owner: row.get(1)?,
+            conversation_id: row.get(2)?,
+            project_folder: row.get(3)?,
+        })
     })?;
     let identity = identity.to_string();
     let mut batch = Batch::default();
     for row in rows {
-        let (operation_id, owner, conversation_id) = row?;
+        let Owed { operation_id, owner, conversation_id, project_folder } = row?;
+        if Path::new(&project_folder).exists() {
+            continue;
+        }
         let operation_id = parse_id(&operation_id, "queued operation")?;
         if owner != identity {
             batch.settled.push(operation_id);
@@ -167,8 +190,12 @@ pub enum Rebuilt {
     Leave,
 }
 
-/// One queued operation as it stands now: its own row read again, and its stamps compared against
-/// the generations `now` holds at this moment.
+/// One queued operation as it stands now: the whole queue read and coalesced again, and its
+/// stamps compared against the generations `now` holds at this moment.
+///
+/// The queue is read again rather than this one row, because a rename queued while the failed
+/// batch was in flight merges its title into exactly this operation -- and an entry sent without
+/// it would have the service skip that rename as stale when it drained on its own.
 pub fn rebuild(
     conn: &Connection,
     project_id: Uuid,
@@ -176,19 +203,22 @@ pub fn rebuild(
     operation_id: Uuid,
     now: Generations,
 ) -> Rebuilt {
-    let Ok(Some(operation)) = outbox::one(conn, operation_id) else {
-        // No longer queued, or the queue could not be read: nothing is sent, and nothing is
-        // removed on the strength of a read that did not come back.
+    // Nothing is removed on the strength of a read that did not come back.
+    let Ok(queue) = outbox::next_batch(conn, now) else {
         return Rebuilt::Leave;
     };
-    if operation.telemetry_installation_id != identity.to_string() {
+    if queue.discard.contains(&operation_id) {
         return Rebuilt::Settle;
     }
-    let content = match outbox::eligibility(&operation, now) {
-        outbox::Eligibility::Send { content } => content,
-        outbox::Eligibility::Discard => return Rebuilt::Settle,
+    let Some(sending) =
+        queue.send.into_iter().find(|sending| sending.operation.operation_id == operation_id)
+    else {
+        return Rebuilt::Leave;
     };
-    match resolve(conn, project_id, &Sending { operation, content }) {
+    if sending.operation.telemetry_installation_id != identity.to_string() {
+        return Rebuilt::Settle;
+    }
+    match resolve(conn, project_id, &sending) {
         Ok(Resolved::Ready(entry)) => Rebuilt::Ready(entry),
         Ok(Resolved::Gone) => Rebuilt::Settle,
         Ok(Resolved::NotYet) | Err(_) => Rebuilt::Leave,
@@ -625,6 +655,7 @@ mod tests {
 
     use super::*;
     use crate::accounts::settings::Consent;
+    use crate::accounts::telemetry_db;
     use crate::accounts::telemetry_sync::{Answer, SyncError};
     use crate::conversations::usage::{Started, call_started};
     use crate::conversations::{
@@ -756,8 +787,8 @@ mod tests {
         operations
     }
 
-    /// What a batch would actually send, which is fewer operations than the queue holds: an
-    /// upsert a later one supersedes is settled without being sent at all.
+    /// What a batch would actually send, which is fewer operations than the queue held: the
+    /// upserts of one conversation are coalesced into the earliest of them first.
     fn carried(batch: &Batch) -> Vec<Uuid> {
         sorted(&batch.ready.iter().map(|one| one.operation_id).collect::<Vec<_>>())
     }
@@ -887,6 +918,35 @@ mod tests {
             deletions.settled.iter().all(|operation| !owed.contains(operation)),
             "what this pass may not send is left queued for the one that may: {:?}",
             deletions.settled
+        );
+    }
+
+    #[test]
+    fn a_deletion_a_project_owes_is_kept_before_its_folder_goes_and_sendable_only_after() {
+        let config = tempfile::tempdir().unwrap();
+        let folder = config.path().join("Late blight");
+        std::fs::create_dir(&folder).unwrap();
+        let identity = new_id();
+        let conn = telemetry_db::open(config.path()).unwrap();
+        let owed = outbox::OwedDelete {
+            operation_id: new_id(),
+            telemetry_installation_id: identity.to_string(),
+            conversation_id: new_id(),
+            queued_at: 1,
+        };
+        telemetry_db::keep(&conn, &folder, std::slice::from_ref(&owed)).unwrap();
+
+        assert!(
+            owed_batch(&conn, identity).unwrap().is_empty(),
+            "the Project is still there, and a tombstone sent for it could never be taken back"
+        );
+
+        std::fs::remove_dir_all(&folder).unwrap();
+
+        assert_eq!(
+            carried(&owed_batch(&conn, identity).unwrap()),
+            vec![owed.operation_id],
+            "written down before the removal, so stopping in the middle of it loses nothing"
         );
     }
 
