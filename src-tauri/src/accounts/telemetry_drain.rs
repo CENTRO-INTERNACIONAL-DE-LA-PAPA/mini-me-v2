@@ -15,6 +15,7 @@ use uuid::Uuid;
 use crate::accounts::telemetry_sync::{RevokedBy, Service};
 use crate::conversations::outbox::{self, Entity, Generations, Sending};
 use crate::error::AppResult;
+use crate::projects;
 use crate::projects::store::parse_id;
 
 /// How many operations one request carries. The service refuses an array over 500 entries and a
@@ -153,7 +154,10 @@ pub fn owed_batch(conn: &Connection, identity: Uuid) -> AppResult<Batch> {
     let mut batch = Batch::default();
     for row in rows {
         let Owed { operation_id, owner, conversation_id, project_folder } = row?;
-        if Path::new(&project_folder).exists() {
+        // Held back only while the Project is still one. A removal that took its database and
+        // then failed on a file Windows had open leaves a folder nothing can list or open again,
+        // and waiting for that to disappear would strand the deletion for good.
+        if projects::is_whole(Path::new(&project_folder)) {
             continue;
         }
         let operation_id = parse_id(&operation_id, "queued operation")?;
@@ -930,6 +934,7 @@ mod tests {
         let config = tempfile::tempdir().unwrap();
         let folder = config.path().join("Late blight");
         std::fs::create_dir(&folder).unwrap();
+        std::fs::write(folder.join("project.sqlite"), []).unwrap();
         let identity = new_id();
         let conn = telemetry_db::open(config.path()).unwrap();
         let owed = outbox::OwedDelete {
@@ -943,6 +948,19 @@ mod tests {
         assert!(
             owed_batch(&conn, identity).unwrap().is_empty(),
             "the Project is still there, and a tombstone sent for it could never be taken back"
+        );
+
+        // What a removal that took the database and then failed on a file Windows held open
+        // leaves behind: a folder nothing can list or open again, which the app no longer shows
+        // and the user can no longer ask to delete.
+        std::fs::remove_file(folder.join("project.sqlite")).unwrap();
+        std::fs::write(folder.join("held open.txt"), []).unwrap();
+
+        assert_eq!(
+            carried(&owed_batch(&conn, identity).unwrap()),
+            vec![owed.operation_id],
+            "waiting for what is left of a part-removed Project to disappear would strand its \
+             deletion, and nothing can ask for it again"
         );
 
         std::fs::remove_dir_all(&folder).unwrap();
