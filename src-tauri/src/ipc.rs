@@ -222,6 +222,14 @@ impl AppState {
             return None;
         }
         let identity = settings.telemetry_installation_id?;
+        // A registration started in place of this identity holds the keychain, and the credential
+        // there proves only the identity it was minted for: sending this one's queue with it
+        // would have the service store this one's data under the other. The registration is
+        // finished first, and the pass after it sends under whichever identity it settled on.
+        if !telemetry_sync::credential_proves(identity, settings.telemetry_enrolling) {
+            let _ = self.enroll(Some(identity));
+            return None;
+        }
         let service = telemetry_sync::Http::configured().ok()?;
         let token = match telemetry_sync::held_credential() {
             Ok(token) => token,
@@ -233,23 +241,38 @@ impl AppState {
             }
             Err(_) => return None,
         };
-        if !self.consent_is_known(settings) {
-            return None;
-        }
+        let mut reconciled = self.consent_is_known(settings);
         let sender = telemetry_drain::Sender { service: &service, token: &token };
 
         let projects: Vec<Arc<Project>> = locked(&self.open_projects).values().cloned().collect();
         for project in projects {
-            // Read as each batch is built, never once for the pass: a tier turned off while an
-            // earlier Project's request was in flight must reach this Project's batch, or its
-            // titles and message text go out under consent that has already been withdrawn.
-            let now = Generations::of(&self.settings().consent());
-            let batch = telemetry_drain::batch(&project.lock().conn, project.id, identity, now);
+            // Asked again for each Project: a tier turned on since the last one is not yet known
+            // to the service, which drops what it holds no consent for and acknowledges it as
+            // safely skipped -- which dequeues it here for good.
+            reconciled = reconciled && self.consent_is_known(self.settings());
+            let carries = if reconciled {
+                telemetry_drain::Carries::Everything
+            } else {
+                telemetry_drain::Carries::DeletionsOnly
+            };
+            let batch = {
+                let state = project.lock();
+                // Read with the Project's lock held, not before waiting for it: a tier turned off
+                // while this pass waited must reach the batch it is about to build, or titles and
+                // message text go out under consent that has already been withdrawn.
+                let now = Generations::of(&self.settings().consent());
+                telemetry_drain::batch(&state.conn, project.id, identity, now, carries)
+            };
             let Ok(batch) = batch else { continue };
             if batch.is_empty() {
                 continue;
             }
-            let drained = telemetry_drain::send(&sender, batch);
+            let rebuild = |operation_id| {
+                let state = project.lock();
+                let now = Generations::of(&self.settings().consent());
+                telemetry_drain::rebuild(&state.conn, project.id, identity, operation_id, now)
+            };
+            let drained = telemetry_drain::send(&sender, batch, &rebuild);
             let _ = telemetry_drain::settle(&project.lock().conn, &drained);
             if let Some(wait) = self.stop_draining(&drained) {
                 return wait;
@@ -260,7 +283,8 @@ impl AppState {
             && let Ok(batch) = telemetry_drain::owed_batch(&conn, identity)
             && !batch.is_empty()
         {
-            let drained = telemetry_drain::send(&sender, batch);
+            let drained =
+                telemetry_drain::send(&sender, batch, &|_| telemetry_drain::Rebuilt::Unchanged);
             let _ = telemetry_drain::settle_owed(&conn, &drained);
             if let Some(wait) = self.stop_draining(&drained) {
                 return wait;
@@ -291,8 +315,8 @@ impl AppState {
 
     /// Whether the service is known to hold the consent that stands, telling it when it is not.
     ///
-    /// Nothing is sent until it does. The service enforces both tiers for itself and
-    /// acknowledges what it drops, so a batch sent while it still holds a freshly enrolled
+    /// Nothing but a deletion is sent until it does. The service enforces both tiers for itself
+    /// and acknowledges what it drops, so a batch sent while it still holds a freshly enrolled
     /// identity as sharing nothing loses its metrics and its titles for good.
     fn consent_is_known(&self, settings: Settings) -> bool {
         if settings.telemetry_consent_reported {
@@ -324,15 +348,14 @@ impl AppState {
         self.settings().developer_mode(self.is_canary)
     }
 
-    /// Moves every remote deletion the Project owes outside its folder, before that folder goes
-    /// and takes its own queue with it. Reads the conversations recorded as shared, not only
-    /// those with a deletion already queued: an acknowledged operation leaves no queue row.
-    fn keep_owed_deletes(&self, project: &Project) -> AppResult<()> {
-        let owed = outbox::owed_deletes(&project.lock().conn)?;
+    /// Keeps the remote deletions a Project owed, now that its folder is gone. `telemetry.sqlite`
+    /// sits beside `settings.json`, outside every Project, which is what lets these outlive the
+    /// queue they were read from.
+    fn keep_owed_deletes(&self, owed: &[outbox::OwedDelete]) -> AppResult<()> {
         if owed.is_empty() {
             return Ok(());
         }
-        telemetry_db::keep(&telemetry_db::open(&self.config_dir)?, &owed)
+        telemetry_db::keep(&telemetry_db::open(&self.config_dir)?, owed)
     }
 
     /// Which build this is, as the usage-data service records it.
@@ -411,7 +434,14 @@ impl AppState {
     /// itself, so without this call a freshly enrolled identity has every metric dropped and
     /// every title left out however the toggles are set.
     fn report_consent(&self, settings: Settings) -> AppResult<UsageSharing> {
-        if settings.telemetry_installation_id.is_none() {
+        let Some(identity) = settings.telemetry_installation_id else {
+            return Ok(UsageSharing::of(&settings));
+        };
+        // The keychain holds the credential of an identity being registered in place of this
+        // one, which would have the service record this consent against that other identity.
+        // The next drain finishes that registration, and the toggle is reported under whatever
+        // identity it leaves behind.
+        if !telemetry_sync::credential_proves(identity, settings.telemetry_enrolling) {
             return Ok(UsageSharing::of(&settings));
         }
         let expected_rev = settings.telemetry_consent_rev;
@@ -664,11 +694,15 @@ pub async fn delete_project(state: State<'_, AppState>, project_id: Uuid) -> App
             "The Project is still stopping its replies, so it was not deleted. Try again in a moment.",
         ));
     }
-    // Only once the deletion is certain: a remote deletion published for a Project that is then
-    // kept would tombstone Conversations that still exist, and a tombstone is permanent.
-    state.keep_owed_deletes(&project)?;
+    // Read while the Project's own database is still there; published only once its folder is
+    // gone for good. A remote deletion published for a Project that is then kept -- a file
+    // Windows holds open is enough -- would tombstone Conversations that still exist, and a
+    // tombstone is permanent. Reads the conversations recorded as shared, not only those with a
+    // deletion already queued: an acknowledged operation leaves no queue row.
+    let owed = outbox::owed_deletes(&project.lock().conn)?;
     drop(project);
     projects::delete(&summary.folder)?;
+    state.keep_owed_deletes(&owed)?;
     state.update_settings(|settings| {
         settings.recent_projects.remove(&project_id);
     })

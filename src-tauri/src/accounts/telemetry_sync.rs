@@ -46,6 +46,10 @@ pub struct Answer {
 /// service a developer runs beside the app.
 const LOOPBACK: [&str; 3] = ["localhost", "127.0.0.1", "[::1]"];
 
+/// How many redirects one call follows, as `reqwest` would on its own: a custom policy replaces
+/// that limit rather than adding to it, and a chain without one never ends.
+const REDIRECTS: usize = 10;
+
 /// The service over HTTPS, at the address the environment names.
 pub struct Http {
     base: String,
@@ -59,10 +63,31 @@ impl Http {
     }
 }
 
+/// A client that follows a redirect only while it stays encrypted. Checking the configured
+/// address alone leaves the body -- the bearer token's requests and the message text in an ingest
+/// batch -- one `307` away from travelling in the clear, since a redirect is followed with the
+/// same body the first request carried.
+fn client() -> Result<reqwest::blocking::Client, SyncError> {
+    let policy = reqwest::redirect::Policy::custom(|attempt| {
+        if attempt.previous().len() >= REDIRECTS {
+            return attempt.stop();
+        }
+        if attempt.url().scheme() == "https" {
+            attempt.follow()
+        } else {
+            attempt.stop()
+        }
+    });
+    reqwest::blocking::Client::builder()
+        .redirect(policy)
+        .build()
+        .map_err(|_| SyncError::Unreachable)
+}
+
 impl Service for Http {
     fn post(&self, path: &str, token: Option<&str>, body: &Value) -> Result<Answer, SyncError> {
         let base = &self.base;
-        let mut request = reqwest::blocking::Client::new()
+        let mut request = client()?
             .post(format!("{base}{path}"))
             .timeout(TIMEOUT)
             .json(body);
@@ -141,6 +166,18 @@ pub fn next_step(error: &SyncError, admin_revoked: bool) -> NextStep {
         | SyncError::Revoked(_)
         | SyncError::Unexpected => NextStep::Stop,
     }
+}
+
+/// Whether the credential in the keychain can prove `active`.
+///
+/// A registration started in place of `active` -- the only thing `enrolling` ever holds for a
+/// different identity -- emptied the keychain and minted a credential for the identity it is
+/// registering. That credential proves only that one, so a row queued under `active` presented
+/// with it would be stored by the service under the other identity: the attribution this whole
+/// design exists to keep straight. Nothing is sent or reported as `active` until the registration
+/// settles and `active` is whichever identity it left behind.
+pub fn credential_proves(active: Uuid, enrolling: Option<Uuid>) -> bool {
+    enrolling.is_none_or(|registering| registering == active)
 }
 
 /// One registration attempt: the identity it used, and whether the service confirmed it.
@@ -398,6 +435,8 @@ fn loopback(url: &str) -> bool {
 
 #[cfg(test)]
 mod tests {
+    use std::io::{Read, Write};
+    use std::net::TcpListener;
     use std::sync::Mutex;
 
     use super::*;
@@ -525,6 +564,40 @@ mod tests {
         assert!(matches!(checked_url("http://localhost@example.org"), Err(SyncError::Insecure)));
     }
 
+    #[test]
+    fn a_redirect_that_would_carry_the_body_in_the_clear_is_not_followed() {
+        // Never accepted, so a request reaching it at all is the whole failure.
+        let elsewhere = TcpListener::bind("127.0.0.1:0").unwrap();
+        elsewhere.set_nonblocking(true).unwrap();
+        let moved_to = format!("http://{}/v1/ingest", elsewhere.local_addr().unwrap());
+
+        let redirecting = TcpListener::bind("127.0.0.1:0").unwrap();
+        let base = format!("http://{}", redirecting.local_addr().unwrap());
+        std::thread::spawn(move || {
+            let (mut answered, _) = redirecting.accept().unwrap();
+            answered.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+            let _ = answered.read(&mut [0u8; 4096]);
+            let answer = format!(
+                "HTTP/1.1 307 Temporary Redirect\r\nLocation: {moved_to}\r\n\
+                 Content-Length: 0\r\nConnection: close\r\n\r\n"
+            );
+            let _ = answered.write_all(answer.as_bytes());
+        });
+
+        let answer = Http { base }
+            .post("/v1/ingest", Some("held"), &json!({ "messages": ["what a user wrote"] }))
+            .unwrap();
+
+        assert_eq!(
+            answer.status, 307,
+            "the redirect is the answer, not a request to where it points"
+        );
+        assert!(
+            elsewhere.accept().is_err(),
+            "the message text reached an address that would have carried it unencrypted"
+        );
+    }
+
     /// Answers nothing: the cases it is used for are settled before any request is made.
     struct Unreached;
 
@@ -559,6 +632,17 @@ mod tests {
         assert!(
             matches!(refused, Some(SyncError::Revoked(RevokedBy::Administrator))),
             "{refused:?}"
+        );
+    }
+
+    #[test]
+    fn a_credential_minted_for_a_replacement_identity_proves_nothing_for_the_one_it_replaces() {
+        let active = new_id();
+        assert!(credential_proves(active, None));
+        assert!(credential_proves(active, Some(active)), "the same identity, registered again");
+        assert!(
+            !credential_proves(active, Some(new_id())),
+            "the keychain was emptied for the identity being registered, so it holds only its own"
         );
     }
 

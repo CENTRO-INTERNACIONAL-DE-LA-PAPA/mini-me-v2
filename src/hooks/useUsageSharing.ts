@@ -17,3 +17,7 @@ export const useUsageSharing = usageSharing.use;
 
 /** Shows the state a toggle returned wherever `useUsageSharing` is used. */
 export const showUsageSharing = usageSharing.show;
+
+/** Asks the core for it again: a revocation the service reported while draining changes it
+ * behind the app's back, and no toggle was touched to say so. */
+export const reloadUsageSharing = usageSharing.reload;

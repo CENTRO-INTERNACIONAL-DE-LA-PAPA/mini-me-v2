@@ -1,3 +1,5 @@
+import { useEffect } from "react";
+
 import { PageTitle } from "../shell/Sheet";
 
 import { Button } from "@/components/ui/button";
@@ -13,7 +15,7 @@ import cipLogo from "../../assets/logos/cip-logo.png";
 import { openLink } from "../interactive/links";
 
 import { refreshDeveloperMode, useDeveloperMode } from "../../hooks/useDeveloperMode";
-import { showUsageSharing, useUsageSharing } from "../../hooks/useUsageSharing";
+import { reloadUsageSharing, showUsageSharing, useUsageSharing } from "../../hooks/useUsageSharing";
 
 import { SettingRow, SwitchRow } from "./SettingRows";
 
@@ -82,6 +84,9 @@ export function AboutPage({
 /** The two sharing switches and, under them, what sharing is currently doing. */
 function UsageSharingRows() {
   const sharing = useUsageSharing();
+  // Sharing can stop without anyone touching a switch: the service reports a revocation to a
+  // drain running in the background, and only the core hears it.
+  useEffect(reloadUsageSharing, []);
   const sharingSomething = sharing.share_usage_metrics || sharing.share_conversation_history;
   const status = sharing.unavailable
     ? "Sharing is unavailable for this installation. Turning either switch on shares nothing."

@@ -743,6 +743,18 @@ conversation content.
   child row whose parent is in neither the batch nor the database). The last one matters to §9.5:
   these were `500`s, which the drainer's `422`-isolation path cannot reach, so one malformed row
   would have blocked the queue for good.
+- **`sync_outbox` cannot say "authorized by history, as a pointer only", and a configuration
+  needs it.** A `conversation`/`message` upsert has exactly three encodings — metrics only,
+  history only, both — and "history only" already means "named row, send its text". A message
+  pulled in solely as a reply's `reply_to` parent is a pointer that must never carry text again
+  once it has been shared, so with metrics **off** and history **on** there is no honest stamp
+  for it: the metrics generation claims an authorization it never had, and the history generation
+  would re-grant text the user never authorized for a pre-consent message. The implemented
+  behaviour queues such a pointer only while metrics is on, which is the safe half. The cost,
+  which needs a decision before the history-only configuration ships: a reply whose parent chain
+  predates enrollment is then sent with a `reply_to` the service may not hold, and ingest refuses
+  it. The schema fix is a third column, e.g. `content_at_enqueue`, so `history_gen_at_enqueue`
+  gates the row while a separate flag gates its text.
 - **The schema cannot express "a token hash is unique among live credentials"**, because the
   previous-token grace window is time-bounded and `now()` is not immutable in an index. The lookup
   therefore fails closed — a hash matching more than one installation authenticates as none — which

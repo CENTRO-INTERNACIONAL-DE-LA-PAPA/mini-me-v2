@@ -2,7 +2,7 @@
 //! identity, and what consent still authorizes by the time a batch is built. It holds pointers
 //! only -- the row each one names is read from its own table at send time, never copied here.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 use rusqlite::{Connection, OptionalExtension, params};
 use uuid::Uuid;
@@ -136,23 +136,33 @@ pub fn next_batch(conn: &Connection, now: Generations) -> AppResult<NextBatch> {
     Ok(batch)
 }
 
-/// Keeps only the last queued upsert of each conversation, dropping the earlier ones unsent.
+/// Keeps one queued upsert of each conversation -- the earliest -- dropping the others unsent.
 ///
 /// Every upsert reads its conversation's row at send time, so two of them carry the same
 /// `sync_rev` -- and the service keeps the first and skips the second as stale, silently losing
 /// whatever the later one was queued for. A renamed title arriving behind a metrics-only upsert
-/// is exactly that loss. The earlier upsert has nothing of its own to send: it names the same
-/// row, which the one kept reads in full.
+/// is exactly that loss. The one kept is the earliest because a conversation's row has to reach
+/// the service no later than the messages that name it: a request carries a bounded number of
+/// operations, so an upsert moved behind a hundred queued messages would leave that first request
+/// naming a conversation the service does not have. It carries the title whenever any of the
+/// upserts it stands for was authorized to, since all of them read the same row.
 fn drop_superseded_conversations(batch: &mut NextBatch) {
-    let mut latest: HashSet<Uuid> = HashSet::new();
+    let mut kept: HashMap<Uuid, usize> = HashMap::new();
     let mut superseded: Vec<Uuid> = Vec::new();
-    for sending in batch.send.iter().rev() {
-        let operation = &sending.operation;
+    for index in 0..batch.send.len() {
+        let operation = &batch.send[index].operation;
         if operation.delete || operation.entity != Entity::Conversation {
             continue;
         }
-        if !latest.insert(operation.entity_id) {
-            superseded.push(operation.operation_id);
+        let (conversation_id, operation_id) = (operation.entity_id, operation.operation_id);
+        match kept.get(&conversation_id) {
+            Some(&first) => {
+                batch.send[first].content |= batch.send[index].content;
+                superseded.push(operation_id);
+            }
+            None => {
+                kept.insert(conversation_id, index);
+            }
         }
     }
     if superseded.is_empty() {
@@ -183,6 +193,29 @@ pub fn pending(conn: &Connection) -> AppResult<Vec<Queued>> {
         })
     })?;
     rows.collect::<Result<Vec<_>, _>>()?.into_iter().map(read).collect()
+}
+
+/// One queued operation by its own id, or nothing when it is no longer queued.
+pub fn one(conn: &Connection, operation_id: Uuid) -> AppResult<Option<Queued>> {
+    let row = conn
+        .query_row(
+            "SELECT id, telemetry_installation_id, entity_type, entity_id, op, \
+             metrics_gen_at_enqueue, history_gen_at_enqueue FROM sync_outbox WHERE id = ?1",
+            params![operation_id.to_string()],
+            |row| {
+                Ok(QueuedRow {
+                    id: row.get(0)?,
+                    telemetry_installation_id: row.get(1)?,
+                    entity_type: row.get(2)?,
+                    entity_id: row.get(3)?,
+                    op: row.get(4)?,
+                    metrics_gen_at_enqueue: row.get(5)?,
+                    history_gen_at_enqueue: row.get(6)?,
+                })
+            },
+        )
+        .optional()?;
+    row.map(read).transpose()
 }
 
 /// `sync_outbox` as it is stored.
@@ -297,19 +330,17 @@ struct Stamps {
 
 fn stamps(consent: &Consent, queuing: &Queuing) -> Option<Stamps> {
     let metrics = consent.share_metrics.then_some(consent.metrics_generation as i64);
-    if !queuing.entity.carries_content() {
-        // Metrics are the only tier that ever authorizes one of these.
+    if !queuing.entity.carries_content() || !queuing.content {
+        // Nothing here may carry text: a metric or an invocation, or a message pulled in only so
+        // a reply's `reply_to` resolves. Metrics' stamp is the only one that gates a row without
+        // also authorizing its text, so one of these is queued only while that tier is on.
+        // Stamping it with the generation of a tier that is off would claim an authorization that
+        // was never given, and leave the row sendable after the tier that did want it -- history,
+        // when it is the only one on -- had been withdrawn.
         return metrics.map(|metrics| Stamps { metrics: Some(metrics), history: None });
     }
-    if queuing.content {
-        let history = consent.share_history.then_some(consent.history_generation as i64);
-        return (metrics.is_some() || history.is_some()).then_some(Stamps { metrics, history });
-    }
-    // A pointer row, which both tiers need as a parent and neither may put text in. The metrics
-    // generation is the only stamp that gates a row without also authorizing its text, so it
-    // gates this one even while the metrics tier is off and history alone wants the row.
-    let wanted = consent.share_metrics || consent.share_history;
-    wanted.then_some(Stamps { metrics: Some(consent.metrics_generation as i64), history: None })
+    let history = consent.share_history.then_some(consent.history_generation as i64);
+    (metrics.is_some() || history.is_some()).then_some(Stamps { metrics, history })
 }
 
 /// Queues `entities` for one conversation, in the caller's transaction, stamped with the
@@ -876,29 +907,84 @@ mod tests {
     }
 
     #[test]
-    fn only_the_last_queued_upsert_of_a_conversation_is_sent() {
-        let (_dir, project) = temp_project_sharing(Arc::new(Mutex::new(sharing(new_id()))));
+    fn one_upsert_of_a_conversation_is_sent_and_never_behind_the_messages_that_name_it() {
+        // Metrics alone to begin with, so the first upsert carries no title and the rename's
+        // does: whichever of the two is kept has to send the title the user can see.
+        let identity = new_id();
+        let metrics_only = Consent {
+            share_metrics: true,
+            telemetry_installation_id: Some(identity),
+            ..Consent::default()
+        };
+        let consent = Arc::new(Mutex::new(metrics_only));
+        let (_dir, project) = temp_project_sharing(Arc::clone(&consent));
         let conversation = create(&project).unwrap().id;
+        send_message(&project, conversation, text("why"), new_id()).unwrap();
+        consent.lock().unwrap().share_history = true;
         rename(&project, conversation, "Late blight in the highlands").unwrap();
 
         let now = Generations { metrics: 0, history: 0 };
         let queue = next_batch(&project.lock().conn, now).unwrap();
 
-        let queued: Vec<Uuid> = pending(&project.lock().conn)
-            .unwrap()
+        let upserts: Vec<&Sending> = queue
+            .send
             .iter()
-            .map(|operation| operation.operation_id)
+            .filter(|sending| sending.operation.entity == Entity::Conversation)
             .collect();
-        assert_eq!(queued.len(), 2, "creating and renaming each queued one upsert: {queued:?}");
-        let sending: Vec<Uuid> =
-            queue.send.iter().map(|sending| sending.operation.operation_id).collect();
         assert_eq!(
-            sending,
-            vec![queued[1]],
-            "both would read the same sync_rev at send time, and the service keeps the first \
-             and skips the second as stale -- losing the rename"
+            upserts.len(),
+            1,
+            "every upsert reads the same row at send time, and the service skips as stale \
+             whichever of them arrives second: {:?}",
+            queue.send
         );
-        assert_eq!(queue.discard, vec![queued[0]]);
+        assert!(upserts[0].content, "the one kept carries the title any of them was queued for");
+        let at = |entity: Entity| {
+            queue.send.iter().position(|sending| sending.operation.entity == entity).unwrap()
+        };
+        assert!(
+            at(Entity::Conversation) < at(Entity::Message),
+            "a request carries a bounded number of operations, so an upsert behind its own \
+             messages leaves them naming a Conversation the service does not have"
+        );
+        assert_eq!(
+            queue.discard.len(),
+            2,
+            "creating, asking and renaming each queued one upsert: {:?}",
+            queue.discard
+        );
+    }
+
+    #[test]
+    fn nothing_queued_while_only_history_was_on_outlives_history_being_withdrawn() {
+        let consent = Arc::new(Mutex::new(Consent::default()));
+        let (_dir, project) = temp_project_sharing(Arc::clone(&consent));
+        let conversation = create(&project).unwrap().id;
+        let question = send_message(&project, conversation, text("why"), new_id()).unwrap();
+        let reply = start_reply(&project, conversation, question.id, echo()).unwrap();
+        // History alone, turned on after the question was asked: nothing was queued for it then.
+        *consent.lock().unwrap() = Consent {
+            share_history: true,
+            telemetry_installation_id: Some(new_id()),
+            ..Consent::default()
+        };
+
+        complete_reply(&project, reply).unwrap();
+
+        assert_eq!(
+            queued_for(&project, Entity::Message, question.id),
+            0,
+            "the only stamp that would carry the question as a pointer belongs to a tier that is \
+             off, and history's own would carry the text it never authorized"
+        );
+        // History withdrawn: its generation moves, and every stamp still on the queue is stale.
+        let withdrawn = Generations { metrics: 0, history: 1 };
+        let queue = next_batch(&project.lock().conn, withdrawn).unwrap();
+        assert!(
+            queue.send.is_empty(),
+            "the only tier that authorized any of this is gone: {:?}",
+            queue.send
+        );
     }
 
     #[test]

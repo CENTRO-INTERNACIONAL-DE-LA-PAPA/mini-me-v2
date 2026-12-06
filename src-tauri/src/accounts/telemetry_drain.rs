@@ -66,6 +66,15 @@ impl Batch {
     }
 }
 
+/// What a Project's queue may offer. Deletion is never gated by consent, at enqueue or at drain
+/// time, so it is the one thing a pass still carries while the service is behind on what the user
+/// has consented to.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Carries {
+    Everything,
+    DeletionsOnly,
+}
+
 /// What one pass settled, and whether the service asked for a pause before the next one.
 #[derive(Debug, Default, PartialEq, Eq)]
 pub struct Drained {
@@ -83,6 +92,7 @@ pub fn batch(
     project_id: Uuid,
     identity: Uuid,
     now: Generations,
+    carries: Carries,
 ) -> AppResult<Batch> {
     let queue = outbox::next_batch(conn, now)?;
     let identity = identity.to_string();
@@ -90,6 +100,10 @@ pub fn batch(
     for sending in queue.send {
         if sending.operation.telemetry_installation_id != identity {
             batch.settled.push(sending.operation.operation_id);
+            continue;
+        }
+        // Left where it is, not settled: a pass that may carry nothing else still owes it.
+        if carries == Carries::DeletionsOnly && !sending.operation.delete {
             continue;
         }
         if batch.full() {
@@ -136,9 +150,54 @@ pub fn owed_batch(conn: &Connection, identity: Uuid) -> AppResult<Batch> {
     Ok(batch)
 }
 
+/// Builds one operation's entry again, against the queue and the consent that stand when it is
+/// asked -- never the ones the batch was built under, which a withdrawal arriving while a request
+/// was in flight has already moved past.
+pub type Rebuild<'a> = &'a dyn Fn(Uuid) -> Rebuilt;
+
+/// What one operation turned out to be when it was built again.
+pub enum Rebuilt {
+    Ready(Ready),
+    /// Nothing the entry is built from can go stale, so the bytes already built still stand: a
+    /// deletion carries no consent and names only its conversation.
+    Unchanged,
+    /// Remove it unsent: no tier still authorizes it, or the row it named is gone.
+    Settle,
+    /// Leave it queued for the next pass.
+    Leave,
+}
+
+/// One queued operation as it stands now: its own row read again, and its stamps compared against
+/// the generations `now` holds at this moment.
+pub fn rebuild(
+    conn: &Connection,
+    project_id: Uuid,
+    identity: Uuid,
+    operation_id: Uuid,
+    now: Generations,
+) -> Rebuilt {
+    let Ok(Some(operation)) = outbox::one(conn, operation_id) else {
+        // No longer queued, or the queue could not be read: nothing is sent, and nothing is
+        // removed on the strength of a read that did not come back.
+        return Rebuilt::Leave;
+    };
+    if operation.telemetry_installation_id != identity.to_string() {
+        return Rebuilt::Settle;
+    }
+    let content = match outbox::eligibility(&operation, now) {
+        outbox::Eligibility::Send { content } => content,
+        outbox::Eligibility::Discard => return Rebuilt::Settle,
+    };
+    match resolve(conn, project_id, &Sending { operation, content }) {
+        Ok(Resolved::Ready(entry)) => Rebuilt::Ready(entry),
+        Ok(Resolved::Gone) => Rebuilt::Settle,
+        Ok(Resolved::NotYet) | Err(_) => Rebuilt::Leave,
+    }
+}
+
 /// Sends a batch, holding no database while it waits.
-pub fn send(sender: &Sender, batch: Batch) -> Drained {
-    let delivered = deliver(sender, &batch.ready);
+pub fn send(sender: &Sender, batch: Batch, rebuild: Rebuild) -> Drained {
+    let delivered = deliver(sender, &batch.ready, rebuild);
     let mut settled = batch.settled;
     settled.extend(delivered.settled);
     Drained { settled, retry_after: delivered.retry_after, revoked: delivered.revoked }
@@ -158,7 +217,7 @@ pub fn settle_owed(conn: &Connection, drained: &Drained) -> AppResult<()> {
 }
 
 /// One operation as the service takes it: which array of the batch it belongs in, and its entry.
-struct Ready {
+pub struct Ready {
     operation_id: Uuid,
     array: &'static str,
     entry: Value,
@@ -436,21 +495,37 @@ struct Delivered {
 
 /// Sends `ready`. A batch the service refuses as malformed is retried an operation at a time, so
 /// one bad entry cannot hold back everything queued behind it.
-fn deliver(sender: &Sender, ready: &[Ready]) -> Delivered {
+fn deliver(sender: &Sender, ready: &[Ready], rebuild: Rebuild) -> Delivered {
     if ready.is_empty() {
         return Delivered::default();
     }
     match post(sender, ready) {
         Sent::Acknowledged(settled) => Delivered { settled, ..Delivered::default() },
-        Sent::Refused => isolate(sender, ready),
+        Sent::Refused => isolate(sender, ready, rebuild),
         Sent::Revoked(by) => Delivered { revoked: Some(by), ..Delivered::default() },
         Sent::Later(retry_after) => Delivered { retry_after, ..Delivered::default() },
     }
 }
 
-fn isolate(sender: &Sender, ready: &[Ready]) -> Delivered {
+fn isolate(sender: &Sender, ready: &[Ready], rebuild: Rebuild) -> Delivered {
     let mut settled = Vec::new();
     for one in ready {
+        // Built again immediately before its own request: these bytes were serialized for the
+        // batch that has since failed, and consent withdrawn while that request was in flight
+        // must reach this one.
+        let built;
+        let one = match rebuild(one.operation_id) {
+            Rebuilt::Ready(fresh) => {
+                built = fresh;
+                &built
+            }
+            Rebuilt::Unchanged => one,
+            Rebuilt::Settle => {
+                settled.push(one.operation_id);
+                continue;
+            }
+            Rebuilt::Leave => continue,
+        };
         match post(sender, std::slice::from_ref(one)) {
             Sent::Acknowledged(acknowledged) => settled.extend(acknowledged),
             // Nothing about the service will make these bytes acceptable later, so it is dropped
@@ -552,7 +627,9 @@ mod tests {
     use crate::accounts::settings::Consent;
     use crate::accounts::telemetry_sync::{Answer, SyncError};
     use crate::conversations::usage::{Started, call_started};
-    use crate::conversations::{SendMessageInput, complete_reply, create, send_message, start_reply};
+    use crate::conversations::{
+        SendMessageInput, complete_reply, create, delete, send_message, start_reply,
+    };
     use crate::projects::store::Project;
     use crate::projects::test_support::temp_project_sharing;
     use crate::protocol::{Author, AuthorKind, new_id};
@@ -656,6 +733,14 @@ mod tests {
         (dir, project, identity, Generations::of(&consent))
     }
 
+    /// Builds an operation again from the Project it was queued in, as a pass does between the
+    /// batch the service refused and each single-operation request that follows it.
+    fn rebuilding(project: &Project, identity: Uuid, now: Generations) -> impl Fn(Uuid) -> Rebuilt {
+        move |operation_id| {
+            rebuild(&project.lock().conn, project.id, identity, operation_id, now)
+        }
+    }
+
     fn still_queued(project: &Project) -> Vec<Uuid> {
         outbox::pending(&project.lock().conn)
             .unwrap()
@@ -684,10 +769,11 @@ mod tests {
         *service.reachable.lock().unwrap() = false;
         let sender = Sender { service: &service, token: "held" };
 
-        let unreached = batch(&project.lock().conn, project.id, identity, now).unwrap();
+        let unreached =
+            batch(&project.lock().conn, project.id, identity, now, Carries::Everything).unwrap();
         let owed = carried(&unreached);
         assert!(owed.len() > 1, "{owed:?}");
-        let drained = send(&sender, unreached);
+        let drained = send(&sender, unreached, &rebuilding(&project, identity, now));
         settle(&project.lock().conn, &drained).unwrap();
 
         assert_eq!(
@@ -697,8 +783,9 @@ mod tests {
         );
 
         *service.reachable.lock().unwrap() = true;
-        let retried = batch(&project.lock().conn, project.id, identity, now).unwrap();
-        let drained = send(&sender, retried);
+        let retried =
+            batch(&project.lock().conn, project.id, identity, now, Carries::Everything).unwrap();
+        let drained = send(&sender, retried, &rebuilding(&project, identity, now));
         settle(&project.lock().conn, &drained).unwrap();
 
         assert!(still_queued(&project).is_empty(), "the later attempt drained the whole queue");
@@ -713,11 +800,12 @@ mod tests {
         let service = FakeIngest::new();
         let sender = Sender { service: &service, token: "held" };
 
-        let whole = batch(&project.lock().conn, project.id, identity, now).unwrap();
+        let whole =
+            batch(&project.lock().conn, project.id, identity, now, Carries::Everything).unwrap();
         let owed = carried(&whole);
         let refused = owed[1];
         service.malformed.lock().unwrap().push(refused);
-        let drained = send(&sender, whole);
+        let drained = send(&sender, whole, &rebuilding(&project, identity, now));
         settle(&project.lock().conn, &drained).unwrap();
 
         assert!(
@@ -740,10 +828,11 @@ mod tests {
         let service = FakeIngest::new();
         let sender = Sender { service: &service, token: "held" };
 
-        let whole = batch(&project.lock().conn, project.id, identity, now).unwrap();
+        let whole =
+            batch(&project.lock().conn, project.id, identity, now, Carries::Everything).unwrap();
         let owed = carried(&whole);
         service.oversized.lock().unwrap().push(owed[1]);
-        let drained = send(&sender, whole);
+        let drained = send(&sender, whole, &rebuilding(&project, identity, now));
         settle(&project.lock().conn, &drained).unwrap();
 
         assert!(
@@ -754,9 +843,58 @@ mod tests {
     }
 
     #[test]
+    fn an_operation_offered_again_alone_is_not_sent_under_consent_withdrawn_since_the_batch() {
+        let (_dir, project, identity, now) = queued();
+        let service = FakeIngest::new();
+        let sender = Sender { service: &service, token: "held" };
+
+        let whole =
+            batch(&project.lock().conn, project.id, identity, now, Carries::Everything).unwrap();
+        service.malformed.lock().unwrap().push(carried(&whole)[0]);
+        // Both tiers are withdrawn while that batch is in flight, which is what advances their
+        // generations: every stamp on the queue is stale by the time the batch comes back.
+        let withdrawn = Generations { metrics: now.metrics + 1, history: now.history + 1 };
+        let drained = send(&sender, whole, &rebuilding(&project, identity, withdrawn));
+        settle(&project.lock().conn, &drained).unwrap();
+
+        assert_eq!(
+            service.requests().len(),
+            1,
+            "only the batch itself: nothing is offered again under consent that has since gone"
+        );
+        assert!(still_queued(&project).is_empty(), "what no tier authorizes is removed unsent");
+    }
+
+    #[test]
+    fn a_pass_that_may_carry_nothing_else_still_carries_a_deletion() {
+        let (_dir, project, identity, now) = queued();
+        let doomed = create(&project).unwrap().id;
+        delete(&project, doomed).unwrap();
+
+        let deletions =
+            batch(&project.lock().conn, project.id, identity, now, Carries::DeletionsOnly).unwrap();
+
+        let arrays: Vec<&str> = deletions.ready.iter().map(|one| one.array).collect();
+        assert_eq!(
+            arrays,
+            vec!["deletes"],
+            "deletion is never gated by consent, this least of all"
+        );
+        let everything =
+            batch(&project.lock().conn, project.id, identity, now, Carries::Everything).unwrap();
+        let owed: HashSet<Uuid> = everything.ready.iter().map(|one| one.operation_id).collect();
+        assert!(
+            deletions.settled.iter().all(|operation| !owed.contains(operation)),
+            "what this pass may not send is left queued for the one that may: {:?}",
+            deletions.settled
+        );
+    }
+
+    #[test]
     fn a_batch_carries_each_entity_as_the_service_reads_it() {
         let (_dir, project, identity, now) = queued();
-        let ready = batch(&project.lock().conn, project.id, identity, now).unwrap();
+        let ready =
+            batch(&project.lock().conn, project.id, identity, now, Carries::Everything).unwrap();
         let payload = payload(&ready.ready);
 
         let conversation = &payload["conversations"][0];
