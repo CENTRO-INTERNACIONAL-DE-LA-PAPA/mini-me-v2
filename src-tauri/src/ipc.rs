@@ -71,8 +71,10 @@ const DRAFT_IDLE: std::time::Duration = std::time::Duration::from_secs(90);
 const DRAIN_EVERY: Duration = Duration::from_secs(60);
 
 /// The longest a `Retry-After` can hold the next pass back, so an outlandish value cannot stop
-/// sharing for the rest of the session.
-const DRAIN_BACKOFF: Duration = Duration::from_secs(3600);
+/// sharing for good. It matches the longest window the service counts against -- a daily quota --
+/// because shortening a wait that quota asked for only spends the next day's allowance on
+/// requests it will refuse.
+const DRAIN_BACKOFF: Duration = Duration::from_secs(24 * 60 * 60);
 
 /// The key account Jev's routing uses.
 
@@ -87,6 +89,10 @@ pub struct AppState {
     /// The consent half of `settings`, shared with every open Project so a toggle reaches one
     /// without it being reopened.
     consent: Arc<Mutex<Consent>>,
+    /// Held while an identity is registered and saved, so two consent toggles racing cannot each
+    /// register one and leave the keychain holding a credential the saved identity never
+    /// presented -- which would send one identity's queue authenticated as another.
+    enrolling: Mutex<()>,
     /// The last Quarto lookup, shared with the check that gates a running Mini-Me's document tools.
     quarto: Arc<quarto::Known>,
     open_projects: Mutex<HashMap<Uuid, Arc<Project>>>,
@@ -187,6 +193,7 @@ impl AppState {
             is_canary,
             app_version,
             consent: Arc::new(Mutex::new(settings.consent())),
+            enrolling: Mutex::new(()),
             settings: Mutex::new(settings),
             quarto,
             data_root,
@@ -211,26 +218,42 @@ impl AppState {
     /// is the retry backoff.
     pub fn drain_usage_data(&self) -> Option<Duration> {
         let settings = self.settings();
-        let identity = settings.telemetry_installation_id?;
         if settings.telemetry_admin_revoked {
             return None;
         }
+        let identity = settings.telemetry_installation_id?;
         let service = telemetry_sync::Http::configured().ok()?;
-        let token = telemetry_sync::held_credential().ok()?;
+        let token = match telemetry_sync::held_credential() {
+            Ok(token) => token,
+            // Nothing can prove this identity again, so a fresh one is registered here and sends
+            // from the next pass on; what is queued under the old one is dropped when it drains.
+            Err(SyncError::CredentialLost) => {
+                let _ = self.enroll(Some(identity));
+                return None;
+            }
+            Err(_) => return None,
+        };
+        if !self.consent_is_known(settings) {
+            return None;
+        }
         let sender = telemetry_drain::Sender { service: &service, token: &token };
-        let now = Generations::of(&settings.consent());
 
-        let mut wait = None;
         let projects: Vec<Arc<Project>> = locked(&self.open_projects).values().cloned().collect();
         for project in projects {
+            // Read as each batch is built, never once for the pass: a tier turned off while an
+            // earlier Project's request was in flight must reach this Project's batch, or its
+            // titles and message text go out under consent that has already been withdrawn.
+            let now = Generations::of(&self.settings().consent());
             let batch = telemetry_drain::batch(&project.lock().conn, project.id, identity, now);
             let Ok(batch) = batch else { continue };
             if batch.is_empty() {
                 continue;
             }
             let drained = telemetry_drain::send(&sender, batch);
-            wait = wait.max(drained.retry_after);
             let _ = telemetry_drain::settle(&project.lock().conn, &drained);
+            if let Some(wait) = self.stop_draining(&drained) {
+                return wait;
+            }
         }
 
         if let Ok(conn) = telemetry_db::open(&self.config_dir)
@@ -238,10 +261,44 @@ impl AppState {
             && !batch.is_empty()
         {
             let drained = telemetry_drain::send(&sender, batch);
-            wait = wait.max(drained.retry_after);
             let _ = telemetry_drain::settle_owed(&conn, &drained);
+            if let Some(wait) = self.stop_draining(&drained) {
+                return wait;
+            }
         }
-        wait
+        None
+    }
+
+    /// Whether this pass must send nothing further, and how long to leave the service alone.
+    ///
+    /// A `Retry-After` is the identity's own pace, not one Project's: the next batch and the
+    /// deletions kept outside every Project are counted against the same quota. A refusal of the
+    /// identity itself is remembered -- administratively for good, the app's own so that turning
+    /// a toggle off and on again registers a fresh identity.
+    fn stop_draining(&self, drained: &telemetry_drain::Drained) -> Option<Option<Duration>> {
+        match drained.revoked {
+            Some(RevokedBy::Administrator) => {
+                let _ = self.change_consent(|settings| settings.telemetry_admin_revoked = true);
+                Some(None)
+            }
+            Some(RevokedBy::Itself) => {
+                let _ = self.change_consent(Settings::forget_identity);
+                Some(None)
+            }
+            None => drained.retry_after.map(Some),
+        }
+    }
+
+    /// Whether the service is known to hold the consent that stands, telling it when it is not.
+    ///
+    /// Nothing is sent until it does. The service enforces both tiers for itself and
+    /// acknowledges what it drops, so a batch sent while it still holds a freshly enrolled
+    /// identity as sharing nothing loses its metrics and its titles for good.
+    fn consent_is_known(&self, settings: Settings) -> bool {
+        if settings.telemetry_consent_reported {
+            return true;
+        }
+        self.report_consent(settings).is_ok() && self.settings().telemetry_consent_reported
     }
 
     /// Offers the queues to the service for as long as the app runs, waiting first: the state it
@@ -299,25 +356,54 @@ impl AppState {
         let settings = match settings.telemetry_installation_id {
             Some(_) => settings,
             // Turning a tier on is what starts an identity; turning one off never does.
-            None if on => self.enroll()?,
+            None if on => self.enroll(None)?,
             None => return Ok(UsageSharing::of(&settings)),
         };
         self.report_consent(settings)
     }
 
-    /// Registers a telemetry identity, remembering an administrative revocation for good: from
-    /// here on no consent toggle enrolls anything at all.
-    fn enroll(&self) -> AppResult<Settings> {
+    /// Registers the telemetry identity sharing runs under, in place of `replacing` -- `None`
+    /// when nothing has enrolled yet, the saved identity when its credential is gone for good.
+    ///
+    /// Only one of these runs at a time, and it starts again from what `Settings` holds under
+    /// that lock: a toggle that waited for another one's enrollment has nothing left to do.
+    fn enroll(&self, replacing: Option<Uuid>) -> AppResult<Settings> {
+        let _one_at_a_time = locked(&self.enrolling);
+        let settings = self.settings();
+        if settings.telemetry_installation_id != replacing {
+            return Ok(settings);
+        }
         let channel = self.channel();
-        match self.off_the_runtime(move |service| {
-            telemetry_sync::ensure_identity(service, None, channel, false)
-        }) {
-            Ok(identity) => self.change_consent(|settings| settings.enrolled(identity)),
+        let admin_revoked = settings.telemetry_admin_revoked;
+        let pending = settings.telemetry_enrolling;
+        let attempt = self.off_the_runtime(move |service| {
+            telemetry_sync::ensure_identity(service, pending, channel, admin_revoked)
+        });
+        match attempt {
+            Ok(attempt) => self.record_enrollment(attempt),
+            // Nothing is queued without an identity, and the next attempt costs nothing.
+            Err(_) => Ok(self.settings()),
+        }
+    }
+
+    /// Saves what one registration left behind: a confirmed identity, an administrative
+    /// revocation remembered for good, or an identity whose answer never came -- kept so the
+    /// next attempt registers that same one again instead of stranding it behind a second.
+    fn record_enrollment(&self, attempt: telemetry_sync::Attempt) -> AppResult<Settings> {
+        let identity = attempt.installation_id;
+        match attempt.confirmed {
+            Ok(()) => self.change_consent(|settings| settings.enrolled(identity)),
             Err(SyncError::Revoked(RevokedBy::Administrator)) => {
                 self.change_consent(|settings| settings.telemetry_admin_revoked = true)
             }
-            // Nothing is queued without an identity, and the next attempt costs nothing.
-            Err(_) => Ok(self.settings()),
+            // Only an identity the service never answered about is worth registering again; one
+            // it holds as revoked would be refused the same way for ever.
+            Err(SyncError::Revoked(RevokedBy::Itself)) => {
+                self.change_consent(Settings::forget_identity)
+            }
+            Err(_) => self
+                .updated_settings(|settings| settings.telemetry_enrolling = Some(identity))
+                .map(|settings| settings.clone()),
         }
     }
 
@@ -328,24 +414,47 @@ impl AppState {
         if settings.telemetry_installation_id.is_none() {
             return Ok(UsageSharing::of(&settings));
         }
-        let want = telemetry_sync::Consented {
-            share_metrics: settings.share_usage_metrics,
-            share_history: settings.share_conversation_history,
-        };
         let expected_rev = settings.telemetry_consent_rev;
+        let consent = Arc::clone(&self.consent);
         let reported = self.off_the_runtime(move |service| {
             let token = telemetry_sync::held_credential()?;
-            telemetry_sync::report_consent(service, &token, want, expected_rev)
+            // Asked again before each request rather than captured: an update refused for a
+            // stale revision is retried against what the user consents to by then, never
+            // re-asserting sharing that was turned off while this call was in flight.
+            let want = || {
+                let consent = locked(&consent);
+                telemetry_sync::Consented {
+                    share_metrics: consent.share_metrics,
+                    share_history: consent.share_history,
+                }
+            };
+            telemetry_sync::report_consent(service, &token, &want, expected_rev)
         });
         let settings = match reported {
-            Ok(rev) => self.change_consent(|settings| settings.telemetry_consent_rev = rev)?,
-            // The toggle itself is saved either way; the service learns of it on the next one.
-            Err(error) => {
-                eprintln!("the usage-data service was not told what was consented to: {error:?}");
-                settings
-            }
+            Ok(reported) => self.change_consent(|settings| {
+                let told = reported.consent;
+                settings.consent_reported(reported.rev, told.share_metrics, told.share_history);
+            })?,
+            Err(error) => self.consent_refused(error, settings)?,
         };
         Ok(UsageSharing::of(&settings))
+    }
+
+    /// What a refused consent update leaves behind. An administrative revocation is remembered
+    /// for good; one the app itself asked for drops the identity, so turning a toggle off and on
+    /// again registers a fresh one. Anything else leaves the toggle saved and the service behind,
+    /// which the next drain reconciles before it sends anything.
+    fn consent_refused(&self, error: SyncError, settings: Settings) -> AppResult<Settings> {
+        match error {
+            SyncError::Revoked(RevokedBy::Administrator) => {
+                self.change_consent(|settings| settings.telemetry_admin_revoked = true)
+            }
+            SyncError::Revoked(RevokedBy::Itself) => self.change_consent(Settings::forget_identity),
+            error => {
+                eprintln!("the usage-data service was not told what was consented to: {error:?}");
+                Ok(settings)
+            }
+        }
     }
 
     /// Runs `call` against the configured service on a thread of its own: `reqwest`'s blocking
@@ -542,7 +651,6 @@ pub async fn delete_project(state: State<'_, AppState>, project_id: Uuid) -> App
     for conversation in conversations::list(&project)? {
         state.stop_replies(&project, conversation.id)?;
     }
-    state.keep_owed_deletes(&project)?;
     locked(&state.open_projects).remove(&project_id);
     // A stopped run holds the database until it ends; removing the folder sooner fails on Windows.
     let (project, released) = blocking("storage", move || {
@@ -556,6 +664,9 @@ pub async fn delete_project(state: State<'_, AppState>, project_id: Uuid) -> App
             "The Project is still stopping its replies, so it was not deleted. Try again in a moment.",
         ));
     }
+    // Only once the deletion is certain: a remote deletion published for a Project that is then
+    // kept would tombstone Conversations that still exist, and a tombstone is permanent.
+    state.keep_owed_deletes(&project)?;
     drop(project);
     projects::delete(&summary.folder)?;
     state.update_settings(|settings| {

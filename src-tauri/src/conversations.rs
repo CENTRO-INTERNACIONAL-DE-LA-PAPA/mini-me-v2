@@ -54,7 +54,12 @@ pub struct SendMessageInput {
 
 pub fn create(project: &Project) -> AppResult<ConversationSummary> {
     let state = project.lock();
-    insert(&state.conn, &state.consent())
+    // One transaction, so a Conversation is never left created with nothing queued for it and
+    // no owning identity recorded -- or recorded as owned while the command reports a failure.
+    let tx = state.conn.unchecked_transaction()?;
+    let summary = insert(&tx, &state.consent())?;
+    tx.commit()?;
+    Ok(summary)
 }
 
 /// `conn` may be inside a transaction.

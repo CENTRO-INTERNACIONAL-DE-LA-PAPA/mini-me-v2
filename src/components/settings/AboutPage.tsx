@@ -85,11 +85,11 @@ function UsageSharingRows() {
   const sharingSomething = sharing.share_usage_metrics || sharing.share_conversation_history;
   const status = sharing.unavailable
     ? "Sharing is unavailable for this installation. Turning either switch on shares nothing."
-    : sharing.identity
-      ? "Shared anonymously, under an identity of its own that is not your account."
-      : sharingSomething
-        ? "Waiting to register with CIP; nothing is sent until it has."
-        : "Nothing is shared.";
+    : !sharingSomething
+      ? "Nothing is shared."
+      : sharing.identity
+        ? "Shared anonymously, under an identity of its own that is not your account."
+        : "Waiting to register with CIP; nothing is sent until it has.";
 
   return (
     <>

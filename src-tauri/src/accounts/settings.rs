@@ -75,6 +75,17 @@ pub struct Settings {
     /// toggle on never enrolls a fresh identity.
     #[serde(default)]
     pub telemetry_admin_revoked: bool,
+    /// An identity minted for an enrollment whose answer never arrived. Registering it again is
+    /// idempotent for the credential still in the keychain, so it is kept and retried rather than
+    /// replaced -- a second identity would strand whatever the first request did reach.
+    #[serde(default)]
+    pub telemetry_enrolling: Option<Uuid>,
+    /// Whether the service is known to hold the consent below. False until a `/v1/consent` call
+    /// confirms it, so a failed one is reconciled before anything is sent: the service enforces
+    /// both tiers for itself, and an identity it holds as sharing nothing has every metric
+    /// dropped and every title left out however the toggles are set here.
+    #[serde(default)]
+    pub telemetry_consent_reported: bool,
 }
 
 /// Usage metrics are shared unless the user turns them off, including in settings written before
@@ -270,6 +281,8 @@ impl Settings {
             share_metrics_generation: 0,
             share_history_generation: 0,
             telemetry_admin_revoked: false,
+            telemetry_enrolling: None,
+            telemetry_consent_reported: false,
         };
         settings.save(config_dir)?;
         Ok(settings)
@@ -326,13 +339,15 @@ impl Settings {
     }
 
     /// Turning a tier off bumps its generation; turning it on, or turning off what is already
-    /// off, leaves every number alone.
+    /// off, leaves every number alone. Either way the service no longer holds what stands here.
     pub fn set_share_metrics(&mut self, on: bool) {
         turn(on, &mut self.share_usage_metrics, &mut self.share_metrics_generation);
+        self.telemetry_consent_reported = false;
     }
 
     pub fn set_share_history(&mut self, on: bool) {
         turn(on, &mut self.share_conversation_history, &mut self.share_history_generation);
+        self.telemetry_consent_reported = false;
     }
 
     /// Records the identity sharing now runs under. The service holds no consent for a new one
@@ -340,6 +355,27 @@ impl Settings {
     pub fn enrolled(&mut self, identity: Uuid) {
         self.telemetry_installation_id = Some(identity);
         self.telemetry_consent_rev = 0;
+        self.telemetry_enrolling = None;
+        self.telemetry_consent_reported = false;
+    }
+
+    /// Records the revision the service holds, and what it was told to reach it. A tier the user
+    /// has changed since leaves the service behind again, which the next drain reconciles before
+    /// it sends anything.
+    pub fn consent_reported(&mut self, rev: u64, metrics: bool, history: bool) {
+        self.telemetry_consent_rev = rev;
+        self.telemetry_consent_reported =
+            self.share_usage_metrics == metrics && self.share_conversation_history == history;
+    }
+
+    /// Drops an identity the service refuses but the user may resume from: a toggle turned off
+    /// and on again registers a fresh one, which is the agreed path after a self-revocation.
+    /// Everything queued under the dropped identity stays stamped with it and is never re-sent.
+    pub fn forget_identity(&mut self) {
+        self.telemetry_installation_id = None;
+        self.telemetry_consent_rev = 0;
+        self.telemetry_enrolling = None;
+        self.telemetry_consent_reported = false;
     }
 
     pub fn consent(&self) -> Consent {

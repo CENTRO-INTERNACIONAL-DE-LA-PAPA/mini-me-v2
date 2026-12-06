@@ -132,7 +132,34 @@ pub fn next_batch(conn: &Connection, now: Generations) -> AppResult<NextBatch> {
             Eligibility::Discard => batch.discard.push(operation.operation_id),
         }
     }
+    drop_superseded_conversations(&mut batch);
     Ok(batch)
+}
+
+/// Keeps only the last queued upsert of each conversation, dropping the earlier ones unsent.
+///
+/// Every upsert reads its conversation's row at send time, so two of them carry the same
+/// `sync_rev` -- and the service keeps the first and skips the second as stale, silently losing
+/// whatever the later one was queued for. A renamed title arriving behind a metrics-only upsert
+/// is exactly that loss. The earlier upsert has nothing of its own to send: it names the same
+/// row, which the one kept reads in full.
+fn drop_superseded_conversations(batch: &mut NextBatch) {
+    let mut latest: HashSet<Uuid> = HashSet::new();
+    let mut superseded: Vec<Uuid> = Vec::new();
+    for sending in batch.send.iter().rev() {
+        let operation = &sending.operation;
+        if operation.delete || operation.entity != Entity::Conversation {
+            continue;
+        }
+        if !latest.insert(operation.entity_id) {
+            superseded.push(operation.operation_id);
+        }
+    }
+    if superseded.is_empty() {
+        return;
+    }
+    batch.send.retain(|sending| !superseded.contains(&sending.operation.operation_id));
+    batch.discard.extend(superseded);
 }
 
 /// The queue in the order it was written, which is also the order it has to drain in: a reply
@@ -190,19 +217,35 @@ pub fn remove(conn: &Connection, operations: &[Uuid]) -> AppResult<()> {
     Ok(())
 }
 
+/// One row to queue: which it is, and whether the history tier may put its title or message
+/// text in it. A row the caller did not name -- pulled in only so another row's `reply_to`
+/// resolves -- never may: it is a pointer, not a second chance to share text that the history
+/// tier did not authorize when that message was queued as itself.
+struct Queuing {
+    entity: Entity,
+    id: Uuid,
+    content: bool,
+}
+
 /// `entities` with the message every queued reply answers, and so on up the chain, each placed
 /// before the message naming it.
 ///
 /// The service refuses a batch whose `reply_to` names a message it has never received, which is
 /// what a reply queued after sharing began mid-conversation would otherwise do. Queuing the
 /// parent again when it was already sent costs one idempotent upsert; leaving it out costs the
-/// whole batch.
-fn with_parents(conn: &Connection, entities: &[(Entity, Uuid)]) -> AppResult<Vec<(Entity, Uuid)>> {
-    let mut queued: Vec<(Entity, Uuid)> = Vec::with_capacity(entities.len());
+/// whole batch. The parent goes as a pointer only: the service keeps whatever text it already
+/// holds for a row an upsert leaves out, so nothing of it is lost and nothing is sent twice.
+fn with_parents(conn: &Connection, entities: &[(Entity, Uuid)]) -> AppResult<Vec<Queuing>> {
+    let named: HashSet<Uuid> = entities
+        .iter()
+        .filter(|(entity, _)| *entity == Entity::Message)
+        .map(|(_, id)| *id)
+        .collect();
+    let mut queued: Vec<Queuing> = Vec::with_capacity(entities.len());
     let mut seen: HashSet<Uuid> = HashSet::new();
     for (entity, id) in entities {
         if *entity != Entity::Message {
-            queued.push((*entity, *id));
+            queued.push(Queuing { entity: *entity, id: *id, content: true });
             continue;
         }
         let mut chain = Vec::new();
@@ -214,7 +257,11 @@ fn with_parents(conn: &Connection, entities: &[(Entity, Uuid)]) -> AppResult<Vec
             chain.push(message_id);
             next = replied_to(conn, message_id)?;
         }
-        queued.extend(chain.into_iter().rev().map(|id| (Entity::Message, id)));
+        queued.extend(chain.into_iter().rev().map(|parent| Queuing {
+            entity: Entity::Message,
+            id: parent,
+            content: named.contains(&parent),
+        }));
     }
     Ok(queued)
 }
@@ -248,13 +295,21 @@ struct Stamps {
     history: Option<i64>,
 }
 
-fn stamps(consent: &Consent, entity: Entity) -> Option<Stamps> {
-    let stamps = Stamps {
-        metrics: consent.share_metrics.then_some(consent.metrics_generation as i64),
-        history: (consent.share_history && entity.carries_content())
-            .then_some(consent.history_generation as i64),
-    };
-    (stamps.metrics.is_some() || stamps.history.is_some()).then_some(stamps)
+fn stamps(consent: &Consent, queuing: &Queuing) -> Option<Stamps> {
+    let metrics = consent.share_metrics.then_some(consent.metrics_generation as i64);
+    if !queuing.entity.carries_content() {
+        // Metrics are the only tier that ever authorizes one of these.
+        return metrics.map(|metrics| Stamps { metrics: Some(metrics), history: None });
+    }
+    if queuing.content {
+        let history = consent.share_history.then_some(consent.history_generation as i64);
+        return (metrics.is_some() || history.is_some()).then_some(Stamps { metrics, history });
+    }
+    // A pointer row, which both tiers need as a parent and neither may put text in. The metrics
+    // generation is the only stamp that gates a row without also authorizing its text, so it
+    // gates this one even while the metrics tier is off and history alone wants the row.
+    let wanted = consent.share_metrics || consent.share_history;
+    wanted.then_some(Stamps { metrics: Some(consent.metrics_generation as i64), history: None })
 }
 
 /// Queues `entities` for one conversation, in the caller's transaction, stamped with the
@@ -279,17 +334,17 @@ pub fn queue(
     }
     let queued: Vec<_> = with_parents(conn, entities)?
         .into_iter()
-        .filter_map(|(entity, id)| stamps(consent, entity).map(|stamps| (entity, id, stamps)))
+        .filter_map(|queuing| stamps(consent, &queuing).map(|stamps| (queuing, stamps)))
         .collect();
     if queued.is_empty() {
         return Ok(());
     }
     let queued_at = now_ms();
     record_owner(conn, conversation_id, &identity, queued_at)?;
-    if queued.iter().any(|(entity, ..)| *entity == Entity::Conversation) {
+    if queued.iter().any(|(queuing, _)| queuing.entity == Entity::Conversation) {
         advance(conn, conversation_id)?;
     }
-    for (entity, entity_id, stamps) in queued {
+    for (Queuing { entity, id: entity_id, .. }, stamps) in queued {
         conn.execute(
             "INSERT INTO sync_outbox (id, telemetry_installation_id, entity_type, entity_id, op, \
              metrics_gen_at_enqueue, history_gen_at_enqueue, queued_at) \
@@ -817,6 +872,66 @@ mod tests {
         assert!(
             ended > asked,
             "a reply that ends queues its Conversation, and the service keeps only what is              strictly newer than what it holds: {ended} is not newer than {asked}"
+        );
+    }
+
+    #[test]
+    fn only_the_last_queued_upsert_of_a_conversation_is_sent() {
+        let (_dir, project) = temp_project_sharing(Arc::new(Mutex::new(sharing(new_id()))));
+        let conversation = create(&project).unwrap().id;
+        rename(&project, conversation, "Late blight in the highlands").unwrap();
+
+        let now = Generations { metrics: 0, history: 0 };
+        let queue = next_batch(&project.lock().conn, now).unwrap();
+
+        let queued: Vec<Uuid> = pending(&project.lock().conn)
+            .unwrap()
+            .iter()
+            .map(|operation| operation.operation_id)
+            .collect();
+        assert_eq!(queued.len(), 2, "creating and renaming each queued one upsert: {queued:?}");
+        let sending: Vec<Uuid> =
+            queue.send.iter().map(|sending| sending.operation.operation_id).collect();
+        assert_eq!(
+            sending,
+            vec![queued[1]],
+            "both would read the same sync_rev at send time, and the service keeps the first \
+             and skips the second as stale -- losing the rename"
+        );
+        assert_eq!(queue.discard, vec![queued[0]]);
+    }
+
+    #[test]
+    fn a_message_pulled_in_for_a_later_reply_never_carries_its_text_again() {
+        let consent = Arc::new(Mutex::new(sharing(new_id())));
+        let (_dir, project) = temp_project_sharing(Arc::clone(&consent));
+        let conversation = create(&project).unwrap().id;
+        let question = send_message(&project, conversation, text("why"), new_id()).unwrap();
+        let reply = start_reply(&project, conversation, question.id, echo()).unwrap();
+        // The question's text was queued and sent; sharing history is then turned off and on,
+        // which is exactly what advances the generation.
+        project.lock().conn.execute("DELETE FROM sync_outbox", []).unwrap();
+        consent.lock().unwrap().history_generation = 1;
+
+        complete_reply(&project, reply).unwrap();
+
+        let queued = pending(&project.lock().conn).unwrap();
+        let of = |id: Uuid| {
+            queued
+                .iter()
+                .find(|operation| operation.entity == Entity::Message && operation.entity_id == id)
+                .unwrap_or_else(|| panic!("{id} is not queued: {queued:?}"))
+        };
+        let now = Generations { metrics: 0, history: 1 };
+        assert_eq!(
+            eligibility(of(question.id), now),
+            Eligibility::Send { content: false },
+            "the question goes only as the row the reply's reply_to needs, never as its text"
+        );
+        assert_eq!(
+            eligibility(of(reply), now),
+            Eligibility::Send { content: true },
+            "the reply itself is shared as the user asked"
         );
     }
 

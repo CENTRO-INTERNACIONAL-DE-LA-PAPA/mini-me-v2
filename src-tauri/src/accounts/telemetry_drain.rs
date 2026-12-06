@@ -11,7 +11,7 @@ use time::OffsetDateTime;
 use time::format_description::well_known::Rfc3339;
 use uuid::Uuid;
 
-use crate::accounts::telemetry_sync::Service;
+use crate::accounts::telemetry_sync::{RevokedBy, Service};
 use crate::conversations::outbox::{self, Entity, Generations, Sending};
 use crate::error::AppResult;
 use crate::projects::store::parse_id;
@@ -19,6 +19,12 @@ use crate::projects::store::parse_id;
 /// How many operations one request carries. The service refuses an array over 500 entries and a
 /// body over a mebibyte; a batch this size stays well inside both with room for long messages.
 const BATCH: usize = 100;
+
+/// How many bytes of entries one request carries. Counting entries alone bounds nothing: the
+/// service rejects a body over a mebibyte before it parses it, and one very long message would
+/// then be resent for ever, holding up everything queued behind it. The budget leaves room for
+/// the array names and the separators wrapped around the entries counted here.
+const BATCH_BYTES: usize = 900 * 1024;
 
 /// Who is sending, and to where.
 pub struct Sender<'a> {
@@ -38,11 +44,25 @@ pub struct Batch {
     /// that can never be proven again.
     settled: Vec<Uuid>,
     ready: Vec<Ready>,
+    /// What `ready` serializes to, kept as entries are taken rather than measured again.
+    bytes: usize,
 }
 
 impl Batch {
     pub fn is_empty(&self) -> bool {
         self.settled.is_empty() && self.ready.is_empty()
+    }
+
+    /// Whether another operation would take the request past what the service accepts. An empty
+    /// batch is never full: one entry over the budget on its own still has to be offered, or it
+    /// would sit at the head of the queue for ever and nothing behind it would ever drain.
+    fn full(&self) -> bool {
+        !self.ready.is_empty() && (self.ready.len() >= BATCH || self.bytes >= BATCH_BYTES)
+    }
+
+    fn take(&mut self, entry: Ready) {
+        self.bytes += entry.entry.to_string().len();
+        self.ready.push(entry);
     }
 }
 
@@ -51,6 +71,9 @@ impl Batch {
 pub struct Drained {
     pub settled: Vec<Uuid>,
     pub retry_after: Option<Duration>,
+    /// Set when the service refused the identity itself rather than the batch: nothing else it
+    /// holds is worth offering, and who revoked it decides whether sharing can ever resume.
+    pub revoked: Option<RevokedBy>,
 }
 
 /// What a Project's queue owes. `now` is read fresh from `Settings` as the batch is built, never
@@ -63,17 +86,17 @@ pub fn batch(
 ) -> AppResult<Batch> {
     let queue = outbox::next_batch(conn, now)?;
     let identity = identity.to_string();
-    let mut batch = Batch { settled: queue.discard, ready: Vec::new() };
+    let mut batch = Batch { settled: queue.discard, ..Batch::default() };
     for sending in queue.send {
         if sending.operation.telemetry_installation_id != identity {
             batch.settled.push(sending.operation.operation_id);
             continue;
         }
-        if batch.ready.len() == BATCH {
+        if batch.full() {
             break;
         }
         match resolve(conn, project_id, &sending)? {
-            Resolved::Ready(entry) => batch.ready.push(entry),
+            Resolved::Ready(entry) => batch.take(entry),
             // The row it pointed at is gone, so there is nothing left to send for it.
             Resolved::Gone => batch.settled.push(sending.operation.operation_id),
             Resolved::NotYet => {}
@@ -99,8 +122,8 @@ pub fn owed_batch(conn: &Connection, identity: Uuid) -> AppResult<Batch> {
         let operation_id = parse_id(&operation_id, "queued operation")?;
         if owner != identity {
             batch.settled.push(operation_id);
-        } else if batch.ready.len() < BATCH {
-            batch.ready.push(Ready {
+        } else if !batch.full() {
+            batch.take(Ready {
                 operation_id,
                 array: "deletes",
                 entry: json!({
@@ -118,7 +141,7 @@ pub fn send(sender: &Sender, batch: Batch) -> Drained {
     let delivered = deliver(sender, &batch.ready);
     let mut settled = batch.settled;
     settled.extend(delivered.settled);
-    Drained { settled, retry_after: delivered.retry_after }
+    Drained { settled, retry_after: delivered.retry_after, revoked: delivered.revoked }
 }
 
 /// Removes from a Project's queue everything the pass settled.
@@ -408,6 +431,7 @@ fn moment(at: i64) -> AppResult<String> {
 struct Delivered {
     settled: Vec<Uuid>,
     retry_after: Option<Duration>,
+    revoked: Option<RevokedBy>,
 }
 
 /// Sends `ready`. A batch the service refuses as malformed is retried an operation at a time, so
@@ -417,9 +441,10 @@ fn deliver(sender: &Sender, ready: &[Ready]) -> Delivered {
         return Delivered::default();
     }
     match post(sender, ready) {
-        Sent::Acknowledged(settled) => Delivered { settled, retry_after: None },
-        Sent::Malformed => isolate(sender, ready),
-        Sent::Later(retry_after) => Delivered { settled: Vec::new(), retry_after },
+        Sent::Acknowledged(settled) => Delivered { settled, ..Delivered::default() },
+        Sent::Refused => isolate(sender, ready),
+        Sent::Revoked(by) => Delivered { revoked: Some(by), ..Delivered::default() },
+        Sent::Later(retry_after) => Delivered { retry_after, ..Delivered::default() },
     }
 }
 
@@ -430,17 +455,22 @@ fn isolate(sender: &Sender, ready: &[Ready]) -> Delivered {
             Sent::Acknowledged(acknowledged) => settled.extend(acknowledged),
             // Nothing about the service will make these bytes acceptable later, so it is dropped
             // and recorded rather than retried for ever ahead of everything behind it.
-            Sent::Malformed => {
+            Sent::Refused => {
                 eprintln!(
                     "usage data: the service refuses operation {} ({}); it is dropped unsent",
                     one.operation_id, one.array
                 );
                 settled.push(one.operation_id);
             }
-            Sent::Later(retry_after) => return Delivered { settled, retry_after },
+            Sent::Revoked(by) => {
+                return Delivered { settled, revoked: Some(by), retry_after: None };
+            }
+            Sent::Later(retry_after) => {
+                return Delivered { settled, retry_after, revoked: None };
+            }
         }
     }
-    Delivered { settled, retry_after: None }
+    Delivered { settled, ..Delivered::default() }
 }
 
 /// What came back from one request.
@@ -448,8 +478,10 @@ enum Sent {
     /// The operations to remove locally: the service either applied them or safely skipped them,
     /// which is the same thing to the queue.
     Acknowledged(Vec<Uuid>),
-    /// The batch is wrong in a way no retry of the same bytes can fix.
-    Malformed,
+    /// The batch is wrong, or too big, in a way no retry of the same bytes can fix.
+    Refused,
+    /// The service holds this identity as revoked, so every request under it is refused.
+    Revoked(RevokedBy),
     /// Unreachable, too slow, refused for now, or answering something this version does not
     /// understand: everything stays queued for the next drain.
     Later(Option<Duration>),
@@ -461,12 +493,27 @@ fn post(sender: &Sender, ready: &[Ready]) -> Sent {
     };
     match answer.status {
         200 => Sent::Acknowledged(acknowledged(&answer.body)),
-        422 => Sent::Malformed,
+        // Both are permanent for these exact bytes: a malformed batch, and one the service
+        // rejects unread for its size. Retrying either unchanged can only fail the same way.
+        413 | 422 => Sent::Refused,
+        401 => revoked(&answer.body).map_or(Sent::Later(None), Sent::Revoked),
         429 => Sent::Later(answer.retry_after),
         status => {
             eprintln!("usage data: the service answered {status}; nothing was dequeued");
             Sent::Later(None)
         }
+    }
+}
+
+/// Who revoked the identity, when a refusal says the identity is what was refused. A `401` that
+/// names no revocation is a credential the service does not accept, which a retry may yet fix.
+fn revoked(body: &Value) -> Option<RevokedBy> {
+    if body["error"].as_str() != Some("revoked") {
+        return None;
+    }
+    match body["reason"].as_str() {
+        Some("admin") => Some(RevokedBy::Administrator),
+        _ => Some(RevokedBy::Itself),
     }
 }
 
@@ -515,6 +562,8 @@ mod tests {
     struct FakeIngest {
         reachable: Mutex<bool>,
         malformed: Mutex<Vec<Uuid>>,
+        /// Operations whose request the service rejects for its size, before reading it.
+        oversized: Mutex<Vec<Uuid>>,
         /// One entry per request, holding the operation ids that request carried.
         requests: Mutex<Vec<Vec<Uuid>>>,
     }
@@ -524,6 +573,7 @@ mod tests {
             Self {
                 reachable: Mutex::new(true),
                 malformed: Mutex::new(Vec::new()),
+                oversized: Mutex::new(Vec::new()),
                 requests: Mutex::new(Vec::new()),
             }
         }
@@ -551,6 +601,9 @@ mod tests {
             if carried.iter().any(|id| self.malformed.lock().unwrap().contains(id)) {
                 let body = json!({ "error": "invalid_batch" });
                 return Ok(Answer { status: 422, body, retry_after: None });
+            }
+            if carried.iter().any(|id| self.oversized.lock().unwrap().contains(id)) {
+                return Ok(Answer { status: 413, body: Value::Null, retry_after: None });
             }
             Ok(Answer {
                 status: 200,
@@ -618,21 +671,30 @@ mod tests {
         operations
     }
 
+    /// What a batch would actually send, which is fewer operations than the queue holds: an
+    /// upsert a later one supersedes is settled without being sent at all.
+    fn carried(batch: &Batch) -> Vec<Uuid> {
+        sorted(&batch.ready.iter().map(|one| one.operation_id).collect::<Vec<_>>())
+    }
+
     #[test]
     fn a_pass_the_service_never_answers_leaves_everything_queued_for_the_next() {
         let (_dir, project, identity, now) = queued();
-        let owed = still_queued(&project);
-        assert!(owed.len() > 1, "{owed:?}");
         let service = FakeIngest::new();
         *service.reachable.lock().unwrap() = false;
         let sender = Sender { service: &service, token: "held" };
 
         let unreached = batch(&project.lock().conn, project.id, identity, now).unwrap();
+        let owed = carried(&unreached);
+        assert!(owed.len() > 1, "{owed:?}");
         let drained = send(&sender, unreached);
         settle(&project.lock().conn, &drained).unwrap();
 
-        assert!(drained.settled.is_empty(), "nothing is dequeued without an acknowledgement");
-        assert_eq!(still_queued(&project), owed);
+        assert_eq!(
+            sorted(&still_queued(&project)),
+            owed,
+            "nothing with anything to send is dequeued without an acknowledgement"
+        );
 
         *service.reachable.lock().unwrap() = true;
         let retried = batch(&project.lock().conn, project.id, identity, now).unwrap();
@@ -642,19 +704,19 @@ mod tests {
         assert!(still_queued(&project).is_empty(), "the later attempt drained the whole queue");
         let requests = service.requests();
         assert_eq!(requests.len(), 1, "one request, carrying what was queued");
-        assert_eq!(sorted(&requests[0]), sorted(&owed));
+        assert_eq!(sorted(&requests[0]), owed);
     }
 
     #[test]
     fn one_operation_the_service_will_never_take_does_not_hold_back_the_rest() {
         let (_dir, project, identity, now) = queued();
-        let owed = still_queued(&project);
-        let refused = owed[1];
         let service = FakeIngest::new();
-        service.malformed.lock().unwrap().push(refused);
         let sender = Sender { service: &service, token: "held" };
 
         let whole = batch(&project.lock().conn, project.id, identity, now).unwrap();
+        let owed = carried(&whole);
+        let refused = owed[1];
+        service.malformed.lock().unwrap().push(refused);
         let drained = send(&sender, whole);
         settle(&project.lock().conn, &drained).unwrap();
 
@@ -663,13 +725,32 @@ mod tests {
             "the malformed operation is dropped rather than left to block the queue"
         );
         let requests = service.requests();
-        assert_eq!(sorted(&requests[0]), sorted(&owed), "the whole batch first");
+        assert_eq!(sorted(&requests[0]), owed, "the whole batch first");
         assert_eq!(
             requests[1..].iter().map(Vec::len).collect::<Vec<_>>(),
             vec![1; owed.len()],
             "then one operation at a time, to find which of them is at fault"
         );
         assert_eq!(requests.iter().filter(|carried| **carried == vec![refused]).count(), 1);
+    }
+
+    #[test]
+    fn one_operation_too_large_for_the_service_does_not_block_the_queue_for_ever() {
+        let (_dir, project, identity, now) = queued();
+        let service = FakeIngest::new();
+        let sender = Sender { service: &service, token: "held" };
+
+        let whole = batch(&project.lock().conn, project.id, identity, now).unwrap();
+        let owed = carried(&whole);
+        service.oversized.lock().unwrap().push(owed[1]);
+        let drained = send(&sender, whole);
+        settle(&project.lock().conn, &drained).unwrap();
+
+        assert!(
+            still_queued(&project).is_empty(),
+            "a body the service refuses unread is refused the same way every time, so the one \
+             operation at fault is dropped rather than resent ahead of everything behind it"
+        );
     }
 
     #[test]

@@ -42,6 +42,10 @@ pub struct Answer {
     pub retry_after: Option<Duration>,
 }
 
+/// The addresses that never leave the machine, which is what makes plain HTTP acceptable for a
+/// service a developer runs beside the app.
+const LOOPBACK: [&str; 3] = ["localhost", "127.0.0.1", "[::1]"];
+
 /// The service over HTTPS, at the address the environment names.
 pub struct Http {
     base: String,
@@ -95,6 +99,8 @@ pub enum RevokedBy {
 pub enum SyncError {
     /// No service address is configured, so nothing is sent at all.
     NotConfigured,
+    /// The configured address is not encrypted, so nothing is sent to it either.
+    Insecure,
     /// The keychain could not be used this time; whatever it holds may well still be there.
     Keychain,
     /// The service could not be reached, did not answer in time, or asked for a slower pace.
@@ -130,28 +136,44 @@ pub fn next_step(error: &SyncError, admin_revoked: bool) -> NextStep {
         _ if admin_revoked => NextStep::Stop,
         SyncError::CredentialLost | SyncError::AlreadyEnrolled => NextStep::EnrollAfresh,
         SyncError::Keychain | SyncError::Unreachable => NextStep::Wait,
-        SyncError::NotConfigured | SyncError::Revoked(_) | SyncError::Unexpected => NextStep::Stop,
+        SyncError::NotConfigured
+        | SyncError::Insecure
+        | SyncError::Revoked(_)
+        | SyncError::Unexpected => NextStep::Stop,
     }
 }
 
-/// The identity this installation shares under, enrolling one if it has none yet. `current` is
-/// what `Settings` holds; a different identity comes back only when the one it named can never
-/// be used again, and that one's data is then left behind rather than claimed.
+/// One registration attempt: the identity it used, and whether the service confirmed it.
+///
+/// The identity comes back whether or not the attempt was confirmed, and the caller is expected
+/// to keep an unconfirmed one: `/v1/enroll` is idempotent for the credential already in the
+/// keychain, so the same identity can be registered again until an answer arrives. Minting
+/// another one instead would strand whatever the first request did reach the service with.
+pub struct Attempt {
+    pub installation_id: Uuid,
+    pub confirmed: Result<(), SyncError>,
+}
+
+/// Registers the identity this installation shares under. `pending` is an identity minted for an
+/// earlier attempt that was never confirmed, to be registered again; a different identity comes
+/// back only when the credential `pending` was minted with can never be used again, and that
+/// one's data is then left behind rather than claimed.
 ///
 /// Nothing at all is enrolled while `admin_revoked` stands, however the consent toggles move.
 pub fn ensure_identity(
     service: &dyn Service,
-    current: Option<Uuid>,
+    pending: Option<Uuid>,
     channel: &str,
     admin_revoked: bool,
-) -> Result<Uuid, SyncError> {
+) -> Result<Attempt, SyncError> {
     if admin_revoked {
         return Err(SyncError::Revoked(RevokedBy::Administrator));
     }
-    let installation_id = match current {
-        // A known identity needs the credential that proves it. Nothing in the keychain means
-        // it can never be proven again, so it is left behind -- with everything already synced
-        // under it -- rather than patched up with a token the service never issued it.
+    let installation_id = match pending {
+        // Registering it again needs the credential it was registered with. Nothing in the
+        // keychain means that one can never be proven again, so it is left behind -- with
+        // anything already synced under it -- rather than patched up with a token the service
+        // never issued it.
         Some(id) => match held_credential() {
             Ok(_) => id,
             Err(SyncError::CredentialLost) => fresh_start()?,
@@ -160,14 +182,14 @@ pub fn ensure_identity(
         None => fresh_start()?,
     };
     let Err(error) = enroll(service, installation_id, channel) else {
-        return Ok(installation_id);
+        return Ok(Attempt { installation_id, confirmed: Ok(()) });
     };
     if next_step(&error, admin_revoked) != NextStep::EnrollAfresh {
-        return Err(error);
+        return Ok(Attempt { installation_id, confirmed: Err(error) });
     }
-    let fresh = fresh_start()?;
-    enroll(service, fresh, channel)?;
-    Ok(fresh)
+    let installation_id = fresh_start()?;
+    let confirmed = enroll(service, installation_id, channel);
+    Ok(Attempt { installation_id, confirmed })
 }
 
 /// The two consent tiers as the user has them set, which the service stores and enforces for
@@ -192,22 +214,36 @@ struct Standing {
 /// `expected_rev` makes the update a compare-and-swap. A refusal carries the state that stands:
 /// when that is already what was asked for there is nothing left to do, and otherwise the update
 /// is made once more against the revision the refusal named.
+///
+/// `want` is asked again before that second update, never reused from the first: a refusal means
+/// the revision moved while this call was in flight, which is exactly when the user may have
+/// turned a tier off. Replaying the state the call started with would re-assert sharing the user
+/// has since withdrawn.
 pub fn report_consent(
     service: &dyn Service,
     token: &str,
-    want: Consented,
+    want: &dyn Fn() -> Consented,
     expected_rev: u64,
-) -> Result<u64, SyncError> {
-    match update_consent(service, token, want, expected_rev)? {
-        Ok(rev) => Ok(rev),
-        Err(standing) if (standing.share_metrics, standing.share_history)
-            == (want.share_metrics, want.share_history) =>
-        {
-            Ok(standing.current_rev)
-        }
-        Err(standing) => update_consent(service, token, want, standing.current_rev)?
-            .map_err(|_| SyncError::Unexpected),
+) -> Result<Reported, SyncError> {
+    let asked = want();
+    let standing = match update_consent(service, token, asked, expected_rev)? {
+        Ok(rev) => return Ok(Reported { rev, consent: asked }),
+        Err(standing) => standing,
+    };
+    let now = want();
+    if (standing.share_metrics, standing.share_history) == (now.share_metrics, now.share_history) {
+        return Ok(Reported { rev: standing.current_rev, consent: now });
     }
+    let rev = update_consent(service, token, now, standing.current_rev)?
+        .map_err(|_| SyncError::Unexpected)?;
+    Ok(Reported { rev, consent: now })
+}
+
+/// The revision the service holds afterward, and the consent that produced it -- which the
+/// caller compares against what `Settings` says now before recording the service as up to date.
+pub struct Reported {
+    pub rev: u64,
+    pub consent: Consented,
 }
 
 /// `Ok(rev)` when the update applied, `Err(standing)` when the revision it named was stale.
@@ -323,9 +359,41 @@ fn token_hash(token: &str) -> String {
 
 fn service_url() -> Result<String, SyncError> {
     match std::env::var(SERVICE_URL) {
-        Ok(url) if !url.trim().is_empty() => Ok(url.trim().trim_end_matches('/').to_string()),
-        _ => Err(SyncError::NotConfigured),
+        Ok(url) => checked_url(&url),
+        Err(_) => Err(SyncError::NotConfigured),
     }
+}
+
+/// The address to send to, refused unless it is encrypted. The bearer token travels in every
+/// authenticated request and message text travels in the ingest body, so an `http://` address
+/// would hand both to anything on the path. Loopback is the one exception: it reaches no network
+/// at all, and refusing it would leave no way to run the service beside the app while building it.
+fn checked_url(configured: &str) -> Result<String, SyncError> {
+    let url = configured.trim().trim_end_matches('/');
+    if url.is_empty() {
+        return Err(SyncError::NotConfigured);
+    }
+    if url.starts_with("https://") || loopback(url) {
+        return Ok(url.to_string());
+    }
+    Err(SyncError::Insecure)
+}
+
+/// Whether `url` is plain HTTP to this machine and nowhere else. The host is taken apart by hand
+/// rather than matched as a prefix: `http://localhost.example.com` is somebody else's server.
+fn loopback(url: &str) -> bool {
+    let Some(authority) = url.strip_prefix("http://") else {
+        return false;
+    };
+    let authority = authority.split(['/', '?', '#']).next().unwrap_or(authority);
+    let host = authority.rsplit_once('@').map_or(authority, |(_, host)| host);
+    let host = match host.rsplit_once(':') {
+        Some((before, port)) if !port.is_empty() && port.bytes().all(|b| b.is_ascii_digit()) => {
+            before
+        }
+        _ => host,
+    };
+    LOOPBACK.contains(&host)
 }
 
 #[cfg(test)]
@@ -385,17 +453,23 @@ mod tests {
         }
     }
 
+    /// What `Settings` says, as the consent call reads it: a closure, so a test can change it
+    /// between the first request and the retry the way a second toggle would.
+    fn fixed(want: Consented) -> impl Fn() -> Consented {
+        move || want
+    }
+
     #[test]
     fn the_service_is_told_what_was_consented_to_however_stale_the_revision() {
         // A freshly enrolled identity shares nothing until it is told otherwise.
         let service = FakeConsent::holding(false, false, 0);
         let metrics_only = Consented { share_metrics: true, share_history: false };
-        assert_eq!(report_consent(&service, "held", metrics_only, 0).unwrap(), 1);
+        assert_eq!(report_consent(&service, "held", &fixed(metrics_only), 0).unwrap().rev, 1);
         assert_eq!(service.consent(), metrics_only);
         assert_eq!(service.requests(), 1);
 
         let both = Consented { share_metrics: true, share_history: true };
-        assert_eq!(report_consent(&service, "held", both, 1).unwrap(), 2);
+        assert_eq!(report_consent(&service, "held", &fixed(both), 1).unwrap().rev, 2);
         assert_eq!(service.consent(), both);
         service.requests();
 
@@ -403,7 +477,7 @@ mod tests {
         *service.stored.lock().unwrap() = (both, 5);
         let history_only = Consented { share_metrics: false, share_history: true };
         assert_eq!(
-            report_consent(&service, "held", history_only, 2).unwrap(),
+            report_consent(&service, "held", &fixed(history_only), 2).unwrap().rev,
             6,
             "the refusal carried the revision that stands, and the update was made again on it"
         );
@@ -412,8 +486,43 @@ mod tests {
 
         // A refusal whose state is already the one asked for leaves nothing to do.
         *service.stored.lock().unwrap() = (history_only, 9);
-        assert_eq!(report_consent(&service, "held", history_only, 6).unwrap(), 9);
+        assert_eq!(report_consent(&service, "held", &fixed(history_only), 6).unwrap().rev, 9);
         assert_eq!(service.requests(), 1, "nothing is sent twice to say what already stands");
+    }
+
+    #[test]
+    fn a_retried_consent_update_says_what_stands_now_not_what_it_set_out_to_say() {
+        // Sharing everything, and a call that sets out to say so.
+        let service = FakeConsent::holding(true, true, 3);
+        let both = Consented { share_metrics: true, share_history: true };
+        let metrics_only = Consented { share_metrics: true, share_history: false };
+
+        // History is turned off while that call is in flight, which is also what moved the
+        // revision out from under it: its retry must not re-assert the sharing just withdrawn.
+        let withdrawn = Mutex::new(false);
+        let want = || {
+            if std::mem::replace(&mut *withdrawn.lock().unwrap(), true) { metrics_only } else { both }
+        };
+        let reported = report_consent(&service, "held", &want, 2).unwrap();
+
+        assert_eq!(service.consent(), metrics_only, "history stayed off");
+        assert_eq!(reported.consent, metrics_only);
+        assert_eq!(reported.rev, 4);
+    }
+
+    #[test]
+    fn nothing_is_sent_to_an_address_that_would_carry_it_in_the_clear() {
+        assert_eq!(checked_url("https://usage.example.org/").unwrap(), "https://usage.example.org");
+        assert!(matches!(checked_url("http://usage.example.org"), Err(SyncError::Insecure)));
+        assert!(matches!(checked_url(""), Err(SyncError::NotConfigured)));
+
+        // Loopback never reaches a network, so the service can be run beside the app in the open.
+        assert_eq!(checked_url("http://localhost:8787").unwrap(), "http://localhost:8787");
+        assert!(checked_url("http://127.0.0.1:8787").is_ok());
+        assert!(checked_url("http://[::1]:8787").is_ok());
+        // A host that only begins like loopback is somebody else's server.
+        assert!(matches!(checked_url("http://localhost.example.org"), Err(SyncError::Insecure)));
+        assert!(matches!(checked_url("http://localhost@example.org"), Err(SyncError::Insecure)));
     }
 
     /// Answers nothing: the cases it is used for are settled before any request is made.
@@ -446,9 +555,9 @@ mod tests {
         // otherwise would, so turning a toggle off and back on cannot work around it.
         assert_eq!(next_step(&lost, true), NextStep::Stop);
         assert_eq!(next_step(&SyncError::AlreadyEnrolled, true), NextStep::Stop);
-        let refused = ensure_identity(&Unreached, None, "dev", true);
+        let refused = ensure_identity(&Unreached, None, "dev", true).err();
         assert!(
-            matches!(refused, Err(SyncError::Revoked(RevokedBy::Administrator))),
+            matches!(refused, Some(SyncError::Revoked(RevokedBy::Administrator))),
             "{refused:?}"
         );
     }
