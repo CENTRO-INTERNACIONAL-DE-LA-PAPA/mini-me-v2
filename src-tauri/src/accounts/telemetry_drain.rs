@@ -205,16 +205,11 @@ pub fn rebuild(
     carries: Carries,
 ) -> Rebuilt {
     // Nothing is removed on the strength of a read that did not come back.
-    let Ok(queue) = outbox::next_batch(conn, now) else {
-        return Rebuilt::Leave;
-    };
-    if queue.discard.contains(&operation_id) {
-        return Rebuilt::Settle;
-    }
-    let Some(sending) =
-        queue.send.into_iter().find(|sending| sending.operation.operation_id == operation_id)
-    else {
-        return Rebuilt::Leave;
+    let sending = match outbox::one(conn, operation_id, now) {
+        Ok(outbox::Alone::Send(sending)) => sending,
+        Ok(outbox::Alone::Discard) => return Rebuilt::Settle,
+        Ok(outbox::Alone::Gone) => return Rebuilt::Leave,
+        Err(_) => return Rebuilt::Leave,
     };
     if sending.operation.telemetry_installation_id != identity.to_string() {
         return Rebuilt::Settle;

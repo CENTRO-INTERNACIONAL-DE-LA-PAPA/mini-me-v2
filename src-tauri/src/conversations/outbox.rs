@@ -127,13 +127,47 @@ pub struct NextBatch {
 /// was turned off.
 pub fn next_batch(conn: &Connection, now: Generations) -> AppResult<NextBatch> {
     let mut batch = NextBatch::default();
-    for operation in coalesce_conversations(conn, pending(conn)?)? {
+    for operation in coalesce_conversations(conn, pending(conn)?, None)? {
         match eligibility(&operation, now) {
             Eligibility::Send { content } => batch.send.push(Sending { operation, content }),
             Eligibility::Discard => batch.discard.push(operation.operation_id),
         }
     }
     Ok(batch)
+}
+
+/// What one queued operation turned out to be, read again on its own.
+pub enum Alone {
+    Send(Sending),
+    /// No tier still authorizes it.
+    Discard,
+    /// It is no longer queued: an earlier retry in this same pass settled it.
+    Gone,
+}
+
+/// One queued operation, with its own conversation's later upserts merged into it and no other
+/// conversation touched.
+///
+/// A refused batch is offered again an operation at a time, so only this one is about to be sent.
+/// Coalescing the rest here would delete a rename belonging to a conversation whose own request
+/// is already in flight, and that request's acknowledgement would then settle it on the title it
+/// was built with -- leaving the service the older title and the rename nowhere.
+pub fn one(conn: &Connection, operation_id: Uuid, now: Generations) -> AppResult<Alone> {
+    let queued = pending(conn)?;
+    let Some(found) = queued.iter().find(|queued| queued.operation_id == operation_id) else {
+        return Ok(Alone::Gone);
+    };
+    let only =
+        (!found.delete && found.entity == Entity::Conversation).then_some(found.entity_id);
+    let merged = coalesce_conversations(conn, queued, only)?;
+    let Some(operation) = merged.into_iter().find(|queued| queued.operation_id == operation_id)
+    else {
+        return Ok(Alone::Gone);
+    };
+    Ok(match eligibility(&operation, now) {
+        Eligibility::Send { content } => Alone::Send(Sending { operation, content }),
+        Eligibility::Discard => Alone::Discard,
+    })
 }
 
 /// Leaves one queued upsert of each conversation -- the earliest, stamped with every
@@ -151,13 +185,20 @@ pub fn next_batch(conn: &Connection, now: Generations) -> AppResult<NextBatch> {
 /// fills, times out or is refused before this operation is sent must still find the rename's
 /// authorization on the one row that outlives it. Merging takes the later stamp of each tier,
 /// which is the only one that can still equal that tier's current generation.
-fn coalesce_conversations(conn: &Connection, queued: Vec<Queued>) -> AppResult<Vec<Queued>> {
+fn coalesce_conversations(
+    conn: &Connection,
+    queued: Vec<Queued>,
+    only: Option<Uuid>,
+) -> AppResult<Vec<Queued>> {
     let mut kept: HashMap<Uuid, usize> = HashMap::new();
     let mut merged: Vec<Queued> = Vec::with_capacity(queued.len());
     let mut merged_into: HashSet<usize> = HashSet::new();
     let mut superseded: Vec<Uuid> = Vec::new();
     for operation in queued {
-        if operation.delete || operation.entity != Entity::Conversation {
+        if operation.delete
+            || operation.entity != Entity::Conversation
+            || only.is_some_and(|conversation| conversation != operation.entity_id)
+        {
             merged.push(operation);
             continue;
         }
@@ -965,6 +1006,49 @@ mod tests {
             .collect();
         assert_eq!(upserts.len(), 1, "{:?}", left.send);
         assert!(upserts[0].content, "the rename's authorization was not written down");
+    }
+
+    #[test]
+    fn reading_one_operation_again_leaves_another_conversations_queue_alone() {
+        let identity = new_id();
+        let consent = Arc::new(Mutex::new(Consent {
+            share_metrics: true,
+            share_history: true,
+            telemetry_installation_id: Some(identity),
+            ..Consent::default()
+        }));
+        let (_dir, project) = temp_project_sharing(Arc::clone(&consent));
+        let renamed = create(&project).unwrap().id;
+        let other = create(&project).unwrap().id;
+        // Queued after `other`'s own upsert, as a rename arriving while that upsert's request is
+        // already in flight would be.
+        rename(&project, renamed, "Late blight in the highlands").unwrap();
+
+        let now = Generations { metrics: 0, history: 0 };
+        let upsert_of = |conversation: Uuid| -> Vec<Uuid> {
+            pending(&project.lock().conn)
+                .unwrap()
+                .into_iter()
+                .filter(|queued| {
+                    queued.entity == Entity::Conversation && queued.entity_id == conversation
+                })
+                .map(|queued| queued.operation_id)
+                .collect()
+        };
+        let before = upsert_of(renamed);
+        assert_eq!(before.len(), 2, "the conversation's own upsert and its rename: {before:?}");
+
+        let retried = upsert_of(other)[0];
+        let alone = one(&project.lock().conn, retried, now).unwrap();
+        assert!(matches!(alone, Alone::Send(_)), "the operation being retried is still sendable");
+
+        assert_eq!(
+            upsert_of(renamed),
+            before,
+            "retrying one operation merged and removed another conversation's rename, whose own \
+             request was already built: its acknowledgement would settle it on the earlier title \
+             and the rename would be nowhere"
+        );
     }
 
     #[test]
