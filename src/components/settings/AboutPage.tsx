@@ -33,6 +33,10 @@ const TROUBLE: Record<string, string | undefined> = {
     "The address Mini-Me was given for CIP is not encrypted, so nothing is sent to it.",
   unconfigured: "This build of Mini-Me has nowhere to share to, so nothing is sent.",
   offline: "CIP could not be reached. Mini-Me keeps trying; nothing is sent until it registers.",
+  unwritable:
+    "Mini-Me could not save what it needs to register. Nothing is shared until its settings can be written.",
+  unanswerable:
+    "CIP answered in a way this version of Mini-Me does not understand. Nothing is shared; a newer version may be needed.",
 };
 
 export function AboutPage({
@@ -106,10 +110,10 @@ function UsageSharingRows() {
     ? "Sharing is unavailable for this installation. Turning either switch on shares nothing."
     : !sharingSomething
       ? "Nothing is shared."
-      : sharing.identity
-        ? "Shared anonymously, under an identity of its own that is not your account."
-        : (TROUBLE[sharing.trouble ?? "none"] ??
-          "Waiting to register with CIP; nothing is sent until it has.");
+      : (TROUBLE[sharing.trouble ?? "none"] ??
+        (sharing.identity
+          ? "Shared anonymously, under an identity of its own that is not your account."
+          : "Waiting to register with CIP; nothing is sent until it has."));
 
   return (
     <>

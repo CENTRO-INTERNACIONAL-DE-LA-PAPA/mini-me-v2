@@ -225,13 +225,11 @@ impl AppState {
             return None;
         }
         let Some(identity) = settings.telemetry_installation_id else {
-            // A registration written down before its answer arrived, and then a stop: the toggle
-            // is still on and the identity still recorded, but nothing drains under one that was
-            // never confirmed. Finishing it here is what the user would otherwise have to reach
-            // for a toggle to do.
-            if settings.telemetry_enrolling.is_some()
-                && (settings.share_usage_metrics || settings.share_conversation_history)
-            {
+            // Sharing is on and nothing has registered: a registration written down before its
+            // answer arrived, or one that never got that far. Either way this is what tries
+            // again, so the user does not have to reach for a toggle, and what keeps `trouble`
+            // saying why -- it is remembered in memory only, so a restart starts from nothing.
+            if settings.share_usage_metrics || settings.share_conversation_history {
                 let _ = self.enroll(None);
             }
             return None;
@@ -466,8 +464,11 @@ impl AppState {
             share_conversation_history: settings.share_conversation_history,
             unavailable: settings.telemetry_admin_revoked,
             identity: settings.telemetry_installation_id,
-            // An identity that registered has nothing left to explain.
-            trouble: settings.telemetry_installation_id.is_none().then(|| *locked(&self.trouble)).flatten(),
+            // Kept while sharing is on even once an identity exists: a registration that failed
+            // in place of a lost credential leaves one saved that nothing can be sent under.
+            trouble: (settings.share_usage_metrics || settings.share_conversation_history)
+                .then(|| *locked(&self.trouble))
+                .flatten(),
         }
     }
 
@@ -926,6 +927,10 @@ pub enum Trouble {
     Keychain,
     /// The service did not answer. Trying again is all that is needed.
     Offline,
+    /// The identity could not be saved, so no credential was minted for it.
+    Unwritable,
+    /// Something answered, but not in a way this version understands.
+    Unanswerable,
 }
 
 impl Trouble {
@@ -933,8 +938,10 @@ impl Trouble {
         match error {
             SyncError::NotConfigured => Some(Trouble::Unconfigured),
             SyncError::Insecure => Some(Trouble::Insecure),
-            SyncError::Keychain | SyncError::Unrecorded => Some(Trouble::Keychain),
-            SyncError::Unreachable | SyncError::Unexpected => Some(Trouble::Offline),
+            SyncError::Keychain => Some(Trouble::Keychain),
+            SyncError::Unrecorded => Some(Trouble::Unwritable),
+            SyncError::Unreachable => Some(Trouble::Offline),
+            SyncError::Unexpected => Some(Trouble::Unanswerable),
             // Revocation has its own state, and a lost or duplicate credential is answered by
             // registering afresh rather than by telling the user to do something.
             SyncError::CredentialLost | SyncError::Revoked(_) | SyncError::AlreadyEnrolled => None,

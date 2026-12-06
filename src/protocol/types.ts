@@ -516,7 +516,13 @@ export interface HomeSettings {
 
 /** What Settings shows about sharing usage data with CIP. */
 /** What stopped an identity being registered, in terms the person reading Settings can act on. */
-export type Trouble = "unconfigured" | "insecure" | "keychain" | "offline";
+export type Trouble =
+  | "unconfigured"
+  | "insecure"
+  | "keychain"
+  | "offline"
+  | "unwritable"
+  | "unanswerable";
 
 export interface UsageSharing {
   /** Timings, token counts and error codes; never a title or message text. */

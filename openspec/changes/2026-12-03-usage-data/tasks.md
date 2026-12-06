@@ -743,6 +743,12 @@ conversation content.
   child row whose parent is in neither the batch nor the database). The last one matters to §9.5:
   these were `500`s, which the drainer's `422`-isolation path cannot reach, so one malformed row
   would have blocked the queue for good.
+- **About does not hear a change made while it is open.** Why sharing has not started is read
+  when the page mounts and when a toggle answers, so a registration that succeeds — or starts
+  failing — on a drain tick while the page is on screen is not shown until it is reopened. The
+  same gap makes a revocation the drainer learns about invisible until then. Closing it needs a
+  core-to-UI event for settings changes, which does not exist yet; reopening About is correct
+  today, and nothing is wrong once it is reopened.
 - **Settled: metrics may default to on.** CIP's privacy review accepted the default, on the
   grounds that every workshop attendee is told about the sharing and shown how to turn it off if
   they would rather not. The remaining items in the gate below are unaffected.
