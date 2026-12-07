@@ -1,9 +1,10 @@
 import { ComponentCard } from "./ComponentCard";
-import { lazy, Suspense, useMemo, useReducer } from "react";
+import { lazy, Suspense, useMemo, useReducer, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 import type { Renderers, RendererProps } from "./catalogue";
 import { FeatureButton } from "./featuring";
+import { ComponentLogicBand, ComponentLogicToggle } from "./logic";
 import { api } from "../../api";
 import { useHeaderNotice } from "./HeaderNotice";
 import { announceFilesChanged } from "../../hooks/useFilesChanged";
@@ -38,6 +39,7 @@ function ChartView({
   const sample = sampleOf(chart);
   const first = chart.description.colour ?? color ?? "var(--primary)";
   const notice = useHeaderNotice();
+  const [logicOpen, setLogicOpen] = useState(false);
 
   const actions: MenuAction[] = projectId
     ? [
@@ -63,6 +65,11 @@ function ChartView({
       actions={
         <>
           {notice.shown}
+          <ComponentLogicToggle
+            componentId={componentId}
+            open={logicOpen}
+            onToggle={() => setLogicOpen((open) => !open)}
+          />
           <FeatureButton componentId={componentId} />
           {actions.length > 0 && <ItemMenu name={chart.title || "this chart"} actions={actions} />}
         </>
@@ -76,6 +83,7 @@ function ChartView({
         )
       }
     >
+      {logicOpen && <ComponentLogicBand componentId={componentId} />}
       <div className="px-4 pt-3 pb-2">
         <Suspense fallback={<div className="min-h-[300px]" />}>
           <ChartFigure chart={chart} state={state} color={color} />

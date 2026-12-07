@@ -32,8 +32,12 @@ describe("applyEvent with the shared fixture", () => {
     expect(answer.content).toBe("Summarize #field-trial.csv");
     expect(answer.attachments.map((a) => a.name)).toEqual(["summary.md"]);
     expect(answer.components).toEqual([]);
+    expect(answer.logic).toEqual([]);
     expect(interrupted.components).toHaveLength(1);
     expect(interrupted.components[0]).toMatchObject({ kind: "paper-sources", version: 1 });
+    expect(interrupted.logic).toHaveLength(2);
+    expect(interrupted.logic[0]).toMatchObject({ kind: "action", step_index: 0 });
+    expect(interrupted.logic[1]).toMatchObject({ kind: "assumption" });
     expect(followUp.status).toBe("complete");
     expect(stopped.status).toBe("cancelled");
     expect(interrupted.status).toBe("failed");

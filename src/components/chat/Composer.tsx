@@ -1,5 +1,5 @@
 import { Hint } from "../shell/Hint";
-import { Extension } from "@tiptap/core";
+import { Extension, type JSONContent } from "@tiptap/core";
 import Document from "@tiptap/extension-document";
 import HardBreak from "@tiptap/extension-hard-break";
 import Paragraph from "@tiptap/extension-paragraph";
@@ -68,6 +68,9 @@ export function chatColumn(narrow: boolean, part: "composer" | "messages"): stri
 export interface ComposerHandle {
   /** Imports the files of a drop on the window and attaches them to the message. */
   attachDropped: (paths: string[]) => void;
+  /** Replaces the draft with an optional `@Mini-Me` mention and editable text, focusing the
+   * editor while keeping any prior draft on the undo stack. */
+  prefill: (miniMe: MiniMe | undefined, text: string) => void;
 }
 
 /** An entry in the `@` or `#` list. */
@@ -279,6 +282,24 @@ export function Composer({
           .importDropped(projectId, paths)
           .then(attachImported)
           .catch((e) => setError(errorMessage(e)));
+      },
+      prefill(miniMe, text) {
+        if (!editor) return;
+        const body = miniMe ? ` ${text.trimStart()}` : text;
+        const nodes: JSONContent[] = miniMe
+          ? [
+              { type: "reference", attrs: miniMeTarget(miniMe) },
+              { type: "text", text: body },
+            ]
+          : body.length > 0
+            ? [{ type: "text", text: body }]
+            : [];
+        if (nodes.length === 0) {
+          editor.chain().focus().selectAll().deleteSelection().run();
+          return;
+        }
+        // Replacing the selection via `insertContent` keeps any prior draft on TipTap's undo stack.
+        editor.chain().focus().selectAll().insertContent(nodes).run();
       },
     }),
     [editor, projectId],
