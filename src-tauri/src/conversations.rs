@@ -4,6 +4,8 @@
 pub mod components;
 pub mod history;
 
+use std::collections::HashSet;
+
 use rusqlite::{Connection, OptionalExtension, params};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
@@ -14,13 +16,14 @@ use crate::projects::approvals;
 use crate::projects::assets;
 use crate::projects::store::{MessageAt, Project, ProjectState, parse_id};
 use crate::protocol::{
-    AssetRef, Author, AuthorKind, Component, ErrorInfo, EventKind, Message, MessageStatus,
-    TextComponent, TextComponentKind, new_id, now_ms,
+    AssetRef, Author, AuthorKind, Component, ErrorInfo, EventKind, LogicEntry, LogicKind, Message,
+    MessageStatus, TextComponent, TextComponentKind, new_id, now_ms,
 };
 use crate::sidecar::link::{RunFile, RunMiniMe};
 
 pub const DEFAULT_TITLE: &str = "New conversation";
 const MAX_EMOJI_CHARS: usize = 16;
+pub const MAX_LOGIC_CHARS: usize = 2000;
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct ConversationSummary {
@@ -114,6 +117,7 @@ pub fn delete_rows(state: &ProjectState, conversation_id: Uuid) -> AppResult<()>
         format!("DELETE FROM reactions WHERE message_id IN ({messages})"),
         format!("DELETE FROM components WHERE message_id IN ({messages})"),
         format!("DELETE FROM message_steps WHERE message_id IN ({messages})"),
+        format!("DELETE FROM message_logic WHERE message_id IN ({messages})"),
         "DELETE FROM debug_records WHERE conversation_id = ?1".to_string(),
         "DELETE FROM messages WHERE conversation_id = ?1".to_string(),
         "DELETE FROM events WHERE conversation_id = ?1".to_string(),
@@ -397,6 +401,58 @@ pub fn add_core_component(
     let id = component.id;
     state.persist(conversation, EventKind::ComponentAdded { message_id, component })?;
     Ok(id)
+}
+
+/// A logic entry before the core bounds its text, resolves its Step and filters `component_ids`.
+pub struct NewLogicEntry {
+    pub kind: LogicKind,
+    pub text: String,
+    pub correction: Option<String>,
+    pub component_ids: Vec<Uuid>,
+}
+
+/// Appends a logic entry to a streaming reply; ignores blank text and drops foreign component IDs.
+pub fn append_logic(
+    project: &Project,
+    message_id: Uuid,
+    step_id: Option<&str>,
+    entry: NewLogicEntry,
+) -> AppResult<()> {
+    let text: String = entry.text.trim().chars().take(MAX_LOGIC_CHARS).collect();
+    let mut state = project.lock();
+    let conversation = streaming_reply(&state, message_id)?;
+    if text.is_empty() {
+        return Ok(());
+    }
+    // Keep trailing space in `correction` so pre-filling the composer leaves room to type.
+    let correction = entry
+        .correction
+        .filter(|c| !c.trim().is_empty())
+        .map(|c| c.chars().take(MAX_LOGIC_CHARS).collect());
+    let step_index = match step_id.filter(|s| !s.is_empty()) {
+        Some(step_id) => state.latest_step_index(message_id, step_id)?,
+        None => None,
+    };
+    let component_ids = if entry.component_ids.is_empty() {
+        Vec::new()
+    } else {
+        let owned = state.message_component_ids(message_id)?;
+        let mut seen = HashSet::new();
+        entry
+            .component_ids
+            .into_iter()
+            .filter(|id| owned.contains(id) && seen.insert(*id))
+            .collect()
+    };
+    let entry = LogicEntry {
+        kind: entry.kind,
+        text,
+        correction,
+        component_ids,
+        step_index,
+    };
+    state.persist(conversation, EventKind::LogicAdded { message_id, entry })?;
+    Ok(())
 }
 
 /// Stores a Trait's file as a generated Asset and attaches it unless `hidden`; removed if the
@@ -939,6 +995,118 @@ mod tests {
         assert_eq!(message.components[0].kind, "approval");
         let saved = paused_run(&project, paused.message_id, paused.component_id).unwrap();
         assert_eq!(saved, paused);
+    }
+
+    #[test]
+    fn deleting_a_conversation_removes_its_logic_rows() {
+        let (_dir, project) = temp_project();
+        let add_with_logic = |prompt: &str, entry: NewLogicEntry| {
+            let conv = create(&project).unwrap().id;
+            let q = send_message(&project, conv, text(prompt), new_id()).unwrap();
+            let reply = start_reply(&project, conv, q.id, echo()).unwrap();
+            append_logic(&project, reply, None, entry).unwrap();
+            conv
+        };
+        let gone = add_with_logic(
+            "q1",
+            NewLogicEntry {
+                kind: LogicKind::Action,
+                text: "Read trial.csv.".into(),
+                correction: None,
+                component_ids: Vec::new(),
+            },
+        );
+        add_with_logic(
+            "q2",
+            NewLogicEntry {
+                kind: LogicKind::Assumption,
+                text: "Used sheet 1.".into(),
+                correction: Some("Use sheet 2: ".into()),
+                component_ids: Vec::new(),
+            },
+        );
+
+        delete(&project, gone).unwrap();
+        let remaining: i64 = project
+            .lock()
+            .conn
+            .query_row("SELECT COUNT(*) FROM message_logic", [], |row| row.get(0))
+            .unwrap();
+        assert_eq!(remaining, 1);
+    }
+
+    #[test]
+    fn append_logic_strips_foreign_components_and_rejects_finished_replies() {
+        let (_dir, project) = temp_project();
+        let start_with_component = |prompt: &str| {
+            let conv = create(&project).unwrap().id;
+            let q = send_message(&project, conv, text(prompt), new_id()).unwrap();
+            let reply = start_reply(&project, conv, q.id, echo()).unwrap();
+            let component = add_core_component(
+                &project,
+                reply,
+                None,
+                NewComponent {
+                    kind: "approval".into(),
+                    version: 1,
+                    preview: serde_json::json!({ "step_id": "s", "prompt": "ok?" }),
+                    text: "ok?".into(),
+                    source_asset_id: None,
+                },
+            )
+            .unwrap();
+            (conv, reply, component)
+        };
+        let (c1, r1, own) = start_with_component("q1");
+        let (_, _, foreign) = start_with_component("q2");
+
+        append_logic(
+            &project,
+            r1,
+            None,
+            NewLogicEntry {
+                kind: LogicKind::Action,
+                text: "   ".into(),
+                correction: None,
+                component_ids: vec![own],
+            },
+        )
+        .unwrap();
+        append_logic(
+            &project,
+            r1,
+            None,
+            NewLogicEntry {
+                kind: LogicKind::Action,
+                text: format!("  {}  ", "a".repeat(MAX_LOGIC_CHARS + 50)),
+                correction: None,
+                component_ids: vec![own, foreign, own, new_id()],
+            },
+        )
+        .unwrap();
+
+        let opened = project
+            .open(c1, Box::new(crate::projects::store::test_support::Collector::default()))
+            .unwrap();
+        let logic = &opened.messages[1].logic;
+        assert_eq!(logic.len(), 1);
+        assert_eq!(logic[0].text.chars().count(), MAX_LOGIC_CHARS);
+        assert_eq!(logic[0].component_ids, vec![own]);
+
+        complete_reply(&project, r1).unwrap();
+        let err = append_logic(
+            &project,
+            r1,
+            None,
+            NewLogicEntry {
+                kind: LogicKind::Action,
+                text: "Too late.".into(),
+                correction: None,
+                component_ids: Vec::new(),
+            },
+        )
+        .unwrap_err();
+        assert_eq!(err.code, "reply_finished");
     }
 
 }
