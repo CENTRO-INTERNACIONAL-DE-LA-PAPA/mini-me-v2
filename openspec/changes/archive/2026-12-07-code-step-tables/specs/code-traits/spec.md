@@ -5,9 +5,8 @@ A Trait whose adapter is `code` SHALL have the AI model chosen in Settings write
 Trait's task, from the Trait's instructions, the message, the files and components the message
 references and the outputs of earlier Steps. The adapter SHALL offer its model two Tools and no
 other: run Python, with the code and its input files, which no other adapter offers; and show a
-table, the same Tool prompt-based Traits are offered. The adapter SHALL tell the model to show
-the tables worth seeing that its runs saved with show a table, by the saved file's ID. The
-model's answer SHALL be the Step's output.
+table, for the tables worth seeing that its runs saved. The model's answer SHALL be the Step's
+output.
 
 #### Scenario: Answer after a run
 - **WHEN** a code Trait is asked "#trial.csv what is the mean yield per variety?"
