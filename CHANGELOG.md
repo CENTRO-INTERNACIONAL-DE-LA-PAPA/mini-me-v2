@@ -15,4 +15,5 @@
 
 ## Fixed
 
+- When other Mini-Mes have replied since a Mini-Me last answered, it now answers your newest message instead of picking up an earlier request.
 - On macOS, AI models running on your local network can now be reached once Mini-Me is allowed Local Network access.
