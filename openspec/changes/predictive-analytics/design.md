@@ -82,9 +82,10 @@ system-level prerequisites. All Trait execution remains behind the existing `cod
 6. **Gated behind `experimental-traits`.** **Predictive Analytics**, *Model* and *Predict* all
    carry `"feature_flag": "experimental-traits"`, matching Exploratory Data Analysis and
    Diagnostic Analytics.
-7. **Look of *Predictive Analytics*:** Seafoam colour family (`tint: "#D5F2E9"`,
-   `solid: "#249C7C"`, `ink: "#13654F"` — contrast 5.9:1 on `tint` and 7.0:1 on white) with
-   avatar `{ "base": "canchan", "eyes": "amazed", "mouth": "smile", "accessory": "antennae" }`.
+7. **Look of *Predictive Analytics*:** Warm orange/tangerine colour family (`tint: "#FFE7D4"`,
+   `solid: "#E07524"`, `ink: "#8C3F08"` — contrast 6.23:1 on `tint` and 7.42:1 on white, distinct
+   from Assistant's teal) with avatar
+   `{ "base": "canchan", "eyes": "amazed", "mouth": "smile", "accessory": "antennae" }`.
 8. **Default prediction interval level: 95%.** *Model* and *Predict* default to 95% predictive
    intervals (unless the user requests another level), matching Diagnostic Analytics's 95%
    confidence intervals, while always distinguishing predictive intervals from confidence
