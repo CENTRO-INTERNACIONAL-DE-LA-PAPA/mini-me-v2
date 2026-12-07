@@ -11,10 +11,10 @@ use crate::code_runs::on_device::POLL;
 use crate::code_runs::{self, Dropped, InputFile, Job, Outcome, TIME_LIMIT};
 use crate::conversations::{self, NewComponent};
 use crate::error::{AppError, AppResult};
-use crate::library::CODE_ADAPTER;
+use crate::library::{CODE_ADAPTER, Library};
 use crate::projects::assets;
 use crate::projects::store::Project;
-use crate::protocol::{AssetRef, TextComponentKind};
+use crate::protocol::AssetRef;
 use crate::sync::locked;
 
 use super::Runs;
@@ -43,7 +43,7 @@ impl Runs {
                 "The core has no request method called 'code.run'.",
             ));
         }
-        let inputs = read_inputs(place, &p.inputs)?;
+        let inputs = read_inputs(place, &self.library.current(), &p.inputs)?;
         let stop = || self.lock().run_of_call(call_id).is_none();
         if !self.approve(place, &p.code, *locked(&self.code_approval), &stop)? {
             return Ok(json!({ "declined": true }));
@@ -127,16 +127,14 @@ fn code_run_component(code: &str, approval: CodeApproval) -> NewComponent {
     }
 }
 
-fn read_inputs(place: &Place, ids: &[Uuid]) -> AppResult<Vec<InputFile>> {
-    let available = available_inputs(place)?;
+fn read_inputs(place: &Place, library: &Library, ids: &[Uuid]) -> AppResult<Vec<InputFile>> {
+    let available = available_inputs(place, library)?;
     ids.iter()
         .map(|id| {
             let asset = available.iter().find(|a| a.id == *id).ok_or_else(|| {
                 AppError::new(
                     "input_not_available",
-                    format!(
-                        "The file {id} is not referenced by the message or made by this reply."
-                    ),
+                    format!("The file {id} is not a file of this Conversation."),
                 )
             })?;
             let bytes = std::fs::read(assets::file_path(&place.project, asset.id)?)?;
@@ -148,23 +146,9 @@ fn read_inputs(place: &Place, ids: &[Uuid]) -> AppResult<Vec<InputFile>> {
         .collect()
 }
 
-fn available_inputs(place: &Place) -> AppResult<Vec<AssetRef>> {
-    let state = place.project.lock();
-    let mut available = Vec::new();
-    for message_id in [place.answers, place.reply] {
-        let Some((_, message)) = state.load_message_with(message_id, false)? else {
-            continue;
-        };
-        available.extend(message.attachments);
-        for reference in message.text_components {
-            if reference.kind == TextComponentKind::Asset {
-                if let Ok(asset) = assets::find(&state, reference.id) {
-                    available.push(asset);
-                }
-            }
-        }
-    }
-    Ok(available)
+fn available_inputs(place: &Place, library: &Library) -> AppResult<Vec<AssetRef>> {
+    let found = place.conversation_results(&place.project.lock(), library)?;
+    Ok(found.assets.into_iter().map(|listed| listed.asset).collect())
 }
 
 fn save_outputs(place: &Place, outcome: &Outcome) -> AppResult<Vec<AssetRef>> {
