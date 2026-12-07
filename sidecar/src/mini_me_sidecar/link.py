@@ -8,7 +8,7 @@ import threading
 from collections.abc import Callable, Coroutine
 from typing import Any, BinaryIO
 
-PROTOCOL = 24
+PROTOCOL = 25
 
 REDACTED = "[redacted]"
 
