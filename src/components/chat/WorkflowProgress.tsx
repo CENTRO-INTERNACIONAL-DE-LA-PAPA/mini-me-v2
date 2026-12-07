@@ -220,28 +220,20 @@ export function StepComponents({
   color?: string;
 }) {
   const shared = { projectId, messageId, replyStatus, color };
-  return foldCodeRuns(components, replyStatus).map((item) =>
-    Array.isArray(item) ? (
-      <ShowCode key={item[0].id} components={item} {...shared} />
-    ) : (
-      <InteractiveComponent key={item.id} component={item} {...shared} />
-    ),
+  const folded = (component: Component) =>
+    (component.kind === "code-run" || component.kind === "code-output") &&
+    !isAskingCodeRun(component, replyStatus);
+  const code = components.filter(folded);
+  return (
+    <>
+      {components
+        .filter((component) => !folded(component))
+        .map((component) => (
+          <InteractiveComponent key={component.id} component={component} {...shared} />
+        ))}
+      {code.length > 0 && <ShowCode components={code} {...shared} />}
+    </>
   );
-}
-
-function foldCodeRuns(
-  components: Component[],
-  replyStatus: MessageStatus,
-): (Component | Component[])[] {
-  const items: (Component | Component[])[] = [];
-  for (const component of components) {
-    const code = component.kind === "code-run" || component.kind === "code-output";
-    const last = items[items.length - 1];
-    if (!code || isAskingCodeRun(component, replyStatus)) items.push(component);
-    else if (Array.isArray(last)) last.push(component);
-    else items.push([component]);
-  }
-  return items;
 }
 
 export function StepMark({ state, color }: { state: StepState; color?: string }) {
