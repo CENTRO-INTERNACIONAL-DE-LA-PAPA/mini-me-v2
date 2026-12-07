@@ -74,8 +74,11 @@ None.
 - **Rust core:** `src-tauri/library/builtin.json` updates *Model* and *Predict* and adds
   **Predictive Analytics**; `src-tauri/src/library.rs` updates one unit test that referenced
   *Model* as a placeholder.
-- **Sidecar:** no code changes; *Model* and *Predict* run through the existing `code` adapter
-  and existing Workflow engine (`decide`, `write_questions`, `show_results`).
+- **Sidecar:** raise `ANTHROPIC_MAX_TOKENS` from `4096` to `16384` in
+  `sidecar/src/mini_me_sidecar/adapters/providers.py` so Anthropic models whose reasoning
+  tokens count against `max_tokens` have room for reasoning and `run_python` code calls;
+  *Model* and *Predict* run through the existing `code` adapter and Workflow engine (`decide`,
+  `write_questions`, `show_results`).
 - **UI:** no code changes; the `sigma` and `trending-up` Trait icons, `code-run` /
   `code-output` components, approval UI, and avatar parts already exist.
 - **No new external service, credential, or extra cost.** A Predictive Analytics reply uses

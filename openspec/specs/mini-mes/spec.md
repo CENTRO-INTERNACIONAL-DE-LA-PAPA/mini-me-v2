@@ -24,22 +24,24 @@ offered every tool, and an adapter that runs fixed code uses the tools its code 
 The library holds built-in Traits, which are read-only, and user-made Traits, which the user
 creates, edits and deletes as the Library editors describe. The built-in Traits are
 *Summarize*, *Assist*, *Find Papers*, *Theorize*, *Scout*, *Refute*, *Plan*, *Wonder*,
-*Experiment*, *Profile Data*, *Validate Data*, *Clean Data*, *Join Data*, *Plot*, *Describe
-Variables*, *Find Correlations*, *Detect Outliers*, *Find Clusters*, *Compare Groups*, *Find
-Drivers*, *Check Confounders* and *Analyze Trends*, and the placeholder Traits.
+*Experiment*, *Search CIP Dataverse*, *Run Python*, *Model*, *Predict*, *Profile Data*,
+*Validate Data*, *Clean Data*, *Join Data*, *Plot*, *Describe Variables*, *Find Correlations*,
+*Detect Outliers*, *Find Clusters*, *Compare Groups*, *Find Drivers*, *Check Confounders* and
+*Analyze Trends*, and the placeholder Traits.
 
 #### Scenario: Built-in Traits
 - **WHEN** the app starts
 - **THEN** the library contains *Summarize*, *Assist*, *Scout*, *Refute*, *Plan*,
   *Wonder* and *Experiment* (adapter `prompt`), *Find Papers* (adapter
-  `asta-paper-finder`), *Theorize* (adapter `asta-theorizer`), *Profile Data* (adapter
-  `data-profile`), *Validate Data* (adapter `data-validate`), *Clean Data* (adapter
-  `data-clean`), *Join Data* (adapter `data-join`), *Plot* (adapter `data-plot`), *Describe
-  Variables* (adapter `data-describe-variables`), *Find Correlations* (adapter
-  `data-correlations`), *Detect Outliers* (adapter `data-outliers`), *Find Clusters* (adapter
-  `data-clusters`), *Compare Groups* (adapter `data-compare-groups`), *Find Drivers* (adapter
-  `data-drivers`), *Check Confounders* (adapter `data-confounders`), *Analyze Trends* (adapter
-  `data-trends`), and the placeholder Traits (adapter `echo`)
+  `asta-paper-finder`), *Theorize* (adapter `asta-theorizer`), *Search CIP Dataverse*
+  (adapter `cip-dataverse`), *Run Python*, *Model* and *Predict* (adapter `code`),
+  *Profile Data* (adapter `data-profile`), *Validate Data* (adapter `data-validate`),
+  *Clean Data* (adapter `data-clean`), *Join Data* (adapter `data-join`), *Plot* (adapter
+  `data-plot`), *Describe Variables* (adapter `data-describe-variables`), *Find Correlations*
+  (adapter `data-correlations`), *Detect Outliers* (adapter `data-outliers`), *Find Clusters*
+  (adapter `data-clusters`), *Compare Groups* (adapter `data-compare-groups`), *Find Drivers*
+  (adapter `data-drivers`), *Check Confounders* (adapter `data-confounders`), *Analyze Trends*
+  (adapter `data-trends`), and the placeholder Traits (adapter `echo`)
 
 #### Scenario: Components of the built-in Traits
 - **WHEN** the app starts
@@ -124,7 +126,7 @@ parts SHALL NOT be offered, and an unknown part id SHALL draw nothing for its la
 - **THEN** no Held item is offered when picking a Mini-Me's avatar
 
 ### Requirement: Predefined Mini-Mes
-Mini-Me SHALL ship with nineteen Mini-Mes:
+Mini-Me SHALL ship with twenty Mini-Mes:
 - **Scribe:** "Summarizes your messages and the files you reference"; one Step running
   *Summarize*.
 - **Assistant:** "Answers general questions and requests that no other Mini-Me specializes
@@ -166,12 +168,15 @@ Mini-Me SHALL ship with nineteen Mini-Mes:
   time"; the Workflow described by the Diagnostic Analytics requirement below.
 - **Coder:** "Writes and runs Python on your files to answer a request"; one Step running
   *Run Python*, a Trait whose adapter is `code`.
+- **Predictive Analytics:** "Builds predictive models from a data table with leakage-safe
+  validation and uses saved models to predict new rows with uncertainty intervals"; the
+  Workflow described by the Predictive Analytics requirement below.
 
-Exploratory Data Analysis and Diagnostic Analytics are gated behind the experimental-traits
-feature flag, and so are the eight Traits only they use: *Describe Variables*, *Find
-Correlations*, *Detect Outliers*, *Find Clusters*, *Compare Groups*, *Find Drivers*, *Check
-Confounders* and *Analyze Trends*. *Plot* and *Profile Data* are not gated, because the
-stable Plotter and Profiler share them.
+Exploratory Data Analysis, Diagnostic Analytics and Predictive Analytics are gated behind the
+`experimental-traits` feature flag, and so are the ten Traits only they use: *Describe
+Variables*, *Find Correlations*, *Detect Outliers*, *Find Clusters*, *Compare Groups*, *Find
+Drivers*, *Check Confounders*, *Analyze Trends*, *Model* and *Predict*. *Plot* and *Profile
+Data* are not gated, because the stable Plotter and Profiler share them.
 
 Their colours follow DESIGN.md's Mini-Me colour family, and no two share a colour.
 
@@ -179,8 +184,8 @@ Their colours follow DESIGN.md's Mini-Me colour family, and no two share a colou
 - **WHEN** the user types `@` in the composer
 - **THEN** Scribe, Assistant, Researcher, Theorist, Explorer, Skeptic, Planner, Inquirer,
   Experimenter, Profiler, Validator, Curator, Linker, Plotter, CIP's Archivist, Investigator
-  and Coder are offered, with Exploratory Data Analysis and Diagnostic Analytics only while
-  the experimental-traits flag is on
+  and Coder are offered, with Exploratory Data Analysis, Diagnostic Analytics and Predictive
+  Analytics only while the `experimental-traits` flag is on
 
 #### Scenario: General question
 - **WHEN** the user sends "@Assistant what is late blight?"
@@ -233,14 +238,15 @@ a neutral pill.
 
 ### Requirement: Placeholder Traits
 The Trait library SHALL contain placeholder Traits for Traits that later changes will
-build: *Code*, *Collect Data*, *Model*, *Predict* and *Index Sources*.
-Documents are written with the write-a-document tool, so there is no *Document* Trait. Each runs on the `echo` adapter and has no instructions. No predefined
-Mini-Me's Workflow SHALL reference a placeholder Trait.
+build: *Collect Data* and *Index Sources*.
+Documents are written with the write-a-document tool, so there is no *Document* Trait. Each
+runs on the `echo` adapter and has no instructions. No predefined Mini-Me's Workflow SHALL
+reference a placeholder Trait.
 
 #### Scenario: Placeholders are in the library
 - **WHEN** the app starts
-- **THEN** the library contains *Code*, *Collect Data*, *Model*, *Predict* and *Index Sources*,
-  each with adapter `echo`, and no *Document*
+- **THEN** the library contains *Collect Data* and *Index Sources*, each with adapter `echo`,
+  and no *Document*
 
 #### Scenario: Placeholders can't be invoked
 - **WHEN** the user types `@` in the composer, or sends a message without a mention
@@ -356,14 +362,14 @@ line typed with Shift+Enter SHALL be sent as a line break.
 ### Requirement: Predefined Mini-Mes have groups
 The predefined Mini-Mes SHALL have these groups: Thinking for Assistant, Scribe, Explorer,
 Skeptic, Planner, Inquirer, Experimenter and Investigator; Literature for Researcher and
-Theorist; Data for Profiler, Validator, Curator, Linker, Plotter, CIP's Archivist, Exploratory Data
-Analysis, Diagnostic Analytics and Coder.
+Theorist; Data for Profiler, Validator, Curator, Linker, Plotter, CIP's Archivist, Exploratory
+Data Analysis, Diagnostic Analytics, Coder and Predictive Analytics.
 
 #### Scenario: Data Mini-Mes
 - **WHEN** the user types "@" alone
 - **THEN** Profiler, Validator, Curator, Linker, Plotter, CIP's Archivist and Coder are listed
-  under Data, with Exploratory Data Analysis and Diagnostic Analytics only while the
-  experimental-traits flag is on
+  under Data, with Exploratory Data Analysis, Diagnostic Analytics and Predictive Analytics
+  only while the `experimental-traits` flag is on
 
 ### Requirement: Exploratory Data Analysis explores a table in Steps
 The Exploratory Data Analysis Mini-Me's Workflow SHALL run *Profile Data*, *Describe
@@ -415,15 +421,48 @@ Analysis.
 - **THEN** the second condition answers "drivers", and *Find Drivers* runs, then *Check
   Confounders* with `rainfall_mm` as its focus and `altitude_m` as a control
 
+### Requirement: Predictive Analytics asks, then models or predicts
+The Predictive Analytics Mini-Me's Workflow SHALL run three conditions in order: "clear" (no
+Steps) or "unclear" (a written-answer approval whose questions the AI model writes); then
+"model" (*Model*), "predict" (*Predict*), or "both" (*Model*, then *Predict*); then "chart"
+(*Plot*) or "no chart" (no Steps), as for Exploratory Data Analysis and Diagnostic Analytics.
+
+#### Scenario: Clear modeling request
+- **WHEN** the user sends "@Predictive Analytics predict yield_t_ha on #field-trial.csv using
+  grouped validation by site"
+- **THEN** the first condition answers "clear", the second "model", *Model* runs, and no
+  clarifying approval is shown before *Model*
+
+#### Scenario: Unclear modeling request
+- **WHEN** the user sends "@Predictive Analytics forecast my data #field-trial.csv"
+- **THEN** the first condition answers "unclear", and the reply waits at a written-answer
+  approval with questions about the target, time or grouping structure, and goal
+
+#### Scenario: Prediction with a saved model
+- **WHEN** the user sends "@Predictive Analytics apply #model.joblib to #new-plots.csv"
+- **THEN** the first condition answers "clear", the second "predict", and *Predict* runs
+
+#### Scenario: Train and predict in one request
+- **WHEN** the user sends "@Predictive Analytics train a model for yield_t_ha on #train.csv
+  and predict on #test.csv"
+- **THEN** the second condition answers "both", *Model* runs first and saves the model bundle,
+  and *Predict* runs next using that saved model on `test.csv`
+
 ### Requirement: The data Mini-Mes show their analyses in the reply
 In the Exploratory Data Analysis Mini-Me's Workflow, the *Profile Data*, *Describe Variables*,
-*Find Correlations*, *Detect Outliers*, *Find Clusters* and *Plot* Steps, and in the
-Diagnostic Analytics Mini-Me's Workflow, the *Compare Groups*, *Find Drivers*, *Check
-Confounders*, *Analyze Trends* and *Plot* Steps, SHALL have `show_results` set.
+*Find Correlations*, *Detect Outliers*, *Find Clusters* and *Plot* Steps; in the Diagnostic
+Analytics Mini-Me's Workflow, the *Compare Groups*, *Find Drivers*, *Check Confounders*,
+*Analyze Trends* and *Plot* Steps; and in the Predictive Analytics Mini-Me's Workflow, the
+*Model*, *Predict* and *Plot* Steps, SHALL have `show_results` set.
 
 #### Scenario: An exploration's charts under the summary
 - **WHEN** an Exploratory Data Analysis run ends
 - **THEN** the reply shows the summary, then the tables and charts of the Steps that ran
+
+#### Scenario: Predictive Analytics code and outputs under the summary
+- **WHEN** a Predictive Analytics run ends
+- **THEN** the reply shows the summary, then the code runs, outputs and any chart of the Steps
+  that ran
 
 ### Requirement: A feature flag can hide a library entry
 A built-in Mini-Me or Trait definition MAY name a feature flag by its ID. While that flag is
@@ -434,16 +473,17 @@ SHALL itself not be in the `@` list and not be offered to routing while the flag
 SHALL return when the flag is on.
 
 #### Scenario: The experimental Mini-Mes, flag off
-- **WHEN** the experimental-traits flag is off and the user types `@`
-- **THEN** the list offers no Exploratory Data Analysis and no Diagnostic Analytics
+- **WHEN** the `experimental-traits` flag is off and the user types `@`
+- **THEN** the list offers no Exploratory Data Analysis, no Diagnostic Analytics and no
+  Predictive Analytics
 
 #### Scenario: The experimental Mini-Mes, flag on
-- **WHEN** the tester turns experimental-traits on
-- **THEN** Exploratory Data Analysis and Diagnostic Analytics are in the `@` list, offered
-  to routing, and in the Library view, without a restart
+- **WHEN** the tester turns `experimental-traits` on
+- **THEN** Exploratory Data Analysis, Diagnostic Analytics and Predictive Analytics are in the
+  `@` list, offered to routing, and in the Library view, without a restart
 
 #### Scenario: User-made Mini-Me over a hidden Trait
-- **WHEN** the user has saved a Mini-Me whose Workflow runs *Find Correlations*, and
-  experimental-traits is off
-- **THEN** the Mini-Me is not in the `@` list and not offered to routing, and turning the
-  flag on lists and offers it again
+- **WHEN** the user has saved a Mini-Me whose Workflow runs *Model*, and `experimental-traits`
+  is off
+- **THEN** the Mini-Me is not in the `@` list and not offered to routing, and turning the flag
+  on lists and offers it again

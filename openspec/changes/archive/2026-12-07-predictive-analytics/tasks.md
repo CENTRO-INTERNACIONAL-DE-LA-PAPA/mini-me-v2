@@ -21,7 +21,7 @@
 
 ## 2. Verification in the app
 
-- [ ] 2.1 Verify in the running app (`npm run tauri dev`) with `experimental-traits` off and on:
+- [x] 2.1 Verify in the app (`npm run tauri dev`) with `experimental-traits` off and on:
   - Flag off: **Predictive Analytics**, *Model* and *Predict* are hidden from `@`, the Library
     view, and routing.
   - Flag on: **Predictive Analytics** appears under Data, and *Model* and *Predict* appear in

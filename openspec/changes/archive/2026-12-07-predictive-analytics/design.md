@@ -102,6 +102,17 @@ system-level prerequisites. All Trait execution remains behind the existing `cod
 11. **Built-in library test update:** `src-tauri/src/library.rs`'s `broken_workflows_are_reported`
     test currently checks that referencing the placeholder Trait `"Model"` is reported as a
     problem. Once *Model* uses `code`, that test will target `"Collect Data"` instead.
+12. **Anthropic output token limit (`ANTHROPIC_MAX_TOKENS = 16384`).** Testing *Model* in-app
+    with `claude-haiku-5-5` showed Anthropic counting internal reasoning tokens against
+    `max_tokens`, exhausting the previous `4096` cap before emitting `run_python` code.
+    Raising `ANTHROPIC_MAX_TOKENS` to `16384` in `sidecar/src/mini_me_sidecar/adapters/providers.py`
+    leaves room for reasoning, code tool calls and summaries.
+13. **Script saving without duplicating code.** Because `on_device.rs` writes the executed
+    script to `run.py` in the run folder, *Model* and *Predict* save `output/train_model.py`
+    and `output/predict.py` via `if Path('run.py').exists(): shutil.copyfile('run.py', ...)`,
+    avoiding embedding a second copy of the script in a string literal. Both Traits also
+    autodetect CSV/TSV delimiters (`sep=None, engine='python'`), keep printed output compact,
+    and note that no plotting library (`matplotlib`) is installed so charts stay with *Plot*.
 
 ## Risks / Trade-offs
 
