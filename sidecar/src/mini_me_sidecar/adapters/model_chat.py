@@ -5,6 +5,7 @@ the model answers."""
 import json
 import sys
 import traceback
+from collections.abc import Collection
 from typing import Any
 
 from langchain_core.messages import (
@@ -90,7 +91,7 @@ def chat_model_of(ctx: CallContext) -> Model:
 
 
 async def opening_messages(
-    ctx: CallContext, input: dict[str, Any], rule: str = ""
+    ctx: CallContext, input: dict[str, Any], offered: Collection[str], rule: str = ""
 ) -> list[BaseMessage]:
     text = str(input.get("text", ""))
     if len(text) > MAX_MATERIAL_CHARS:
@@ -105,7 +106,7 @@ async def opening_messages(
         ctx.file,
         _hand_offs(ctx.mini_mes, ctx.recommended_hand_off, ctx.later_traits),
         component=ctx.picked_component,
-        tools=ctx.tools,
+        tools=[name for name in ctx.tools if name in offered],
     )
     earlier = await _earlier_turns(ctx) if ctx.needs_context is not False else []
     instructions = _system_prompt(ctx.mini_me_name, bool(ctx.steps), ctx.trait.instructions)

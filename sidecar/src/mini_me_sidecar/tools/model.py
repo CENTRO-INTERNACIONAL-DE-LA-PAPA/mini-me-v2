@@ -12,6 +12,7 @@ from mini_me_sidecar.tools.components import read_component
 from mini_me_sidecar.tools.documents import suggest, write_document
 from mini_me_sidecar.tools.hand_offs import hand_off
 from mini_me_sidecar.tools.files import read_file, save_text_file
+from mini_me_sidecar.tools.images import show_image
 from mini_me_sidecar.tools.tables import show_table
 
 
@@ -199,6 +200,21 @@ MODEL_TOOLS: dict[str, ModelTool] = {
                 },
             },
             run=show_table,
+        ),
+        ModelTool(
+            name="show_image",
+            description=(
+                "Shows a PNG, JPEG, GIF, WebP or SVG file of the Conversation below your reply, "
+                "by its `asset_id`. Show only images that help the answer."
+            ),
+            parameters={
+                "type": "object",
+                "properties": {
+                    "asset_id": {"type": "string"},
+                },
+                "required": ["asset_id"],
+            },
+            run=show_image,
         ),
         ModelTool(
             name="hand_off",

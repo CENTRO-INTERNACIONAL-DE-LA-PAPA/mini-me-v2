@@ -125,11 +125,11 @@ export const api = {
   /** Imports files dropped on the window; the core accepts only the paths of the latest drop. */
   importDropped: (project_id: Uuid, paths: string[]) =>
     invoke<Imported>("import_dropped", { project_id, paths }),
-  /** The bytes of a PNG, JPEG, GIF or WebP Asset, for its thumbnail. */
+  /** The bytes of a PNG, JPEG, GIF, WebP or SVG Asset, to draw it. */
   readImageAsset: (project_id: Uuid, asset_id: Uuid) =>
     invoke<ArrayBuffer>("read_image_asset", { project_id, asset_id }),
   getOverview: (project_id: Uuid) => invoke<Overview>("get_overview", { project_id }),
-  /** Features a chart or table on the Overview; `null` clears it. */
+  /** Features a chart, table or image on the Overview; `null` clears it. */
   featureComponent: (project_id: Uuid, component_id: Uuid | null) =>
     invoke<void>("feature_component", { project_id, component_id }),
   /** Asks the model chosen in Settings for a new summary; resolves with the updated Overview. */

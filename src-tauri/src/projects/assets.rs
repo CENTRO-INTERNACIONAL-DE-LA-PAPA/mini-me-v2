@@ -292,12 +292,14 @@ pub fn import_dropped(
 }
 
 /// Media types every webview the app runs in can draw as an image.
-pub const THUMBNAIL_TYPES: [&str; 4] = ["image/png", "image/jpeg", "image/gif", "image/webp"];
+pub const IMAGE_TYPES: [&str; 5] =
+    ["image/png", "image/jpeg", "image/gif", "image/webp", "image/svg+xml"];
 
-/// An image Asset's media type and bytes, for its thumbnail; other media types are refused.
+/// An image Asset's media type and bytes, for its thumbnail or an `image` component; other media
+/// types are refused.
 pub fn read_image(project: &Project, id: Uuid) -> AppResult<(String, Vec<u8>)> {
     let asset = find(&project.lock(), id)?;
-    if !THUMBNAIL_TYPES.contains(&asset.media_type.as_str()) {
+    if !IMAGE_TYPES.contains(&asset.media_type.as_str()) {
         return Err(AppError::invalid_input(format!("{} is not an image.", asset.name)));
     }
     Ok((asset.media_type, std::fs::read(file_path(project, id)?)?))

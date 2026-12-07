@@ -13,13 +13,16 @@ use uuid::Uuid;
 
 use crate::accounts::dataverse;
 use crate::conversations::components;
-use crate::conversations::history::{HISTORY_BUDGET_CHARS, ResultAsset, history, results};
+use crate::conversations::history::{
+    HISTORY_BUDGET_CHARS, ResultAsset, Results, history, results,
+};
 use crate::conversations::{self, NewComponent};
 use crate::documents::comments;
 use crate::documents::suggestions;
 use crate::error::{AppError, AppResult};
 use crate::projects::assets;
-use crate::projects::store::Project;
+use crate::library::Library;
+use crate::projects::store::{Project, ProjectState};
 use crate::protocol::{Author, ErrorInfo};
 use crate::sidecar::link::CoreFrame;
 use crate::sync::locked;
@@ -87,6 +90,19 @@ pub(super) struct Place {
     /// The Step the call runs.
     pub(super) step_id: String,
     pub(super) call: CallKind,
+}
+
+impl Place {
+    pub(super) fn conversation_results(
+        &self,
+        state: &ProjectState,
+        library: &Library,
+    ) -> AppResult<Results> {
+        let messages = state.conversation_messages(self.conversation_id)?;
+        Ok(results(&messages, self.answers, self.reply, library, |id| {
+            assets::find_with_hidden(state, id).ok()
+        }))
+    }
 }
 
 /// The bytes of a written Asset, refused with `invalid_input` past `MAX_WRITE_BYTES`.
@@ -308,11 +324,7 @@ impl Runs {
 
     fn conversation_results(&self, place: &Place) -> AppResult<Value> {
         let state = place.project.lock();
-        let messages = state.conversation_messages(place.conversation_id)?;
-        let library = self.library.current();
-        let mut found = results(&messages, place.answers, place.reply, &library, |id| {
-            assets::find_with_hidden(&state, id).ok()
-        });
+        let mut found = place.conversation_results(&state, &self.library.current())?;
         // A thread's document is part of what its comment is about.
         if let Some(document) = comments::document_of(&state, place.conversation_id)? {
             found.assets.retain(|a| a.asset.id != document.id);

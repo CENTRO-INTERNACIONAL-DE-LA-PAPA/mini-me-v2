@@ -20,10 +20,10 @@ class Prompt(Adapter):
         # Imported here: the tools load pandas, which the sidecar starts without.
         from mini_me_sidecar.tools.model import MODEL_TOOLS
 
-        messages = await opening_messages(ctx, input)
-        key = await ctx.secret(model.provider)
         names = (*DEFAULT_TOOLS, *MODEL_TOOL_NAMES)
         offered = {n: MODEL_TOOLS[n] for n in names if n in MODEL_TOOLS}
+        messages = await opening_messages(ctx, input, offered)
+        key = await ctx.secret(model.provider)
         chat = chat_model(model, key.reveal()).bind_tools([t.schema() for t in offered.values()])
 
         await converse(ctx, chat, messages, model, offered, key)

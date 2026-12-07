@@ -15,7 +15,7 @@ use crate::projects::store::{Project, ProjectState, parse_id};
 use crate::protocol::{AssetRef, Author, AuthorKind, Component};
 
 /// Component kinds that can be featured on the Overview.
-const FEATURABLE: [&str; 2] = ["chart", "table"];
+const FEATURABLE: [&str; 3] = ["chart", "table", "image"];
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct Overview {
@@ -310,7 +310,7 @@ fn file_outputs(conn: &Connection) -> AppResult<Vec<Output>> {
     Ok(outputs)
 }
 
-/// Features a chart or table, replacing any other; `None` clears it.
+/// Features a chart, table or image, replacing any other; `None` clears it.
 pub fn feature(project: &Project, component_id: Option<Uuid>) -> AppResult<()> {
     let state = project.lock();
     if let Some(id) = component_id {
@@ -326,7 +326,7 @@ pub fn feature(project: &Project, component_id: Option<Uuid>) -> AppResult<()> {
             None => return Err(AppError::not_found("That component is not part of this Project.")),
             Some(kind) if !FEATURABLE.contains(&kind.as_str()) => {
                 return Err(AppError::invalid_input(
-                    "Only charts and tables can be featured on the Overview.",
+                    "Only charts, tables and images can be featured on the Overview.",
                 ));
             }
             Some(_) => {}

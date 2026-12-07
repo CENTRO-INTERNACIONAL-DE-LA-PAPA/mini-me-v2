@@ -7,6 +7,7 @@ import * as codeRun from "./code-run";
 import * as datasetResults from "./dataset-results";
 import * as document from "./document";
 import * as handOff from "./hand-off";
+import * as image from "./image";
 import * as paperSources from "./paper-sources";
 import * as table from "./table";
 import * as theories from "./theories";
@@ -45,6 +46,7 @@ const catalogue = new Map<string, Renderers>([
   ["dataset-results", datasetResults.renderers],
   ["code-run", codeRun.renderers],
   ["code-output", codeOutput.renderers],
+  ["image", image.renderers],
 ]);
 
 /** The renderer for a kind and version, or null when this version of the app has none. */

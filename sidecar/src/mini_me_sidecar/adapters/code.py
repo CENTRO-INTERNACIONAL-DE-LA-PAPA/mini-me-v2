@@ -9,14 +9,30 @@ MAX_RUNS = 3
 
 MAX_RESULT_CHARS = 32_000
 
+PLOT_RULE = (
+    "When you draw a figure, make it clear: one message per figure, a title that says what it "
+    "shows, and axis labels with units. Keep it precise: true to the data, with scales that do "
+    "not exaggerate differences. Keep one style across the figures of your reply. Keep a good "
+    "data-ink ratio: no 3D effects, shadows, heavy gridlines or decoration that carries no "
+    "data. Give context: what data, groups and number of observations it shows, in a subtitle, "
+    "note or your answer. Make it accessible: colour-blind-safe colours (viridis or cividis for "
+    "scales, the Okabe-Ito palette for groups), never colour alone to tell groups apart (add "
+    "markers, line styles or labels), and text large enough to read. Make it pleasant to look "
+    "at: balanced spacing, aligned elements, saved at 150 dpi or more."
+)
+
 CODE_RULE = (
     "Do your task by writing Python and running it with run_python, then answer from what it "
-    "printed. Each run starts fresh in its own folder: the files you pass as `inputs` are copies "
-    "under input/<name>, and files it writes at the top of output/ are saved as new files of "
-    "your reply. It has no network and cannot start other programs. pandas, numpy, scipy, "
-    "scikit-learn, statsmodels and openpyxl are installed; keep n_jobs=1. Print what you need. "
-    "To show a table to the user, save it as a CSV file and show it with show_table by that "
-    "file's asset_id, rather than printing it in full."
+    "printed. Each run starts fresh in its own folder: the files you pass as `inputs` are "
+    "copies under input/<name>, and files it writes at the top of output/ are saved as new "
+    "files of your reply. It has no network and cannot start other programs. pandas, numpy, "
+    "scipy, scikit-learn, statsmodels, openpyxl and matplotlib are installed; keep n_jobs=1. "
+    "Print what you need. To show a table to the user, save it as a CSV file and show it with "
+    "show_table by that file's asset_id, rather than printing it in full. To change an earlier "
+    "figure or result, read the code run that made it with read_component and reuse its code. "
+    "To show a figure, draw it with matplotlib, save it as a PNG file named for what it shows "
+    "(such as yield_by_site.png) and show it with show_image by that file's asset_id. "
+    + PLOT_RULE
 )
 
 
@@ -31,8 +47,6 @@ class Code(Adapter):
         # Imported here: the tools load pandas, which the sidecar starts without.
         from mini_me_sidecar.tools.model import MODEL_TOOLS, ModelTool
 
-        messages = await opening_messages(ctx, input, rule=CODE_RULE)
-        key = await ctx.secret(model.provider)
         tool = ModelTool(
             name="run_python",
             description=(
@@ -53,7 +67,16 @@ class Code(Adapter):
             },
             run=PythonRuns().run_python,
         )
-        offered = {tool.name: tool, "show_table": MODEL_TOOLS["show_table"]}
+        offered = {
+            tool.name: tool,
+            "show_table": MODEL_TOOLS["show_table"],
+            "show_image": MODEL_TOOLS["show_image"],
+            "hand_off": MODEL_TOOLS["hand_off"],
+            "read_file": MODEL_TOOLS["read_file"],
+            "read_component": MODEL_TOOLS["read_component"],
+        }
+        messages = await opening_messages(ctx, input, offered, rule=CODE_RULE)
+        key = await ctx.secret(model.provider)
         chat = chat_model(model, key.reveal()).bind_tools([t.schema() for t in offered.values()])
         await converse(ctx, chat, messages, model, offered, key)
 
