@@ -730,6 +730,34 @@ conversation content.
   `project.sqlite`/`telemetry.sqlite`; `psql`/the Neon console against the test branch) at each
   step above, rather than only trusting application-level success responses
 
+## What §10 already has evidence for
+
+None of §10 is ticked: every task there is written against a fresh Neon branch and a real
+provider, and neither was available. What follows was exercised instead on a Linux workstation,
+through the real app on a private display, against the real service run locally over a real
+PostgreSQL — so it is evidence that reduces what §10 has left to find, not a substitute for it.
+
+- The migration runs in the app: a Project created by the running app opens at `user_version` 16.
+- `POST /v1/enroll` → `201` and `POST /v1/consent` → `200`, and `installations` then held
+  `share_metrics`/`share_history` matching the two switches with `consent_rev = 1`. This is the
+  gap §5.7 was added for: without that second call the server keeps both tiers false and shares
+  nothing, whatever the app shows.
+- Recovery without anyone asking: with the service stopped, turning a tier on left a pending
+  identity and no active one; when the service came back the drain registered it ~40s later
+  **under that same pending identity**, and reported consent ~50s after that.
+- Creating a Conversation wrote `sync_rev = 1`, one `sync_outbox` row stamped with both tiers'
+  current generations, and one `conversation_identities` row.
+- `POST /v1/ingest` → `200`, after which the local queue was empty: the row reached
+  `conversations` remotely with its `project_id`, its title (history was on) and `sync_rev = 1`.
+- A title-only rename raised `sync_rev` to 2 and queued again, and the service applied it rather
+  than refusing it as stale — §5.3's own check, end to end.
+- §6.5 was read on screen, including the new sentence Settings shows when the keychain refuses.
+
+**Not covered, and why:** deleting through the app. Synthetic clicks could open its menu and use
+Rename but never activated Delete, which is a limit of driving the UI without a human, not a
+finding about the app. Deletion is covered by tests at both ends (the local sweep, and the
+service's soft-delete and purge against real PostgreSQL), but it has not been seen whole.
+
 ## Workflow follow-up
 
 - **`design/api-contract.md` now under-describes the service and needs three responses added**,
