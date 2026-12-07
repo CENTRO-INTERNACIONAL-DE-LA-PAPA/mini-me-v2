@@ -9,11 +9,10 @@ and the model see of the code and its output.
 
 ### Requirement: Code adapter
 A Trait whose adapter is `code` SHALL have the AI model chosen in Settings write Python for the
-Trait's task, from the Trait's instructions, the message, the files and components the message
-references and the outputs of earlier Steps. The adapter SHALL offer its model two Tools and no
-other: run Python, with the code and its input files, which no other adapter offers; and show a
-table, for the tables worth seeing that its runs saved. The model's answer SHALL be the Step's
-output.
+Trait's task, from its instructions, the message, the Conversation and earlier Steps' outputs. The adapter SHALL offer only run Python (no other adapter offers it),
+read a file, read a component, show a table, show an image and hand-off. To change an earlier
+figure or result, the model SHALL be told to reuse the code of the run that made it. The model's
+answer SHALL be the Step's output.
 
 #### Scenario: Answer after a run
 - **WHEN** a code Trait is asked "#trial.csv what is the mean yield per variety?"
@@ -29,19 +28,35 @@ output.
 - **THEN** the reply shows a `table` Interactive Component of `means_by_variety.csv`, below that
   run's code and output
 
-### Requirement: Input files come from the reply's material
-The model SHALL pick a run's input files only from the Assets the reply may already read: those
-the message references and those earlier Steps of the same run produced. A run SHALL be
-refused, with a reason the model sees, when it names any other Asset.
+#### Scenario: Showing a figure a run saved
+- **WHEN** a run saves `yield_by_site.png` and the model shows it with show an image
+- **THEN** the reply shows an `image` Interactive Component of `yield_by_site.png`
+
+#### Scenario: Changing an earlier figure
+- **WHEN** the user asks Coder to make the Canchán bar red in the figure an earlier run drew
+- **THEN** the model reads that run's code with read a component, changes the colour in it and
+  runs it again on the same input file
+
+### Requirement: Input files come from the Conversation
+The model SHALL pick a run's input files from the Assets of the Conversation that read a file can
+read: those attached or referenced by its messages, those its replies made and the source files
+of its components. A run SHALL be refused, with a reason the model sees, when it names any other
+Asset.
 
 #### Scenario: A referenced file
 - **WHEN** the message references `trial.csv` and the model asks for it as an input
 - **THEN** the run gets a copy of `trial.csv`
 
+#### Scenario: A file of an earlier reply
+- **WHEN** an earlier reply saved `mean_yield_per_variety.csv` and the model asks for it as an
+  input
+- **THEN** the run gets a copy of it
+
 #### Scenario: A file the reply cannot read
-- **WHEN** the model names an Asset that the message does not reference and no earlier Step
-  produced
-- **THEN** the run is refused, and the model is told the file is not available
+- **WHEN** the model names an Asset of the Project that no message of the Conversation attaches,
+  references or made
+- **THEN** the run is refused, and the model is told the file is not a file of this
+  Conversation
 
 ### Requirement: Up to three runs per Step
 After each run the model SHALL see its result and decide to run again or to answer. A Step SHALL

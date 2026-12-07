@@ -2,14 +2,10 @@
 
 ### Requirement: Code adapter
 A Trait whose adapter is `code` SHALL have the AI model chosen in Settings write Python for the
-Trait's task, from the Trait's instructions, the message, the Conversation's files and components
-and the outputs of earlier Steps. The adapter SHALL offer its model these Tools and no other: run
-Python, with the code and its input files, which no other adapter offers; read a file and read a
-component, to see the data and the code of earlier runs; show a table, for the tables worth
-seeing that its runs saved; show an image, for the figures worth seeing that its runs drew with
-matplotlib and saved; and hand-off. To change an earlier figure or result, the model SHALL be told
-to read the code run that made it and reuse its code. The model's answer SHALL be the Step's
-output.
+Trait's task, from its instructions, the message, the Conversation and earlier Steps' outputs. The adapter SHALL offer only run Python (no other adapter offers it),
+read a file, read a component, show a table, show an image and hand-off. To change an earlier
+figure or result, the model SHALL be told to reuse the code of the run that made it. The model's
+answer SHALL be the Step's output.
 
 #### Scenario: Answer after a run
 - **WHEN** a code Trait is asked "#trial.csv what is the mean yield per variety?"

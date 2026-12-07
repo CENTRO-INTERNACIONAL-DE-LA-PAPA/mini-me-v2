@@ -9,19 +9,20 @@ the UI shows them below a reply's text.
 ## Requirements
 
 ### Requirement: Kinds of Interactive Components
-Each Interactive Component kind SHALL be hand-coded in the UI, with a kebab-case `kind` name
-and a renderer for each of its versions (positive integers). Component previews SHALL come only
-from a Trait's adapter, through show-a-table, Plot's show-a-chart, write-a-document or the
-provider adapter that owns the kind, or, for the `approval`, `hand-off`, `document`, `code-run`
-and `code-output` kinds, from the Rust core, which adds a `document` card for a reply that made
-suggestions. Adding a kind SHALL NOT need a change to the event protocol, the link protocol or
-the Project database.
+Each Interactive Component kind SHALL be hand-coded in the UI, with a kebab-case `kind` name and a
+renderer for each of its versions (positive integers). Component previews SHALL come only from a
+Trait's adapter, through show-a-table, Plot's show-a-chart, show-an-image, write-a-document or the
+provider adapter that owns the kind, or, for the `approval`, `hand-off`, `document`, `code-run` and
+`code-output` kinds, from the Rust core, which adds a `document` card for a reply that made
+suggestions. Adding a kind SHALL NOT need a change to the event protocol, the link protocol or the
+Project database.
 
 #### Scenario: Kinds in this version
 - **WHEN** the app starts
 - **THEN** the UI renders `paper-sources` version 1, `theories` version 1, `table`
   version 1, `approval` version 1, `chart` version 2, `document` version 1, `hand-off`
-  version 1, `dataset-results` version 1, `code-run` version 1 and `code-output` version 1
+  version 1, `dataset-results` version 1, `code-run` version 1, `code-output` version 1 and
+  `image` version 1
 
 #### Scenario: Every listed kind is rendered
 - **WHEN** the app is built
@@ -362,8 +363,8 @@ persisted, and the call SHALL continue.
 - **THEN** the request fails with `invalid_component`, and nothing is persisted
 
 ### Requirement: Featuring a component on the Overview
-A chart or table component in a reply SHALL have a "Feature on Overview" button. Featuring it
-SHALL make it the Project's featured component, replacing any other, and the button SHALL
+A chart, table or image component in a reply SHALL have a "Feature on Overview" button. Featuring
+it SHALL make it the Project's featured component, replacing any other, and the button SHALL
 show it is featured while it is. Clicking it again SHALL remove it from the Overview. Other
 kinds SHALL NOT have the button.
 
@@ -376,6 +377,10 @@ kinds SHALL NOT have the button.
 - **WHEN** a table is featured and the user features a chart in another reply
 - **THEN** the chart replaces the table on the Overview, and the table's button no longer
   shows it as featured
+
+#### Scenario: Featuring a figure
+- **WHEN** the user clicks "Feature on Overview" on the image card of Coder's box plot
+- **THEN** that image becomes the Project's featured output
 
 #### Scenario: Paper sources
 - **WHEN** a reply holds a paper sources component
@@ -479,15 +484,19 @@ text saved as a hidden file the component links to.
 - **THEN** the component shows its start and end, and opens the full text on request
 
 ### Requirement: Code runs fold into one card
-A reply SHALL show each group of consecutive `code-run` and `code-output` components as one
-card, in the group's place, titled "Show code" with the number of runs. It SHALL start
-collapsed unless the group's last run failed, and SHALL expand and collapse from its header to
-show each run's code and output, with a line between runs and none under their headers. A `code-run` asking for Run or Don't run
-SHALL show outside the card.
+A reply SHALL show all its `code-run` and `code-output` components as one card after its other
+components, titled "Show code" with the number of runs. It SHALL start collapsed unless the
+reply's last run failed, and SHALL expand and collapse from its header to show each run's code
+and output, in order, with a line between runs and none under their headers. A `code-run` asking
+for Run or Don't run SHALL show outside the card, in its place.
 
 #### Scenario: Three runs
 - **WHEN** a code Step makes three runs that do not fail, then shows a table
-- **THEN** the reply shows one collapsed "Show code · 3 runs" card, then the table
+- **THEN** the reply shows the table, then one collapsed "Show code · 3 runs" card
+
+#### Scenario: Runs around a table
+- **WHEN** a code Step runs code, shows a table, then runs code again
+- **THEN** the reply shows the table, then one "Show code · 2 runs" card holding both runs
 
 #### Scenario: Expanding
 - **WHEN** the user expands the "Show code" card
@@ -516,3 +525,22 @@ why it failed.
 #### Scenario: Saved again
 - **WHEN** the Project holds `yield_by_site.svg` and the user saves the same chart again
 - **THEN** the new file is `yield_by_site-1.svg`
+
+### Requirement: Image component
+The UI SHALL draw an `image` version 1 component, preview `{ name, media_type }`, as a card titled
+with its file's name, holding its source file's image at the card's width and at most its own
+size. Clicking the image SHALL open the file. Its menu SHALL offer Open, Show in folder and Copy
+image, which copies the picture to the clipboard as PNG. When the file cannot be read, the card
+SHALL say the image could not be shown.
+
+#### Scenario: A figure
+- **WHEN** a reply holds an `image` of `yield_by_site.png`
+- **THEN** the reply shows a card `yield_by_site.png` with the figure
+
+#### Scenario: Copying an SVG
+- **WHEN** the user picks Copy image on the card of `layout.svg`
+- **THEN** the clipboard holds the picture as PNG
+
+#### Scenario: Missing file
+- **WHEN** the image's file was deleted
+- **THEN** the card says the image could not be shown
