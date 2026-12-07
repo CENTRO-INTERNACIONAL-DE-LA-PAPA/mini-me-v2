@@ -26,7 +26,7 @@ from code_runs import CodeRunRefused, run_code
 Frame = dict[str, Any]
 
 # The protocol version whose requests and frame shapes this stand-in answers.
-STAND_IN_PROTOCOL = 23
+STAND_IN_PROTOCOL = 24
 
 FIXTURE = Path(__file__).parents[2] / "src-tauri" / "fixtures" / "sidecar-frames.json"
 
@@ -41,6 +41,7 @@ NOT_RECORDED = "<not recorded>"
 # Python's own table only: the module-level functions also read the Windows registry, which
 # calls a CSV file `application/vnd.ms-excel` on machines with Excel.
 MEDIA_TYPES = mimetypes.MimeTypes()
+MEDIA_TYPES.add_type("text/markdown", ".qmd")
 
 
 class CoreError(Exception):
@@ -182,6 +183,7 @@ class StandIn:
             "conversation.results": self._results,
             "asset.read": self._read_asset,
             "asset.write": self._write_asset,
+            "document.write": self._write_document,
             "component.add": self._add_component,
             "component.read": self._read_component,
             "secret.get": self._secret,
@@ -302,6 +304,11 @@ class StandIn:
         asset = self._keep(
             str(params.get("name", "")), data, "written", hidden=bool(params.get("hidden"))
         )
+        return {"asset": asset.reference()}
+
+    def _write_document(self, params: Frame) -> Frame:
+        body = str(params.get("body", ""))
+        asset = self._keep(f"{params.get('title', '')}.qmd", body.encode(), "written", hidden=False)
         return {"asset": asset.reference()}
 
     def _add_component(self, params: Frame) -> Frame:

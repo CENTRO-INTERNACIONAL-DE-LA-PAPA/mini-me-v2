@@ -33,7 +33,7 @@ use crate::sync::locked;
 const ANSWER_TIMEOUT: Duration = Duration::from_secs(60);
 
 /// Requests whose answers carry IDs the core assigns, so later frames must use the core's.
-const ASSIGNS_IDS: &[&str] = &["asset.write", "component.add", "code.run"];
+const ASSIGNS_IDS: &[&str] = &["asset.write", "document.write", "component.add", "code.run"];
 
 /// A run folder's `frames.json`.
 #[derive(Deserialize)]
