@@ -1124,7 +1124,7 @@ pub async fn import_dropped(
     Ok(state.sort_added(project_id, added))
 }
 
-/// The bytes of an image Asset, for its thumbnail in the composer.
+/// The bytes of an image Asset, for its thumbnail in the composer or an `image` component.
 #[tauri::command(rename_all = "snake_case")]
 pub async fn read_image_asset(
     state: State<'_, AppState>,
