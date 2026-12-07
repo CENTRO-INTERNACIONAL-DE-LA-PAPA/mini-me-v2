@@ -14,7 +14,9 @@ CODE_RULE = (
     "printed. Each run starts fresh in its own folder: the files you pass as `inputs` are copies "
     "under input/<name>, and files it writes at the top of output/ are saved as new files of "
     "your reply. It has no network and cannot start other programs. pandas, numpy, scipy, "
-    "scikit-learn, statsmodels and openpyxl are installed; keep n_jobs=1. Print what you need."
+    "scikit-learn, statsmodels and openpyxl are installed; keep n_jobs=1. Print what you need. "
+    "To show a table to the user, save it as a CSV file and show it with show_table by that "
+    "file's asset_id, rather than printing it in full."
 )
 
 
@@ -27,7 +29,7 @@ class Code(Adapter):
     async def run(self, ctx: CallContext, input: dict[str, Any]) -> None:
         model = chat_model_of(ctx)
         # Imported here: the tools load pandas, which the sidecar starts without.
-        from mini_me_sidecar.tools.model import ModelTool
+        from mini_me_sidecar.tools.model import MODEL_TOOLS, ModelTool
 
         messages = await opening_messages(ctx, input, rule=CODE_RULE)
         key = await ctx.secret(model.provider)
@@ -51,8 +53,8 @@ class Code(Adapter):
             },
             run=PythonRuns().run_python,
         )
-        offered = {tool.name: tool}
-        chat = chat_model(model, key.reveal()).bind_tools([tool.schema()])
+        offered = {tool.name: tool, "show_table": MODEL_TOOLS["show_table"]}
+        chat = chat_model(model, key.reveal()).bind_tools([t.schema() for t in offered.values()])
         await converse(ctx, chat, messages, model, offered, key)
 
 
@@ -88,7 +90,10 @@ def bounded(result: dict[str, Any]) -> dict[str, Any]:
     return {
         "printed": cut(printed, room),
         "error": {**error, "traceback": cut(traceback, MAX_RESULT_CHARS - room)} if error else None,
-        "saved": [asset.get("name") for asset in result.get("saved") or []],
+        "saved": [
+            {"asset_id": asset.get("id"), "name": asset.get("name")}
+            for asset in result.get("saved") or []
+        ],
         "dropped": result.get("dropped") or [],
     }
 
