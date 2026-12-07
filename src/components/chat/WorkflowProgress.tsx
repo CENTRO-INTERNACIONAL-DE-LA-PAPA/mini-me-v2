@@ -5,6 +5,7 @@ import { CheckIcon } from "lucide-react";
 import type { Component, MessageStatus, MessageStep } from "../../protocol/types";
 import { approvalState } from "../interactive/approval";
 import { InteractiveComponent } from "../interactive/InteractiveComponent";
+import { ShowCode } from "../interactive/show-code";
 
 type StepState = "done" | "running" | "waiting" | "pending";
 
@@ -218,16 +219,29 @@ export function StepComponents({
   replyStatus: MessageStatus;
   color?: string;
 }) {
-  return components.map((component) => (
-    <InteractiveComponent
-      key={component.id}
-      component={component}
-      projectId={projectId}
-      messageId={messageId}
-      replyStatus={replyStatus}
-      color={color}
-    />
-  ));
+  const shared = { projectId, messageId, replyStatus, color };
+  return foldCodeRuns(components, replyStatus).map((item) =>
+    Array.isArray(item) ? (
+      <ShowCode key={item[0].id} components={item} {...shared} />
+    ) : (
+      <InteractiveComponent key={item.id} component={item} {...shared} />
+    ),
+  );
+}
+
+function foldCodeRuns(
+  components: Component[],
+  replyStatus: MessageStatus,
+): (Component | Component[])[] {
+  const items: (Component | Component[])[] = [];
+  for (const component of components) {
+    const code = component.kind === "code-run" || component.kind === "code-output";
+    const last = items[items.length - 1];
+    if (!code || isAskingCodeRun(component, replyStatus)) items.push(component);
+    else if (Array.isArray(last)) last.push(component);
+    else items.push([component]);
+  }
+  return items;
 }
 
 export function StepMark({ state, color }: { state: StepState; color?: string }) {

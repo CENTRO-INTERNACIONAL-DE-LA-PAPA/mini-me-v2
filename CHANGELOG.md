@@ -2,7 +2,7 @@
 
 ## New
 
-- Coder, a new Mini-Me, writes and runs Python on your files to answer a request. It shows you the code first and runs it only when you choose Run; in Settings → General you can let code run without asking.
+- Coder, a new Mini-Me, writes and runs Python on your files to answer a request. It shows you the code first and runs it only when you choose Run; in Settings → General you can let code run without asking. Its results show as tables, and the code it ran is folded under "Show code".
 - New documents cite Mini-Me: each comes with a `references.bib` file, and the preview and PDF end with References listing Mini-Me.
 - Add images to a document with Insert image, and save a chart from a reply as an image with "Save to Files" to use it in a document.
 
