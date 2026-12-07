@@ -753,10 +753,27 @@ PostgreSQL — so it is evidence that reduces what §10 has left to find, not a 
   than refusing it as stale — §5.3's own check, end to end.
 - §6.5 was read on screen, including the new sentence Settings shows when the keychain refuses.
 
-**Not covered, and why:** deleting through the app. Synthetic clicks could open its menu and use
-Rename but never activated Delete, which is a limit of driving the UI without a human, not a
-finding about the app. Deletion is covered by tests at both ends (the local sweep, and the
-service's soft-delete and purge against real PostgreSQL), but it has not been seen whole.
+- Messages: sending one stored it with `sequence_number` 1, its failed reply 2, and both reached
+  `messages` remotely carrying their text while history was on. Without §5.8's numbering no
+  message could have been ingested at all.
+- A reply that ends without reaching a provider still records `response_metrics`: it arrived with
+  `latency_ms = 6`, `active_duration_ms = 6`, `ttft_ms` **NULL** (nothing was ever shown, so there
+  is no first token to time) and the normalized `error_code = model_not_set`.
+- **Consent decided at enqueue, not at send.** A message queued while "Share conversation history"
+  was **off** was stamped `(metrics 0, history NULL)`; history was switched back **on** before the
+  drain, and the row still reached the server with `content` **NULL**, while the two queued while
+  it was on kept their text. Reading the switch at send time would have sent it. Switching a tier
+  on left its generation at 4, as §5.1 requires -- only switching off advances it.
+- Deleting a Conversation cleared `conversations`, `messages`, `response_metrics` **and**
+  `conversation_identities` locally, leaving one `('conversation', 'delete', NULL, NULL)` row --
+  no generation stamp, as a deletion carries none. Remotely it wrote the tombstone and set
+  `deleted_at` while the conversation and all four messages stayed **physically present**: the
+  soft delete §9.2 corrected, without which the retention window would not exist.
+
+**Not covered, and why:** anything that needs a real model invocation -- `model_calls` and a real
+`ttft_ms`, an approval pause, a cancellation, recovery after a kill (§10.2-10.6). The workstation's
+GPU could not load a model. The scheduled purge was not watched elapse either; it is covered by
+the service's own tests against real PostgreSQL.
 
 ## Workflow follow-up
 
