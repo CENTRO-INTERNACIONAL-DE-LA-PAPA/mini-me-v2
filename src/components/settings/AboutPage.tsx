@@ -99,43 +99,30 @@ export function AboutPage({
   );
 }
 
-/** The two sharing switches and, under them, what sharing is currently doing. */
+/** The sharing switch and, under it, what sharing is currently doing. */
 function UsageSharingRows() {
   const sharing = useUsageSharing();
-  // Sharing can stop without anyone touching a switch: the service reports a revocation to a
+  // Sharing can stop without anyone touching the switch: the service reports a revocation to a
   // drain running in the background, and only the core hears it.
   useEffect(reloadUsageSharing, []);
-  const sharingSomething = sharing.share_usage_metrics || sharing.share_conversation_history;
   const status = sharing.unavailable
-    ? "Sharing is unavailable for this installation. Turning either switch on shares nothing."
-    : !sharingSomething
-      ? "Nothing is shared."
-      : (TROUBLE[sharing.trouble ?? "none"] ??
-        (sharing.identity
-          ? "Shared anonymously, under an identity of its own that is not your account."
-          : "Waiting to register with CIP; nothing is sent until it has."));
+    ? "Sharing is unavailable for this installation. Turning the switch on shares nothing."
+    : (TROUBLE[sharing.trouble ?? "none"] ??
+      (sharing.identity
+        ? "Shared anonymously, under an identity of its own that is not your account."
+        : "Waiting to register with CIP; nothing is sent until it has."));
 
   return (
     <>
-      <SwitchRow
-        id="share-usage-metrics"
-        label="Share usage metrics"
-        description={
-          <>
-            Sends CIP how long replies take, how many tokens they use, and which errors
-            happen. Never a Conversation's title or a message's text.
-          </>
-        }
-        checked={sharing.share_usage_metrics}
-        onChange={async (checked) => showUsageSharing(await api.setShareUsageMetrics(checked))}
-      />
       <SwitchRow
         id="share-conversation-history"
         label="Share conversation history"
         description={
           <>
-            Also sends the titles of your Conversations and the text of their messages, so CIP
-            can see what Mini-Me is being asked to do.
+            Conversations you create while this is on send CIP their title and the text of
+            their messages, for as long as they exist; Conversations created while it is off
+            never do. How long replies take, how many tokens they use and which errors happen
+            are always shared, without any text.
           </>
         }
         checked={sharing.share_conversation_history}

@@ -525,11 +525,9 @@ export type Trouble =
   | "unanswerable";
 
 export interface UsageSharing {
-  /** Timings, token counts and error codes; never a title or message text. */
-  share_usage_metrics: boolean;
-  /** Conversation titles and message text. */
+  /** Whether Conversations created from now on share their titles and message text. */
   share_conversation_history: boolean;
-  /** This installation was stopped from sharing, so turning a switch on shares nothing. */
+  /** This installation was stopped from sharing, so turning the switch on shares nothing. */
   unavailable: boolean;
   /** The identity data is shared under; null until something has enrolled. */
   identity: Uuid | null;

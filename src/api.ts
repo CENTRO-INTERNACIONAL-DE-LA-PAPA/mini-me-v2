@@ -300,7 +300,6 @@ export const api = {
   /** Whether usage data is shared with CIP, and whether sharing is available at all. */
   getUsageSharing: () => invoke<UsageSharing>("get_usage_sharing"),
   /** Each returns the state that stands afterward, including "sharing unavailable". */
-  setShareUsageMetrics: (on: boolean) => invoke<UsageSharing>("set_share_usage_metrics", { on }),
   setShareConversationHistory: (on: boolean) =>
     invoke<UsageSharing>("set_share_conversation_history", { on }),
   /** The feature flags that are on. */

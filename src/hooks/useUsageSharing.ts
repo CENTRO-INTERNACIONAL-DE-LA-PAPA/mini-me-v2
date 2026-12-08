@@ -2,9 +2,8 @@ import { api } from "../api";
 import type { UsageSharing } from "../protocol/types";
 import { sharedValue } from "./sharedValue";
 
-/** Before it has loaded: the switches are off and nothing says sharing is unavailable. */
+/** Before it has loaded: the switch is off and nothing says sharing is unavailable. */
 const UNKNOWN: UsageSharing = {
-  share_usage_metrics: false,
   share_conversation_history: false,
   unavailable: false,
   identity: null,
