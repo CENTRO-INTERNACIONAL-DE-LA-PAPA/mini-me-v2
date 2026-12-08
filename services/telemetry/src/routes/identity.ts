@@ -3,7 +3,7 @@ import { z } from "zod";
 import { authenticate } from "../auth.ts";
 import { readBody } from "../body.ts";
 import type { AppEnv } from "../context.ts";
-import { consentRev, findById, revocationReason } from "../installations.ts";
+import { findById, revocationReason } from "../installations.ts";
 import { isUniqueViolation } from "../pg-errors.ts";
 import { limitEnrollingIdentity, rateLimit } from "../rate-limit.ts";
 import { TOKEN_HASH_BYTES, hashesEqual } from "../tokens.ts";
@@ -26,10 +26,6 @@ const enrollBody = z
   .strict();
 
 const rotateBody = z.object({ new_token_hash: tokenHash }).strict();
-
-const consentBody = z
-  .object({ share_metrics: z.boolean(), share_history: z.boolean(), expected_rev: z.int().min(0) })
-  .strict();
 
 const revokeBody = z.object({}).strict();
 
@@ -109,34 +105,6 @@ identityRoutes.post("/rotate", authenticate(), async (c) => {
   if (current === null) throw new Error("authenticated installation absent from the database");
   if (hashesEqual(body.new_token_hash, current.token_hash)) return c.json({});
   return c.json({ error: "rotation_conflict" }, 409);
-});
-
-identityRoutes.post("/consent", authenticate(), async (c) => {
-  const body = await readBody(c, consentBody);
-  const db = c.get("db");
-  const installation = c.get("installation");
-
-  const applied = await db.query<{ consent_rev: string }>(
-    `UPDATE installations
-        SET share_metrics = $2, share_history = $3, consent_rev = consent_rev + 1
-      WHERE installation_id = $1 AND consent_rev = $4
-      RETURNING consent_rev`,
-    [installation.installation_id, body.share_metrics, body.share_history, body.expected_rev],
-  );
-  const updated = applied.rows[0];
-  if (updated !== undefined) return c.json({ consent_rev: Number(updated.consent_rev) });
-
-  // The caller's revision is stale, so it is told what the record actually says rather than
-  // being left to guess whether its own update or someone else's is the one that stands.
-  const current = (await findById(db, installation.installation_id)) ?? installation;
-  return c.json(
-    {
-      current_rev: consentRev(current),
-      share_metrics: current.share_metrics,
-      share_history: current.share_history,
-    },
-    409,
-  );
 });
 
 identityRoutes.post("/revoke", authenticate({ allowRevoked: true }), async (c) => {

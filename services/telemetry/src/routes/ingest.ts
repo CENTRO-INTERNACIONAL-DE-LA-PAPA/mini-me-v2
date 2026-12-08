@@ -24,8 +24,9 @@ ingestRoutes.post(
   rateLimit("ingest"),
   async (c) => {
     const batch = await readBody(c, ingestBody);
+    const { installation_id, channel } = c.get("installation");
     try {
-      return c.json(await applyBatch(c.get("db"), c.get("installation").installation_id, batch));
+      return c.json(await applyBatch(c.get("db"), installation_id, channel, batch));
     } catch (error) {
       if (!(error instanceof InvalidBatch)) throw error;
       // Invalid client data is permanent: a `5xx` would be retried for ever, while this `422` is

@@ -32,16 +32,14 @@ function reEnroll(installationId: string, token: string): Promise<Result> {
   });
 }
 
-// Whether a token authenticates is all this asks. A consent update naming a revision the record
-// does not hold is refused before anything is written, so asking leaves the record exactly as it
-// was — unlike a rotation, which would answer the question by changing the answer.
-const AUTHENTICATED = 409;
+// Whether a token authenticates is all this asks. An empty ingest batch is applied as nothing,
+// so asking leaves every record exactly as it was — unlike a rotation, which would answer the
+// question by changing the answer.
+const AUTHENTICATED = 200;
 const UNAUTHENTICATED = 401;
-const NO_SUCH_REVISION = 9_999;
 
 async function authenticating(token: string): Promise<number> {
-  const probe = { share_metrics: false, share_history: false, expected_rev: NO_SUCH_REVISION };
-  return (await post("/v1/consent", probe, token)).status;
+  return (await post("/v1/ingest", {}, token)).status;
 }
 
 // Administrative revocation is not an endpoint: it is this statement, run by whoever administers
@@ -59,14 +57,6 @@ async function revocation(installationId: string): Promise<{ revoked_at: Date; r
     [installationId],
   );
   return rows[0]!;
-}
-
-async function consentRevisions(...installationIds: string[]): Promise<Record<string, number>> {
-  const { rows } = await db.pool.query<{ installation_id: string; consent_rev: string }>(
-    "SELECT installation_id, consent_rev FROM installations WHERE installation_id = ANY($1)",
-    [installationIds],
-  );
-  return Object.fromEntries(rows.map((row) => [row.installation_id, Number(row.consent_rev)]));
 }
 
 async function storedTokens(installationId: string): Promise<{ current: string; previous: string | null }> {
@@ -167,25 +157,14 @@ test("a hash two installations both match authenticates as neither", async () =>
     }),
   ).toEqual({ status: 201, body: {} });
 
-  const consent = { share_metrics: true, share_history: false, expected_rev: 0 };
-  expect(await post("/v1/consent", consent, holder.token)).toEqual({
-    status: 401,
-    body: { error: "unauthenticated" },
-  });
-  expect(await consentRevisions(holder.installationId, rotating.installationId)).toEqual({
-    [holder.installationId]: 0,
-    [rotating.installationId]: 0,
-  });
+  expect(await authenticating(holder.token)).toBe(UNAUTHENTICATED);
 
   // With the grace window closed only one row matches, and the hash is the holder's alone again.
   await db.pool.query(
     "UPDATE installations SET previous_token_expires_at = now() - interval '1 second' WHERE installation_id = $1",
     [rotating.installationId],
   );
-  expect(await post("/v1/consent", consent, holder.token)).toEqual({
-    status: 200,
-    body: { consent_rev: 1 },
-  });
+  expect(await authenticating(holder.token)).toBe(AUTHENTICATED);
 });
 
 test("rotating into a credential another installation holds is refused, not a server error", async () => {
@@ -275,23 +254,6 @@ test("a forged X-Forwarded-For prefix does not split one source across counters"
   expect(added).toHaveLength(1);
 });
 
-test("a stale consent revision is refused and answered with the state that stands", async () => {
-  const { token } = await enroll();
-
-  expect(
-    await post("/v1/consent", { share_metrics: true, share_history: false, expected_rev: 0 }, token),
-  ).toEqual({ status: 200, body: { consent_rev: 1 } });
-
-  expect(
-    await post("/v1/consent", { share_metrics: false, share_history: true, expected_rev: 0 }, token),
-  ).toEqual({ status: 409, body: { current_rev: 1, share_metrics: true, share_history: false } });
-
-  // The refused call left the revision alone, so the retry it prompts is the one that applies.
-  expect(
-    await post("/v1/consent", { share_metrics: false, share_history: true, expected_rev: 1 }, token),
-  ).toEqual({ status: 200, body: { consent_rev: 2 } });
-});
-
 test("self-revocation is idempotent and never replaces an administrative revocation", async () => {
   const mine = await enroll();
   expect(await post("/v1/revoke", {}, mine.token)).toEqual({ status: 200, body: {} });
@@ -331,12 +293,9 @@ test("an authenticated call from a revoked installation reports the reason that 
       status: 401,
       body: { error: "revoked", reason },
     });
-    expect(
-      await post(
-        "/v1/consent",
-        { share_metrics: true, share_history: false, expected_rev: 0 },
-        revoked.token,
-      ),
-    ).toEqual({ status: 401, body: { error: "revoked", reason } });
+    expect(await post("/v1/ingest", {}, revoked.token)).toEqual({
+      status: 401,
+      body: { error: "revoked", reason },
+    });
   }
 });

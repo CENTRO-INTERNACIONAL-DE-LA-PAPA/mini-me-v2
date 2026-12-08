@@ -23,6 +23,7 @@ const timestamp = z.iso.datetime({ offset: true });
 // `title` and `content` are `.optional()`, never nullable: a client that may not share them omits
 // the field entirely (design/api-contract.md). Every other nullable field is a value that exists
 // and is empty — a reply that had no error, an invocation that was not streamed — so it is sent.
+// `share_content` is the client's decision for this conversation, taken once when it was created.
 const conversationEntry = z
   .object({
     operation_id: operationId,
@@ -31,6 +32,7 @@ const conversationEntry = z
     created_at: timestamp,
     last_activity_at: timestamp,
     sync_rev: z.int().min(0),
+    share_content: z.boolean(),
     title: z.string().optional(),
   })
   .strict();
@@ -109,17 +111,13 @@ export const ingestBody = z
 
 export type Batch = z.output<typeof ingestBody>;
 
-// `tombstoned` and `stale_sync_rev` are safe no-ops the client dequeues exactly like an applied
-// operation; `consent_metrics_off` is an entry the server dropped because the installation's
-// metrics consent is currently off. None of the three is a failure.
-type SkipReason = "tombstoned" | "stale_sync_rev" | "consent_metrics_off";
+// Both are safe no-ops the client dequeues exactly like an applied operation; neither is a failure.
+type SkipReason = "tombstoned" | "stale_sync_rev";
 
 export type Acknowledgement = {
   applied: string[];
   skipped: { operation_id: string; reason: SkipReason }[];
 };
-
-type Consent = { channel: Channel; share_metrics: boolean; share_history: boolean };
 
 // A batch the stored data refuses for what it contains. It is a permanent client error — the next
 // attempt at the same bytes is as wrong as this one — so the route answers it with a `422` the
@@ -160,16 +158,19 @@ function lockOrder(batch: Batch): string[] {
   return [...ids].sort();
 }
 
-// Read inside the transaction rather than taken from the authenticated row, so a consent update
-// that commits while this request is being read cannot be applied to only part of it.
-async function currentConsent(client: PoolClient, installationId: string): Promise<Consent> {
-  const { rows } = await client.query<Consent>(
-    "SELECT channel, share_metrics, share_history FROM installations WHERE installation_id = $1",
-    [installationId],
+// Which of these conversations share their text, as stored — never as the request claims. Read
+// after the batch's own conversation upserts, so a conversation this batch creates is covered.
+async function sharingContent(
+  client: PoolClient,
+  installationId: string,
+  conversationIds: string[],
+): Promise<Set<string>> {
+  const { rows } = await client.query<{ id: string }>(
+    `SELECT id FROM conversations
+      WHERE installation_id = $1 AND id = ANY($2::uuid[]) AND share_content`,
+    [installationId, conversationIds],
   );
-  const consent = rows[0];
-  if (consent === undefined) throw new Error("authenticated installation absent from the database");
-  return consent;
+  return new Set(rows.map((row) => row.id));
 }
 
 async function tombstones(
@@ -207,45 +208,52 @@ async function softDelete(
 
 // Matching no row means the stored `sync_rev` is at least the incoming one: the update is a
 // delayed retry of something already superseded, including a title-only change that arrived late.
-// A title is only ever written when one was sent and consent allows it; a later upsert without one
-// leaves whatever is stored alone rather than erasing it.
+// `share_content` is written once and never updated: the first value the service saw stands, and
+// a title is stored only while it is true. A later upsert without a title leaves whatever is
+// stored alone rather than erasing it.
 async function upsertConversation(
   client: PoolClient,
   installationId: string,
-  consent: Consent,
+  channel: Channel,
   entry: Batch["conversations"][number],
 ): Promise<boolean> {
   const { rowCount } = await client.query(
     `INSERT INTO conversations
-       (installation_id, id, project_id, channel, created_at, last_activity_at, sync_rev, title)
-     VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+       (installation_id, id, project_id, channel, created_at, last_activity_at, sync_rev,
+        share_content, title)
+     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
      ON CONFLICT (installation_id, id) DO UPDATE
         SET project_id = EXCLUDED.project_id,
             created_at = EXCLUDED.created_at,
             last_activity_at = EXCLUDED.last_activity_at,
             sync_rev = EXCLUDED.sync_rev,
-            title = COALESCE(EXCLUDED.title, conversations.title)
+            title = CASE WHEN conversations.share_content
+                         THEN COALESCE(EXCLUDED.title, conversations.title)
+                         ELSE NULL END
       WHERE EXCLUDED.sync_rev > conversations.sync_rev`,
     [
       installationId,
       entry.id,
       entry.project_id,
-      consent.channel,
+      channel,
       entry.created_at,
       entry.last_activity_at,
       entry.sync_rev,
-      consent.share_history ? (entry.title ?? null) : null,
+      entry.share_content,
+      entry.share_content ? (entry.title ?? null) : null,
     ],
   );
   return rowCount === 1;
 }
 
 // False when a message with this id is stored under another conversation: the `ON CONFLICT` guard
-// is what keeps the update from reaching a conversation the entry never named.
+// is what keeps the update from reaching a conversation the entry never named. `shared` is the
+// conversation's stored `share_content`, which alone decides whether `content` is kept.
 async function upsertMessage(
   client: PoolClient,
   installationId: string,
-  consent: Consent,
+  channel: Channel,
+  shared: boolean,
   entry: Batch["messages"][number],
 ): Promise<boolean> {
   const { rowCount } = await client.query(
@@ -260,14 +268,14 @@ async function upsertMessage(
     [
       installationId,
       entry.id,
-      consent.channel,
+      channel,
       entry.conversation_id,
       entry.author_kind,
       entry.author_id,
       entry.status,
       entry.reply_to,
       entry.sequence_number,
-      consent.share_history ? (entry.content ?? null) : null,
+      shared ? (entry.content ?? null) : null,
       entry.created_at,
     ],
   );
@@ -278,7 +286,7 @@ async function upsertMessage(
 async function upsertResponseMetric(
   client: PoolClient,
   installationId: string,
-  consent: Consent,
+  channel: Channel,
   entry: Batch["response_metrics"][number],
 ): Promise<boolean> {
   const { rowCount } = await client.query(
@@ -296,7 +304,7 @@ async function upsertResponseMetric(
     [
       installationId,
       entry.message_id,
-      consent.channel,
+      channel,
       entry.conversation_id,
       entry.latency_ms,
       entry.active_duration_ms,
@@ -312,7 +320,7 @@ async function upsertResponseMetric(
 async function upsertModelCall(
   client: PoolClient,
   installationId: string,
-  consent: Consent,
+  channel: Channel,
   entry: Batch["model_calls"][number],
 ): Promise<boolean> {
   const { rowCount } = await client.query(
@@ -336,7 +344,7 @@ async function upsertModelCall(
     [
       installationId,
       entry.id,
-      consent.channel,
+      channel,
       entry.conversation_id,
       entry.message_id,
       entry.call_id,
@@ -395,6 +403,7 @@ function parentsFirst(entries: Batch["messages"]): Batch["messages"] {
 async function applyEntries(
   client: PoolClient,
   installationId: string,
+  channel: Channel,
   batch: Batch,
 ): Promise<Acknowledgement> {
   const conversationIds = lockOrder(batch);
@@ -402,7 +411,6 @@ async function applyEntries(
     await lockConversation(client, installationId, conversationId);
   }
 
-  const consent = await currentConsent(client, installationId);
   const deleted = await tombstones(client, installationId, conversationIds);
   const ack: Acknowledgement = { applied: [], skipped: [] };
   const skip = (id: string, reason: SkipReason) => ack.skipped.push({ operation_id: id, reason });
@@ -415,24 +423,31 @@ async function applyEntries(
 
   for (const entry of batch.conversations) {
     if (deleted.has(entry.id)) skip(entry.operation_id, "tombstoned");
-    else if (await upsertConversation(client, installationId, consent, entry)) {
+    else if (await upsertConversation(client, installationId, channel, entry)) {
       ack.applied.push(entry.operation_id);
     } else skip(entry.operation_id, "stale_sync_rev");
   }
 
+  const shared = await sharingContent(client, installationId, conversationIds);
   for (const entry of parentsFirst(batch.messages)) {
     if (deleted.has(entry.conversation_id)) skip(entry.operation_id, "tombstoned");
     else {
-      if (!(await upsertMessage(client, installationId, consent, entry))) throw wrongConversation();
+      const stored = await upsertMessage(
+        client,
+        installationId,
+        channel,
+        shared.has(entry.conversation_id),
+        entry,
+      );
+      if (!stored) throw wrongConversation();
       ack.applied.push(entry.operation_id);
     }
   }
 
   for (const entry of batch.response_metrics) {
     if (deleted.has(entry.conversation_id)) skip(entry.operation_id, "tombstoned");
-    else if (!consent.share_metrics) skip(entry.operation_id, "consent_metrics_off");
     else {
-      if (!(await upsertResponseMetric(client, installationId, consent, entry))) {
+      if (!(await upsertResponseMetric(client, installationId, channel, entry))) {
         throw wrongConversation();
       }
       ack.applied.push(entry.operation_id);
@@ -441,9 +456,8 @@ async function applyEntries(
 
   for (const entry of batch.model_calls) {
     if (deleted.has(entry.conversation_id)) skip(entry.operation_id, "tombstoned");
-    else if (!consent.share_metrics) skip(entry.operation_id, "consent_metrics_off");
     else {
-      if (!(await upsertModelCall(client, installationId, consent, entry))) {
+      if (!(await upsertModelCall(client, installationId, channel, entry))) {
         throw wrongConversation();
       }
       ack.applied.push(entry.operation_id);
@@ -454,17 +468,19 @@ async function applyEntries(
 }
 
 // One transaction for the whole batch; the acknowledgement it returns is only ever sent after the
-// commit it describes.
+// commit it describes. `channel` is the authenticated installation's: the request never carries
+// it, and every analytical row needs it.
 export async function applyBatch(
   pool: Pool,
   installationId: string,
+  channel: Channel,
   batch: Batch,
 ): Promise<Acknowledgement> {
   const client = await pool.connect();
   try {
     await client.query("BEGIN");
     try {
-      const ack = await applyEntries(client, installationId, batch);
+      const ack = await applyEntries(client, installationId, channel, batch);
       await client.query("COMMIT");
       return ack;
     } catch (error) {

@@ -3,9 +3,8 @@ import type { Queryable } from "./db.ts";
 export type RevocationReason = "self" | "admin";
 export type Channel = "production" | "canary" | "dev";
 
-// Field names mirror `installations`' columns so this type can be read against
-// `migrations/0001_init.sql` directly. `consent_rev` is a BIGINT, which the driver hands back as
-// text; `previous_valid` is not a column but the grace window evaluated on the server's clock.
+// Field names mirror `installations`' columns so this type can be read against the migrations
+// directly; `previous_valid` is not a column but the grace window evaluated on the server's clock.
 export type Installation = {
   installation_id: string;
   token_hash: Buffer;
@@ -14,14 +13,11 @@ export type Installation = {
   previous_valid: boolean | null;
   revoked_at: Date | null;
   revoked_reason: RevocationReason | null;
-  share_metrics: boolean;
-  share_history: boolean;
-  consent_rev: string;
 };
 
 const COLUMNS = `installation_id, token_hash, channel, previous_token_hash,
   previous_token_expires_at > now() AS previous_valid,
-  revoked_at, revoked_reason, share_metrics, share_history, consent_rev`;
+  revoked_at, revoked_reason`;
 
 // The same hash can sit in several rows at once: a current credential and any number of superseded
 // ones still inside their grace windows, which the unique index over `token_hash` alone does not
@@ -56,8 +52,4 @@ export async function findById(db: Queryable, installationId: string): Promise<I
 // mint a fresh identity and resume, which is exactly what an administrative revocation stops.
 export function revocationReason(installation: Installation): RevocationReason {
   return installation.revoked_reason === "self" ? "self" : "admin";
-}
-
-export function consentRev(installation: Installation): number {
-  return Number(installation.consent_rev);
 }

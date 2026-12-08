@@ -32,7 +32,9 @@ const AT = new Date("2026-12-05T10:00:00.000Z").toISOString();
 type Entry = { operation_id: string } & Record<string, unknown>;
 type Batch = Record<string, Entry[]>;
 
-function conversation(id: string, syncRev: number, title?: string): Entry {
+// A conversation shares its text unless a test says otherwise: the title is sent either way, so
+// that what the service stores is what its own record decides, never what the request carried.
+function conversation(id: string, syncRev: number, title?: string, shareContent = true): Entry {
   return {
     operation_id: randomUUID(),
     id,
@@ -40,6 +42,7 @@ function conversation(id: string, syncRev: number, title?: string): Entry {
     created_at: AT,
     last_activity_at: AT,
     sync_rev: syncRev,
+    share_content: shareContent,
     ...(title === undefined ? {} : { title }),
   };
 }
@@ -130,20 +133,6 @@ async function ingest(batch: Batch, token: string): Promise<Acknowledged> {
   };
 }
 
-// Consent starts off for both tiers, so every installation that is to share anything says so
-// first — the server reads its own record, not the request.
-async function sharing(metrics = true, history = true): Promise<Enrolled> {
-  const enrolled = await enroll();
-  expect(
-    await post(
-      "/v1/consent",
-      { share_metrics: metrics, share_history: history, expected_rev: 0 },
-      enrolled.token,
-    ),
-  ).toEqual({ status: 200, body: { consent_rev: 1 } });
-  return enrolled;
-}
-
 type Counts = {
   conversations: number;
   messages: number;
@@ -181,12 +170,20 @@ async function visibleCounts(installationId: string): Promise<Counts> {
   return rows[0]!;
 }
 
+type StoredConversation = {
+  sync_rev: string;
+  share_content: boolean;
+  title: string | null;
+  purge_after: Date | null;
+};
+
 async function storedConversation(
   installationId: string,
   id: string,
-): Promise<{ sync_rev: string; title: string | null; purge_after: Date | null } | null> {
-  const { rows } = await db.pool.query<{ sync_rev: string; title: string | null; purge_after: Date | null }>(
-    "SELECT sync_rev, title, purge_after FROM conversations WHERE installation_id = $1 AND id = $2",
+): Promise<StoredConversation | null> {
+  const { rows } = await db.pool.query<StoredConversation>(
+    `SELECT sync_rev, share_content, title, purge_after FROM conversations
+      WHERE installation_id = $1 AND id = $2`,
     [installationId, id],
   );
   return rows[0] ?? null;
@@ -212,7 +209,7 @@ async function tombstoneCount(installationId: string): Promise<number> {
 }
 
 test("a resent batch is stored once and acknowledged the same way again", async () => {
-  const { installationId, token } = await sharing();
+  const { installationId, token } = await enroll();
   const batch = wholeReply(randomUUID(), "Potato trial notes", "How did the trial go?");
 
   const first = await ingest(batch, token);
@@ -238,7 +235,7 @@ test("a resent batch is stored once and acknowledged the same way again", async 
 });
 
 test("a conversation update carrying an older sync_rev is skipped, not applied", async () => {
-  const { installationId, token } = await sharing();
+  const { installationId, token } = await enroll();
   const id = randomUUID();
 
   const newer = conversation(id, 5, "Newer");
@@ -256,51 +253,43 @@ test("a conversation update carrying an older sync_rev is skipped, not applied",
   });
 });
 
-test("consent that is off drops the field or the entry and leaves the rest of the batch alone", async () => {
-  const metricsOnly = await sharing(true, false);
-  const withoutHistory = wholeReply(randomUUID(), "A title", "Some message text");
-  expect(await ingest(withoutHistory, metricsOnly.token)).toEqual({
+test("text sent for a conversation that does not share it is dropped, and the decision never flips", async () => {
+  const { installationId, token } = await enroll();
+  const id = randomUUID();
+  const messageId = randomUUID();
+  const unshared = {
+    conversations: [conversation(id, 1, "A title", false)],
+    messages: [message(id, messageId, "Some message text")],
+    response_metrics: [responseMetric(id, messageId)],
+  };
+  expect(await ingest(unshared, token)).toEqual({
     status: 200,
-    applied: operationIds(withoutHistory),
+    applied: operationIds(unshared),
     skipped: [],
   });
-  expect(await physicalCounts(metricsOnly.installationId)).toEqual({
-    conversations: 1,
-    messages: 1,
-    response_metrics: 1,
-    model_calls: 1,
+  expect(await storedConversation(installationId, id)).toMatchObject({
+    share_content: false,
+    title: null,
   });
-  const { rows } = await db.pool.query<{ title: string | null; content: string | null }>(
-    `SELECT c.title, m.content FROM conversations c
-       JOIN messages m ON m.installation_id = c.installation_id AND m.conversation_id = c.id
-      WHERE c.installation_id = $1`,
-    [metricsOnly.installationId],
-  );
-  expect(rows[0]).toEqual({ title: null, content: null });
+  expect(await storedMessage(installationId, messageId)).toEqual({
+    conversation_id: id,
+    content: null,
+  });
 
-  const historyOnly = await sharing(false, true);
-  const withoutMetrics = wholeReply(randomUUID(), "A title", "Some message text");
-  const acknowledged = await ingest(withoutMetrics, historyOnly.token);
-  expect(acknowledged.status).toBe(200);
-  expect(acknowledged.applied).toEqual(
-    [...withoutMetrics.conversations!, ...withoutMetrics.messages!]
-      .map((entry) => entry.operation_id)
-      .sort(),
-  );
-  expect(acknowledged.skipped.map((entry) => entry.reason)).toEqual([
-    "consent_metrics_off",
-    "consent_metrics_off",
-  ]);
-  expect(await physicalCounts(historyOnly.installationId)).toEqual({
-    conversations: 1,
-    messages: 1,
-    response_metrics: 0,
-    model_calls: 0,
+  // A later upsert claiming the conversation shares its text after all changes nothing: the
+  // first value the service saw is the one it keeps, so a client bug cannot re-open the question.
+  const claimed = { conversations: [conversation(id, 2, "A title", true)] };
+  expect((await ingest(claimed, token)).applied).toEqual(operationIds(claimed));
+  expect(await storedConversation(installationId, id)).toMatchObject({
+    sync_rev: "2",
+    share_content: false,
+    title: null,
   });
+  expect((await physicalCounts(installationId)).response_metrics).toBe(1);
 });
 
 test("a request waits for the conversation's lock, and a concurrent delete and upsert cannot interleave", async () => {
-  const { installationId, token } = await sharing();
+  const { installationId, token } = await enroll();
   const id = randomUUID();
   expect((await ingest({ conversations: [conversation(id, 1, "First")] }, token)).status).toBe(200);
 
@@ -338,7 +327,7 @@ test("a request waits for the conversation's lock, and a concurrent delete and u
 });
 
 test("two batches touching the same conversations in opposite orders do not deadlock", async () => {
-  const { token } = await sharing();
+  const { token } = await enroll();
   const first = randomUUID();
   const second = randomUUID();
 
@@ -354,7 +343,7 @@ test("two batches touching the same conversations in opposite orders do not dead
 });
 
 test("a deleted conversation keeps its data physically, hidden from ordinary queries, until it is purged", async () => {
-  const { installationId, token } = await sharing();
+  const { installationId, token } = await enroll();
   const id = randomUUID();
   expect((await ingest(wholeReply(id, "To delete", "Please delete this"), token)).status).toBe(200);
 
@@ -414,7 +403,7 @@ test("a deleted conversation keeps its data physically, hidden from ordinary que
 });
 
 test("a conversation named in another case is the same conversation", async () => {
-  const { installationId, token } = await sharing();
+  const { installationId, token } = await enroll();
   const id = randomUUID();
   expect((await ingest({ conversations: [conversation(id, 1, "As stored")] }, token)).status).toBe(
     200,
@@ -432,7 +421,7 @@ test("a conversation named in another case is the same conversation", async () =
 });
 
 test("an entity id cannot be written into a conversation it does not belong to", async () => {
-  const { installationId, token } = await sharing();
+  const { installationId, token } = await enroll();
   const deleted = randomUUID();
   const messageId = randomUUID();
   const original = "The message as it was";
@@ -470,7 +459,7 @@ test("an entity id cannot be written into a conversation it does not belong to",
 });
 
 test("a body that declares no size is still refused past the limit", async () => {
-  const { installationId, token } = await sharing();
+  const { installationId, token } = await enroll();
 
   // `app.request` builds a request carrying no `Content-Length` at all, which is exactly the one
   // the declared-size gate cannot see: the limit has to hold while the body arrives.
@@ -486,7 +475,7 @@ test("a body that declares no size is still refused past the limit", async () =>
 });
 
 test("a reply is stored when the message it answers is later in the same batch", async () => {
-  const { installationId, token } = await sharing();
+  const { installationId, token } = await enroll();
   const id = randomUUID();
   const answered = randomUUID();
   const batch = {
@@ -506,7 +495,7 @@ test("a reply is stored when the message it answers is later in the same batch",
 });
 
 test("data the schema refuses is a permanent client error, not a server one", async () => {
-  const { installationId, token } = await sharing();
+  const { installationId, token } = await enroll();
   const id = randomUUID();
   const messageId = randomUUID();
   const stored = {
@@ -546,7 +535,7 @@ test("data the schema refuses is a permanent client error, not a server one", as
 });
 
 test("a request over its rate limit is refused and nothing in it is stored", async () => {
-  const { installationId, token } = await sharing();
+  const { installationId, token } = await enroll();
   expect((await ingest(wholeReply(randomUUID(), "Counted", "Counted"), token)).status).toBe(200);
 
   const ceiling = Math.max(...LIMITS.ingest.map((limit) => limit.allowance));
@@ -566,7 +555,7 @@ test("a request over its rate limit is refused and nothing in it is stored", asy
 });
 
 test("no log line carries a token, a request body, or a database error's own detail", async () => {
-  const { installationId, token } = await sharing();
+  const { installationId, token } = await enroll();
   const lines: string[] = [];
   const record = (...args: unknown[]) => void lines.push(args.join(" "));
   const log = vi.spyOn(console, "log").mockImplementation(record);
