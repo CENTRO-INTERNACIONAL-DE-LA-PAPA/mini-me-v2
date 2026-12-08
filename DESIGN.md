@@ -253,6 +253,8 @@ Hover hints are tooltips (`Hint`), never the browser's `title`: white, 1px `--bo
 
 White, 1px `--border`, `rounded-xl`, no shadow. Items `rounded-lg`; the highlighted item is `--accent`, never black. A confirmation is a popover under its button, aligned to its right edge: the question, a ghost Keep holding the focus, and a destructive action (`ConfirmButton`, or `ConfirmActions` inside a popover that already exists). Nothing asks inline. A popover that reports a result holds one solid button to act on it.
 
+A question with more than one answer, such as a file name already taken, is a wider popover (`w-sm`) under its button, aligned to its right edge: a title, a muted line, and its answers on the right, a ghost Cancel holding the focus, then a secondary choice, then one solid button. Escape or a click outside cancels.
+
 ---
 
 ## 8. Iconography

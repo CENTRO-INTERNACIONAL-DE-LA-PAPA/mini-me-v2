@@ -228,7 +228,7 @@ mod tests {
     #[test]
     fn saved_anchors_move_their_threads_and_quote_the_new_passage() {
         let (_dir, project) = temp_project();
-        let report = documents::create(&project, "Report", None, &user()).unwrap();
+        let report = documents::create(&project, "Report", None, "", &user()).unwrap();
         let thread = create(&project, report.id, (0, 5), "Yield").unwrap();
         let text = "Last year, yield fell.";
         let moved = Anchor { id: thread.conversation_id, start: 11, end: 16 };
@@ -244,7 +244,7 @@ mod tests {
     /// document, the thread and the reply.
     fn commented(project: &Project) -> (Uuid, CommentThread, Uuid) {
         let text = "Yield fell above 3,800 m, mainly at Huancayo.";
-        let document = documents::create(project, "Report", None, &user()).unwrap().id;
+        let document = documents::create(project, "Report", None, "", &user()).unwrap().id;
         documents::save(project, document, text, &Default::default()).unwrap();
         let thread = create(project, document, (36, 44), "Huancayo").unwrap();
         let input = conversations::SendMessageInput {

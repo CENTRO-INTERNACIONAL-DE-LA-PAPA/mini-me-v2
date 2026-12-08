@@ -12,7 +12,8 @@ import {
 } from "@/components/ui/table";
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { FileIcon, FileTextIcon, ImageIcon, Table2Icon, UploadIcon } from "lucide-react";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { useTakenNames } from "./TakenNames";
 import { DOTS_HOVER } from "../shell/ItemMenu";
 import { useOpenFile } from "../documents/openDocument";
 import { FileMenu } from "./FileMenu";
@@ -31,12 +32,13 @@ import { useMiniMes } from "../../hooks/useMiniMes";
 import { ErrorText } from "../shell/ErrorText";
 import { SearchInput } from "../shell/SearchInput";
 
-type Tab = "all" | "data" | "document" | "outputs";
+type Tab = "all" | "data" | "document" | "image" | "outputs";
 
 const TABS: { id: Tab; name: string }[] = [
   { id: "all", name: "All files" },
   { id: "data", name: "Data" },
   { id: "document", name: "Documents" },
+  { id: "image", name: "Images" },
   { id: "outputs", name: "Mini-Me outputs" },
 ];
 
@@ -79,13 +81,26 @@ export function FilesView({ project, onOpenConversation, onOpenDocument, onChang
     refresh();
   }, [refresh]);
 
+  const uploadButton = useRef<HTMLButtonElement>(null);
+  const takenNames = useTakenNames({
+    projectId: project.id,
+    anchor: uploadButton,
+    onAnswered: (_, asset) => {
+      if (asset) void filesAdded();
+    },
+    onError: setError,
+  });
+
+  async function filesAdded() {
+    await refresh();
+    onChanged();
+  }
+
   async function upload() {
     try {
       const imported = await api.importAssets(project.id);
-      if (imported.length > 0) {
-        await refresh();
-        onChanged();
-      }
+      if (imported.assets.length > 0) await filesAdded();
+      takenNames.ask(imported.taken);
     } catch (e) {
       setError(errorMessage(e));
     }
@@ -108,10 +123,13 @@ export function FilesView({ project, onOpenConversation, onOpenDocument, onChang
         `${count(entries.length, "file")} (${formatSize(total)})`
       }
       actions={
-        <Button onClick={upload}>
-          <UploadIcon />
-          Upload
-        </Button>
+        <>
+          <Button ref={uploadButton} onClick={upload}>
+            <UploadIcon />
+            Upload
+          </Button>
+          {takenNames.question}
+        </>
       }
     >
       <div className="flex flex-wrap items-center justify-between gap-4">

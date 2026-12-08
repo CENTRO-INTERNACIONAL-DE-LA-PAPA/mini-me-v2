@@ -335,6 +335,13 @@ class CallContext:
         self._results = None
         return result["asset"]
 
+    async def write_document(self, title: str, body: str) -> dict[str, Any]:
+        result = await self._requests.send(
+            self.call_id, "document.write", {"title": title, "body": body}
+        )
+        self._results = None
+        return result["asset"]
+
     async def run_code(self, code: str, inputs: list[str]) -> dict[str, Any]:
         result = await self._requests.send(
             self.call_id, "code.run", {"code": code, "inputs": inputs}

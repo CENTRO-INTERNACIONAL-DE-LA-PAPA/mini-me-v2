@@ -5,6 +5,7 @@ import { CheckIcon } from "lucide-react";
 import type { Component, MessageStatus, MessageStep } from "../../protocol/types";
 import { approvalState } from "../interactive/approval";
 import { InteractiveComponent } from "../interactive/InteractiveComponent";
+import { ShowCode } from "../interactive/show-code";
 
 type StepState = "done" | "running" | "waiting" | "pending";
 
@@ -218,16 +219,21 @@ export function StepComponents({
   replyStatus: MessageStatus;
   color?: string;
 }) {
-  return components.map((component) => (
-    <InteractiveComponent
-      key={component.id}
-      component={component}
-      projectId={projectId}
-      messageId={messageId}
-      replyStatus={replyStatus}
-      color={color}
-    />
-  ));
+  const shared = { projectId, messageId, replyStatus, color };
+  const folded = (component: Component) =>
+    (component.kind === "code-run" || component.kind === "code-output") &&
+    !isAskingCodeRun(component, replyStatus);
+  const code = components.filter(folded);
+  return (
+    <>
+      {components
+        .filter((component) => !folded(component))
+        .map((component) => (
+          <InteractiveComponent key={component.id} component={component} {...shared} />
+        ))}
+      {code.length > 0 && <ShowCode components={code} {...shared} />}
+    </>
+  );
 }
 
 export function StepMark({ state, color }: { state: StepState; color?: string }) {

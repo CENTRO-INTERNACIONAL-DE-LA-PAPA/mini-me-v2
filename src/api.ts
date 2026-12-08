@@ -15,6 +15,8 @@ import type {
   DataversePage,
   DataverseSearch,
   Downloaded,
+  Imported,
+  TakenChoice,
   KeyAccount,
   ConversationSummary,
   DraftEvent,
@@ -102,8 +104,12 @@ export const api = {
   listProjectActivity: () => invoke<ProjectActivity[]>("list_project_activity"),
 
 
-  /** Opens the native file picker; resolves with the imported Assets (empty if cancelled). */
-  importAssets: (project_id: Uuid) => invoke<AssetRef[]>("import_assets", { project_id }),
+  /** Opens the native file picker; resolves with the imported Assets and the taken names. */
+  importAssets: (project_id: Uuid) => invoke<Imported>("import_assets", { project_id }),
+  resolveImport: (project_id: Uuid, pending_id: Uuid, choice: TakenChoice) =>
+    invoke<AssetRef | null>("resolve_import", { project_id, pending_id, choice }),
+  relinkAsset: (project_id: Uuid, asset_id: Uuid) =>
+    invoke<AssetRef | null>("relink_asset", { project_id, asset_id }),
   listAssets: (project_id: Uuid, query: string) =>
     invoke<AssetRef[]>("list_assets", { project_id, query }),
   /** Imports an image pasted into the composer, sent as raw bytes. */
@@ -119,12 +125,12 @@ export const api = {
     ),
   /** Imports files dropped on the window; the core accepts only the paths of the latest drop. */
   importDropped: (project_id: Uuid, paths: string[]) =>
-    invoke<AssetRef[]>("import_dropped", { project_id, paths }),
-  /** The bytes of a PNG, JPEG, GIF or WebP Asset, for its thumbnail. */
+    invoke<Imported>("import_dropped", { project_id, paths }),
+  /** The bytes of a PNG, JPEG, GIF, WebP or SVG Asset, to draw it. */
   readImageAsset: (project_id: Uuid, asset_id: Uuid) =>
     invoke<ArrayBuffer>("read_image_asset", { project_id, asset_id }),
   getOverview: (project_id: Uuid) => invoke<Overview>("get_overview", { project_id }),
-  /** Features a chart or table on the Overview; `null` clears it. */
+  /** Features a chart, table or image on the Overview; `null` clears it. */
   featureComponent: (project_id: Uuid, component_id: Uuid | null) =>
     invoke<void>("feature_component", { project_id, component_id }),
   /** Asks the model chosen in Settings for a new summary; resolves with the updated Overview. */
@@ -145,6 +151,8 @@ export const api = {
   /** Creates an empty `.qmd` document titled `title`, with the user's name as author. */
   createDocument: (project_id: Uuid, title: string) =>
     invoke<AssetRef>("create_document", { project_id, title }),
+  saveChartSvg: (project_id: Uuid, title: string, svg: string) =>
+    invoke<AssetRef>("save_chart_svg", { project_id, title, svg }),
   readDocument: (project_id: Uuid, asset_id: Uuid) =>
     invoke<OpenedDocument>("read_document", { project_id, asset_id }),
   /** Saves the document's text, and moves its threads and suggestions to `anchors`. */

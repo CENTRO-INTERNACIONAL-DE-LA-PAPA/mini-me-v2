@@ -18,7 +18,8 @@ import {
   type ReferenceKind,
   type ReferenceTarget,
 } from "../../protocol/references";
-import type { AssetRef, FileEntry, Message, MiniMe } from "../../protocol/types";
+import type { AssetRef, FileEntry, Imported, Message, MiniMe } from "../../protocol/types";
+import { useTakenNames } from "../files/TakenNames";
 import { AttachmentTray } from "./AttachmentTray";
 import { surfaceStyle } from "../minime/miniMeColors";
 import { MiniMePill } from "../minime/MiniMePill";
@@ -90,7 +91,7 @@ const SIGNS: Array<[string, ReferenceKind]> = [
 ];
 
 /** A pasted image without the name browsers give any pasted bitmap (`image.png`), so the
- * core names it `Pasted image`; a copied file keeps its own name. */
+ * core names it `pasted_image`; a copied file keeps its own name. */
 function pastedFile(image: File): File {
   return /^image\.[a-z]+$/i.test(image.name) ? new File([image], "", { type: image.type }) : image;
 }
@@ -110,6 +111,17 @@ export function Composer({
   const [files, setFiles] = useState<FileEntry[]>([]);
   const [highlight, setHighlight] = useState(0);
   const [error, setError] = useState<string | null>(null);
+  const attachButton = useRef<HTMLButtonElement>(null);
+  const takenNames = useTakenNames({
+    projectId,
+    anchor: attachButton,
+    onAnswered: (_, asset) => asset && setAttachments((current) => [...current, asset]),
+    onError: setError,
+  });
+  const attachImported = (imported: Imported) => {
+    setAttachments((current) => [...current, ...imported.assets]);
+    takenNames.ask(imported.taken);
+  };
   const sidecar = useSidecarStatus();
   const ready = sidecarReady(sidecar);
   const miniMes = useMiniMes();
@@ -265,7 +277,7 @@ export function Composer({
       attachDropped(paths) {
         api
           .importDropped(projectId, paths)
-          .then((imported) => setAttachments((current) => [...current, ...imported]))
+          .then(attachImported)
           .catch((e) => setError(errorMessage(e)));
       },
     }),
@@ -274,8 +286,7 @@ export function Composer({
 
   async function attach() {
     try {
-      const imported = await api.importAssets(projectId);
-      setAttachments((current) => [...current, ...imported]);
+      attachImported(await api.importAssets(projectId));
     } catch (e) {
       setError(errorMessage(e));
     }
@@ -390,6 +401,7 @@ export function Composer({
         </div>
       )}
       {error && <ErrorText className="mb-2">{error}</ErrorText>}
+      {takenNames.question}
       {!ready && sidecar && (
         <p role="status" className="mb-2 text-meta text-muted-foreground">
           {sidecar.detail}
@@ -445,6 +457,7 @@ export function Composer({
             </Hint>
             <Hint label="Attach files">
               <Button
+                ref={attachButton}
                 variant="ghost"
                 size="icon"
                 aria-label="Attach files"

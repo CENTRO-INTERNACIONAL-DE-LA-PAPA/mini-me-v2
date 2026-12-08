@@ -13,13 +13,16 @@ use uuid::Uuid;
 
 use crate::accounts::dataverse;
 use crate::conversations::components;
-use crate::conversations::history::{HISTORY_BUDGET_CHARS, ResultAsset, history, results};
+use crate::conversations::history::{
+    HISTORY_BUDGET_CHARS, ResultAsset, Results, history, results,
+};
 use crate::conversations::{self, NewComponent};
 use crate::documents::comments;
 use crate::documents::suggestions;
 use crate::error::{AppError, AppResult};
 use crate::projects::assets;
-use crate::projects::store::Project;
+use crate::library::Library;
+use crate::projects::store::{Project, ProjectState};
 use crate::protocol::{Author, ErrorInfo};
 use crate::sidecar::link::CoreFrame;
 use crate::sync::locked;
@@ -54,6 +57,12 @@ struct ComponentReadParams {
 }
 
 #[derive(Deserialize)]
+struct DocumentWriteParams {
+    title: String,
+    body: String,
+}
+
+#[derive(Deserialize)]
 struct AssetWriteParams {
     name: String,
     media_type: String,
@@ -81,6 +90,19 @@ pub(super) struct Place {
     /// The Step the call runs.
     pub(super) step_id: String,
     pub(super) call: CallKind,
+}
+
+impl Place {
+    pub(super) fn conversation_results(
+        &self,
+        state: &ProjectState,
+        library: &Library,
+    ) -> AppResult<Results> {
+        let messages = state.conversation_messages(self.conversation_id)?;
+        Ok(results(&messages, self.answers, self.reply, library, |id| {
+            assets::find_with_hidden(state, id).ok()
+        }))
+    }
 }
 
 /// The bytes of a written Asset, refused with `invalid_input` past `MAX_WRITE_BYTES`.
@@ -239,6 +261,7 @@ impl Runs {
             "dataverse.search" => search_dataverse(parse_params(params)?),
             "secret.get" => self.secret(adapter, place.provider.as_deref(), parse_params(params)?),
             "asset.write" => self.write_asset(&place, parse_params(params)?),
+            "document.write" => self.write_document(&place, parse_params(params)?),
             "conversation.results" => self.conversation_results(&place),
             "component.read" => read_component(&place, parse_params(params)?),
             "component.add" => add_component(&place, parse_params(params)?),
@@ -290,13 +313,18 @@ impl Runs {
         Ok(json!({ "asset": asset }))
     }
 
+    fn write_document(&self, place: &Place, p: DocumentWriteParams) -> AppResult<Value> {
+        self.document_allowed()?;
+        let document = (p.title.as_str(), p.body.as_str());
+        let asset =
+            conversations::attach_document(&place.project, place.reply, &place.author, document)
+                .map_err(reply_ended)?;
+        Ok(json!({ "asset": asset }))
+    }
+
     fn conversation_results(&self, place: &Place) -> AppResult<Value> {
         let state = place.project.lock();
-        let messages = state.conversation_messages(place.conversation_id)?;
-        let library = self.library.current();
-        let mut found = results(&messages, place.answers, place.reply, &library, |id| {
-            assets::find_with_hidden(&state, id).ok()
-        });
+        let mut found = place.conversation_results(&state, &self.library.current())?;
         // A thread's document is part of what its comment is about.
         if let Some(document) = comments::document_of(&state, place.conversation_id)? {
             found.assets.retain(|a| a.asset.id != document.id);
@@ -332,11 +360,9 @@ mod tests {
     fn assets_are_read_in_chunks_within_the_project() {
         let f = quick();
         let (call_id, _) = f.start_call("echo");
-        let source_dir = tempfile::tempdir().unwrap();
-        let source = source_dir.path().join("trial.bin");
         let content: Vec<u8> = (0..(ASSET_CHUNK_BYTES * 5 / 2)).map(|i| (i % 251) as u8).collect();
-        std::fs::write(&source, &content).unwrap();
-        let asset = assets::import(&f.project, &source, &user()).unwrap();
+        let store = |project| assets::import_bytes(project, "trial.bin", "", &content, &user()).unwrap();
+        let asset = store(&f.project);
 
         let mut read = Vec::new();
         let mut responses = 0;
@@ -357,7 +383,7 @@ mod tests {
         assert_eq!(read, content);
 
         let (_other_dir, other) = temp_project();
-        let foreign = assets::import(&other, &source, &user()).unwrap();
+        let foreign = store(&other);
         let response = f.runs.respond(
             "r".into(),
             call_id,

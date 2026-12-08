@@ -12,7 +12,7 @@ use uuid::Uuid;
 
 use crate::accounts::settings::Consent;
 use crate::conversations::outbox::Entity;
-use crate::documents::comments;
+use crate::documents::{self, comments};
 use crate::error::{AppError, AppResult};
 use crate::projects::approvals;
 use crate::projects::assets;
@@ -450,6 +450,26 @@ pub fn attach_generated(
 ) -> AppResult<AssetRef> {
     streaming_reply(&project.lock(), message_id)?;
     let asset = assets::write_generated(project, name, media_type, bytes, author, hidden)?;
+    attach_new(project, message_id, asset, hidden)
+}
+
+pub fn attach_document(
+    project: &Project,
+    message_id: Uuid,
+    author: &Author,
+    (title, body): (&str, &str),
+) -> AppResult<AssetRef> {
+    streaming_reply(&project.lock(), message_id)?;
+    let asset = documents::create(project, title, None, body, author)?;
+    attach_new(project, message_id, asset, false)
+}
+
+fn attach_new(
+    project: &Project,
+    message_id: Uuid,
+    asset: AssetRef,
+    hidden: bool,
+) -> AppResult<AssetRef> {
     let attached = {
         let mut state = project.lock();
         streaming_reply(&state, message_id).and_then(|conversation| {

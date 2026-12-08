@@ -36,7 +36,7 @@ use crate::error::{AppError, AppResult};
 use crate::library::user_library::{LibraryStore, Skipped, TraitDraft};
 use crate::library::{MiniMe, MiniMeSummary, TraitSummary};
 use crate::projects::approvals::{self, PausedApproval};
-use crate::projects::assets::{self, AssetOrigin};
+use crate::projects::assets::{self, Added, AssetOrigin, Incoming, TakenChoice};
 use crate::projects::overview;
 use crate::projects::project_activity::{self, ProjectActivity};
 use crate::projects::store::{EventSink, Project};
@@ -45,7 +45,7 @@ use crate::protocol::{
     AssetRef, Author, AuthorKind, Event, Message, MessageStatus, OpenedConversation, new_id,
     now_ms,
 };
-use crate::sidecar::link::{ApiFormat, SummaryKind};
+use crate::sidecar::link::{ApiFormat, CallModel, SummaryKind};
 use crate::sidecar::routing::{REACTION_CHANCE, ROUTE_TIMEOUT, Routing};
 use crate::sidecar::runs::asks::DraftEvent;
 use crate::sidecar::runs::{self, CANCEL_TIMEOUT, RouteSettings, RunningReply, Runs};
@@ -78,6 +78,14 @@ const DRAIN_EVERY: Duration = Duration::from_secs(5 * 60);
 /// requests it will refuse.
 const DRAIN_BACKOFF: Duration = Duration::from_secs(24 * 60 * 60);
 
+/// Extra time for a Custom provider, often a local server that loads the model into its GPU on
+/// the first request after unloading it (about four minutes measured).
+const CUSTOM_LOAD_ALLOWANCE: std::time::Duration = std::time::Duration::from_secs(300);
+
+fn model_wait(model: &CallModel, cloud_wait: std::time::Duration) -> std::time::Duration {
+    if model.provider == "custom" { cloud_wait + CUSTOM_LOAD_ALLOWANCE } else { cloud_wait }
+}
+
 /// The key account Jev's routing uses.
 
 pub struct AppState {
@@ -109,6 +117,12 @@ pub struct AppState {
     ai2: Arc<Ai2>,
     /// The latest drop's paths, as the operating system reported them.
     dropped: Mutex<Vec<PathBuf>>,
+    pending_imports: Mutex<HashMap<Uuid, PendingImport>>,
+}
+
+struct PendingImport {
+    project_id: Uuid,
+    incoming: Incoming,
 }
 
 impl AppState {
@@ -212,6 +226,7 @@ impl AppState {
             updates,
             ai2,
             dropped: Mutex::new(Vec::new()),
+            pending_imports: Mutex::new(HashMap::new()),
         })
     }
 
@@ -326,6 +341,28 @@ impl AppState {
     /// Replaces the previous drop's paths.
     pub fn record_drop(&self, paths: Vec<PathBuf>) {
         *locked(&self.dropped) = paths;
+    }
+
+    fn start_import(&self) {
+        locked(&self.pending_imports).clear();
+    }
+
+    fn hold(&self, project_id: Uuid, incoming: Incoming) -> TakenName {
+        let pending_id = new_id();
+        let name = incoming.name().to_string();
+        locked(&self.pending_imports).insert(pending_id, PendingImport { project_id, incoming });
+        TakenName { pending_id, name }
+    }
+
+    fn sort_added(&self, project_id: Uuid, added: Vec<Added>) -> Imported {
+        let mut imported = Imported::default();
+        for added in added {
+            match added {
+                Added::Stored(asset) => imported.assets.push(asset),
+                Added::Taken(incoming) => imported.taken.push(self.hold(project_id, incoming)),
+            }
+        }
+        imported
     }
 
     /// Whether developer options and the web inspector are available.
@@ -575,8 +612,9 @@ pub async fn name_conversation(
         return Ok(None);
     };
     let runs = Arc::clone(&state.runs);
+    let wait = model_wait(&model, TITLE_TIMEOUT);
     let written = blocking("title_failed", move || {
-        runs.summarize(model, material, SummaryKind::Title, TITLE_TIMEOUT)
+        runs.summarize(model, material, SummaryKind::Title, wait)
     })
     .await?;
     let Ok(title) = written else {
@@ -997,6 +1035,8 @@ pub struct AiSettingsView {
     model: String,
     custom: CustomEndpoint,
     saved_keys: Vec<String>,
+    providers: Vec<secrets::AccountName>,
+    accounts: Vec<secrets::AccountName>,
     threshold: f64,
     show_answers: bool,
     show_asked: bool,
@@ -1022,6 +1062,8 @@ pub async fn get_ai_settings(state: State<'_, AppState>) -> AppResult<AiSettings
         model: settings.ai.model,
         custom: settings.ai.custom,
         saved_keys: KeychainSecrets::saved(),
+        providers: secrets::providers(),
+        accounts: secrets::key_accounts(),
         threshold: settings.routing.threshold,
         show_answers: settings.routing.show_answers,
         show_asked: settings.routing.show_asked,
@@ -1042,8 +1084,9 @@ pub async fn test_model(
         .model()
         .ok_or_else(|| AppError::invalid_input("Type a model ID first."))?;
     let runs = Arc::clone(&state.runs);
+    let wait = model_wait(&model, MODEL_TEST_TIMEOUT);
     blocking("summary_failed", move || {
-        runs.summarize(model, String::new(), SummaryKind::Test, MODEL_TEST_TIMEOUT)
+        runs.summarize(model, String::new(), SummaryKind::Test, wait)
     })
     .await??;
     Ok(())
@@ -1294,6 +1337,8 @@ pub struct Downloaded {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub asset: Option<AssetRef>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    pub taken: Option<TakenName>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub error: Option<String>,
 }
 
@@ -1307,6 +1352,7 @@ pub async fn dataverse_download(
 ) -> AppResult<Vec<Downloaded>> {
     let project = state.project(project_id)?;
     let user = state.user();
+    state.start_import();
     let mut results = Vec::new();
     for file in files {
         let origin = AssetOrigin::Dataverse {
@@ -1317,14 +1363,20 @@ pub async fn dataverse_download(
         };
         // Downloaded outside the Project first, so a failed download leaves nothing in it.
         let temporary = std::env::temp_dir().join(format!("mini-me-dataverse-{}", new_id()));
-        let stored = dataverse::download(file.id, &temporary).and_then(|()| {
-            assets::import_downloaded(&project, &temporary, &file.name, &user, &origin)
-        });
-        let _ = std::fs::remove_file(&temporary);
-        results.push(match stored {
-            Ok(asset) => Downloaded { file_id: file.id, asset: Some(asset), error: None },
-            Err(error) => Downloaded { file_id: file.id, asset: None, error: Some(error.message) },
-        });
+        let added = match dataverse::download(file.id, &temporary) {
+            Ok(()) => assets::import_downloaded(&project, temporary, &file.name, &user, origin),
+            Err(error) => {
+                let _ = std::fs::remove_file(&temporary);
+                Err(error)
+            }
+        };
+        let mut result = Downloaded { file_id: file.id, asset: None, taken: None, error: None };
+        match added {
+            Ok(Added::Stored(asset)) => result.asset = Some(asset),
+            Ok(Added::Taken(incoming)) => result.taken = Some(state.hold(project_id, incoming)),
+            Err(error) => result.error = Some(error.message),
+        }
+        results.push(result);
     }
     Ok(results)
 }
@@ -1335,7 +1387,7 @@ pub async fn import_assets(
     app: AppHandle,
     state: State<'_, AppState>,
     project_id: Uuid,
-) -> AppResult<Vec<AssetRef>> {
+) -> AppResult<Imported> {
     let project = state.project(project_id)?;
     let picked = blocking("storage", move || {
         app.dialog().file().blocking_pick_files()
@@ -1343,14 +1395,41 @@ pub async fn import_assets(
     .await?
     .unwrap_or_default();
 
-    let mut imported = Vec::new();
+    state.start_import();
+    let mut added = Vec::new();
     for file in picked {
         let path = file
             .into_path()
             .map_err(|e| AppError::invalid_input(e.to_string()))?;
-        imported.push(assets::import(&project, &path, &state.user())?);
+        added.push(assets::import(&project, &path, &state.user())?);
     }
-    Ok(imported)
+    Ok(state.sort_added(project_id, added))
+}
+
+#[derive(Debug, Default, Serialize)]
+pub struct Imported {
+    pub assets: Vec<AssetRef>,
+    pub taken: Vec<TakenName>,
+}
+
+#[derive(Debug, Serialize)]
+pub struct TakenName {
+    pub pending_id: Uuid,
+    pub name: String,
+}
+
+#[tauri::command(rename_all = "snake_case")]
+pub async fn resolve_import(
+    state: State<'_, AppState>,
+    project_id: Uuid,
+    pending_id: Uuid,
+    choice: TakenChoice,
+) -> AppResult<Option<AssetRef>> {
+    let pending = locked(&state.pending_imports)
+        .remove(&pending_id)
+        .filter(|pending| pending.project_id == project_id)
+        .ok_or_else(|| AppError::not_found("This file is no longer waiting to be added."))?;
+    assets::resolve_taken(&*state.project(project_id)?, pending.incoming, choice)
 }
 
 /// Raw body bytes; headers carry `project-id`, `media-type` and a percent-encoded `name`.
@@ -1380,12 +1459,14 @@ pub async fn import_dropped(
     state: State<'_, AppState>,
     project_id: Uuid,
     paths: Vec<PathBuf>,
-) -> AppResult<Vec<AssetRef>> {
+) -> AppResult<Imported> {
     let dropped = locked(&state.dropped).clone();
-    assets::import_dropped(&*state.project(project_id)?, &paths, &dropped, &state.user())
+    state.start_import();
+    let added = assets::import_dropped(&*state.project(project_id)?, &paths, &dropped, &state.user())?;
+    Ok(state.sort_added(project_id, added))
 }
 
-/// The bytes of an image Asset, for its thumbnail in the composer.
+/// The bytes of an image Asset, for its thumbnail in the composer or an `image` component.
 #[tauri::command(rename_all = "snake_case")]
 pub async fn read_image_asset(
     state: State<'_, AppState>,
@@ -1450,8 +1531,9 @@ pub async fn update_overview_summary(
         return Err(AppError::invalid_input("There are no messages to summarise yet."));
     }
     let runs = Arc::clone(&state.runs);
+    let wait = model_wait(&model, SUMMARY_TIMEOUT);
     let text = blocking("summary_failed", move || {
-        runs.summarize(model, material, SummaryKind::Overview, SUMMARY_TIMEOUT)
+        runs.summarize(model, material, SummaryKind::Overview, wait)
     })
     .await??;
     overview::save_summary(&project, &text, now_ms())?;
@@ -1524,7 +1606,7 @@ pub async fn create_document(
 ) -> AppResult<AssetRef> {
     require_quarto(&state).await?;
     let author = state.profile.current().name;
-    documents::create(&*state.project(project_id)?, &title, author.as_deref(), &state.user())
+    documents::create(&*state.project(project_id)?, &title, author.as_deref(), "", &state.user())
 }
 
 /// Streams text to `on_event`; what was written is saved after the header however the draft ends.
@@ -1556,8 +1638,9 @@ pub async fn draft_document(
     }
     let header = documents::read(&project, asset_id)?;
     let runs = Arc::clone(&state.runs);
+    let idle = model_wait(&model, DRAFT_IDLE);
     let (body, ending) = blocking("draft_failed", move || {
-        runs.draft(draft_id, model, title, material, DRAFT_IDLE, |event| {
+        runs.draft(draft_id, model, title, material, idle, |event| {
             let _ = on_event.send(event.clone());
         })
     })
@@ -1582,6 +1665,7 @@ pub async fn preview_document(
 ) -> AppResult<Vec<String>> {
     let program = require_quarto(&state).await?;
     let project = state.project(project_id)?;
+    documents::keep_references(&project, &source, &state.user())?;
     let known = Arc::clone(&state.quarto);
     blocking("preview_failed", move || {
         looked_again(&known, quarto::preview_pages(&project, &program, &source))
@@ -1600,6 +1684,7 @@ pub async fn export_document_pdf(
     let project = state.project(project_id)?;
     let name = assets::find(&project.lock(), asset_id)?.name;
     let source = documents::read(&project, asset_id)?;
+    documents::keep_references(&project, &source, &state.user())?;
     let rendered = Arc::clone(&project);
     let known = Arc::clone(&state.quarto);
     let pdf = blocking("export_failed", move || {
@@ -1638,6 +1723,24 @@ pub async fn rename_asset(
     name: String,
 ) -> AppResult<AssetRef> {
     assets::rename(&*state.project(project_id)?, asset_id, &name)
+}
+
+#[tauri::command(rename_all = "snake_case")]
+pub async fn relink_asset(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    project_id: Uuid,
+    asset_id: Uuid,
+) -> AppResult<Option<AssetRef>> {
+    let project = state.project(project_id)?;
+    let assets_folder = project.paths.resolve("assets")?;
+    let picked = blocking("storage", move || {
+        app.dialog().file().set_directory(assets_folder).blocking_pick_file()
+    })
+    .await?;
+    let Some(file) = picked else { return Ok(None) };
+    let path = file.into_path().map_err(|e| AppError::invalid_input(e.to_string()))?;
+    assets::relink(&project, asset_id, &path).map(Some)
 }
 
 /// Adds a copy of the file `asset_id` named "<name> copy".
@@ -1741,6 +1844,18 @@ pub async fn save_table_csv(
     let project = state.project(project_id)?;
     let name = assets::table_file_name(&title);
     assets::import_bytes(&project, &name, "text/csv", csv.as_bytes(), &state.user())
+}
+
+#[tauri::command(rename_all = "snake_case")]
+pub async fn save_chart_svg(
+    state: State<'_, AppState>,
+    project_id: Uuid,
+    title: String,
+    svg: String,
+) -> AppResult<AssetRef> {
+    let project = state.project(project_id)?;
+    let name = assets::chart_file_name(&title);
+    assets::import_bytes(&project, &name, "image/svg+xml", svg.as_bytes(), &state.user())
 }
 
 /// On `start..end`, which reads `quote`; comments go through `send_message` on its Conversation.

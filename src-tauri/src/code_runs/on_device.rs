@@ -143,17 +143,18 @@ fn finish(mut child: Child, time_limit: Duration, stop: Stop) -> AppResult<ExitS
     }
 }
 
-/// Runs in `folder` with none of the app's environment: no secrets, and home and temporary
-/// folders inside the run's folder.
+/// Runs in `folder` with none of the app's environment: no secrets, and home, temporary and
+/// matplotlib folders inside the run's folder.
 fn isolate(command: &mut Command, folder: &Path) {
     command.current_dir(folder).env_clear();
     if let Some(system_root) = std::env::var_os("SYSTEMROOT") {
         command.env("SYSTEMROOT", system_root);
     }
-    for name in ["HOME", "TMP", "TEMP", "TMPDIR"] {
+    for name in ["HOME", "TMP", "TEMP", "TMPDIR", "MPLCONFIGDIR"] {
         command.env(name, folder);
     }
     command.env("LOKY_MAX_CPU_COUNT", "1");
+    command.env("MPLBACKEND", "Agg");
 }
 
 fn call_ended() -> AppError {
@@ -249,7 +250,9 @@ mod tests {
             "TMP",
             "TEMP",
             "TMPDIR",
+            "MPLCONFIGDIR",
             "LOKY_MAX_CPU_COUNT",
+            "MPLBACKEND",
         ];
         let set_by_cmd_itself = ["COMSPEC", "PATHEXT", "PROMPT"];
         let inherited: Vec<_> = names

@@ -27,3 +27,6 @@ sidecar/.venv
 sidecar/build/
 __pycache__/
 src-tauri/resources/
+
+# App driver: tauri-driver, msedgedriver, session and screenshots
+.tools/

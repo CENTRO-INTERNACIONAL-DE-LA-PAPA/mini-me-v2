@@ -74,10 +74,8 @@ mod tests {
 
     #[test]
     fn a_traits_component_needs_text_a_small_preview_a_known_source_and_a_kind_traits_may_add() {
-        let (dir, project) = temp_project();
-        let source = dir.path().join("trial.csv");
-        std::fs::write(&source, "yield\n1").unwrap();
-        let asset = assets::import(&project, &source, &user()).unwrap();
+        let (_dir, project) = temp_project();
+        let asset = assets::import_bytes(&project, "trial.csv", "text/csv", b"yield\n1", &user()).unwrap();
         let state = project.lock();
         let code = |kind, preview: &Value, text, source| {
             check(&state, kind, (preview, text), source)

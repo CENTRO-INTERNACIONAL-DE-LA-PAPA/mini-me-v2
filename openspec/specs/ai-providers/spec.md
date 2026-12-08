@@ -119,14 +119,17 @@ the Trait's instructions, the message text and those Assets.
 - **THEN** only that one Asset's content is sent to the provider
 
 ### Requirement: Earlier messages as chat turns
-When `context.needs_context` is `true` or `null`, the prompt adapter SHALL request the
+When `context.needs_context` is `true` or `null`, the prompt and code adapters SHALL request the
 history and send its entries before the current material as chat turns:
 - the user's messages as user turns;
 - the calling Mini-Me's own replies as assistant turns;
 - other Mini-Mes' replies as user-side context introduced by "<Name> replied:".
 
 Incomplete replies are marked as such, and consecutive turns of the same kind are merged.
-When `needs_context` is `false`, it SHALL request and send no history.
+When `needs_context` is `false`, it SHALL request and send no history. In every case the current
+material SHALL put "The user's new message, to answer now:" right before the message's text, or,
+for a reply a hand-off started, "<Name>'s request, handed to you, to answer now:" before the
+request.
 
 #### Scenario: Building on another Mini-Me
 - **WHEN** Scribe summarized a file and the user then sends "@Assistant what would you
@@ -137,6 +140,17 @@ When `needs_context` is `false`, it SHALL request and send no history.
 #### Scenario: Self-contained message
 - **WHEN** Jev answers `needs_context` with `no`
 - **THEN** the call sends no `conversation.history` request
+
+#### Scenario: A new message after other Mini-Mes' replies
+- **WHEN** Coder and Plotter replied since Assistant's last reply, and the user sends "Add
+  #mean_yield_per_variety.png to #Mean Yield by Variety in Field Trial.qmd"
+- **THEN** Assistant's last turn holds their replies, then "The user's new message, to answer
+  now:" and the message, and Assistant suggests adding the image to the document
+
+#### Scenario: A hand-off
+- **WHEN** Assistant hands "Re-run the bar chart with the Canchán bar in red" to Coder
+- **THEN** Coder's last turn puts "Assistant's request, handed to you, to answer now:" before
+  that request
 
 ### Requirement: The model knows which Mini-Me it is
 When the call has a `mini_me_name`, the prompt adapter SHALL start the system prompt with
@@ -243,3 +257,37 @@ SHALL use the same codes and messages as the other providers, with the provider 
   there, and the user asks Scribe for a summary
 - **THEN** the reply fails with `provider_unavailable`, and its message names
   `http://localhost:1234/v1` and says to check the endpoint in Settings
+
+### Requirement: A Custom model gets time to load
+When the provider is Custom, "Test model", Project Overview summaries, Conversation titles and
+document drafts SHALL wait for the model long enough for a local server to load it, about four
+minutes, before they fail. With OpenAI, Anthropic, Google or OpenRouter they SHALL keep their
+usual waits.
+
+#### Scenario: Testing a model that is loading
+- **WHEN** the provider is Custom, its server needs 230 seconds to load the model, and the user
+  presses "Test model"
+- **THEN** the test waits for the model and the popover says that the model works with Mini-Me
+
+#### Scenario: First title after the model unloads
+- **WHEN** the provider is Custom, its model is not loaded, and the user sends the first message
+  of a new Conversation
+- **THEN** the Conversation gets its title once the model has loaded and answered
+
+#### Scenario: A cloud provider still fails quickly
+- **WHEN** the provider is OpenAI, its API does not answer, and the user presses "Test model"
+- **THEN** the test fails after its usual wait, without the time given to a Custom model to load
+
+### Requirement: Testing a Custom model says it may be loading
+While "Test model" runs with Custom chosen in the fields, the popover SHALL say that the model is
+being tested and that a local server may take a few minutes to load it. With the other providers
+it SHALL say "Testing the model…".
+
+#### Scenario: Waiting on a local server
+- **WHEN** the user chooses Custom and presses "Test model"
+- **THEN** the popover says "Testing the model… A local server may take a few minutes to load
+  it." until the test ends
+
+#### Scenario: Cloud provider
+- **WHEN** the user chooses Anthropic and presses "Test model"
+- **THEN** the popover says "Testing the model…"

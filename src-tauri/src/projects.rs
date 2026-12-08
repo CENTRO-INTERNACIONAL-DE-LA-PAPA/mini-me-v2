@@ -30,10 +30,6 @@ const CANARY_DATA_FOLDER_NAME: &str = "Mini-Me Data (Canary)";
 const MAX_NAME_CHARS: usize = 100;
 /// How long a read-only read waits while the Project's own connection is writing.
 const READ_BUSY_TIMEOUT: Duration = Duration::from_millis(500);
-const WINDOWS_RESERVED: &[&str] = &[
-    "CON", "PRN", "AUX", "NUL", "COM1", "COM2", "COM3", "COM4", "COM5", "COM6", "COM7", "COM8",
-    "COM9", "LPT1", "LPT2", "LPT3", "LPT4", "LPT5", "LPT6", "LPT7", "LPT8", "LPT9",
-];
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct ProjectSummary {
@@ -78,27 +74,6 @@ pub fn validate_name(name: &str) -> AppResult<String> {
         ));
     }
     Ok(trimmed.to_string())
-}
-
-/// A name valid for a file or folder on Windows, macOS and Linux; documents are named this way too.
-pub fn folder_name(name: &str) -> String {
-    let replaced: String = name
-        .chars()
-        .map(|c| match c {
-            '<' | '>' | ':' | '"' | '/' | '\\' | '|' | '?' | '*' => '-',
-            c if c.is_control() => '-',
-            c => c,
-        })
-        .collect();
-    let mut folder = replaced.trim().trim_end_matches(['.', ' ']).to_string();
-    if folder.is_empty() {
-        folder = "Project".to_string();
-    }
-    let stem = folder.split('.').next().unwrap_or_default().to_ascii_uppercase();
-    if WINDOWS_RESERVED.contains(&stem.as_str()) {
-        folder.push('_');
-    }
-    folder
 }
 
 /// Creates a Project named `name` in a folder named by its ID, so the folder never changes when
