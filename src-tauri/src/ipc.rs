@@ -26,7 +26,7 @@ use crate::accounts::user_profile::{ProfileStore, UserProfile};
 use crate::app::features::{self, FEATURES, FeatureFlag};
 use crate::app::updates::{UpdateStatus, Updates};
 use crate::conversations::history::HISTORY_BUDGET_CHARS;
-use crate::conversations::outbox::{self, Generations};
+use crate::conversations::outbox;
 use crate::conversations::{self, ConversationSummary, SendMessageInput};
 use crate::documents::comments;
 use crate::documents::quarto;
@@ -67,8 +67,10 @@ const MODEL_TEST_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(6
 const DRAFT_IDLE: std::time::Duration = std::time::Duration::from_secs(90);
 
 /// How often the usage-data queues are offered to the service. A pass that fails leaves
-/// everything queued for the next one, so this cadence is also the retry backoff.
-const DRAIN_EVERY: Duration = Duration::from_secs(60);
+/// everything queued for the next one, so this cadence is also the retry backoff. Every request
+/// wakes the service's database, which its free plan bills by the time it is awake, so a pass
+/// gathers five minutes of activity into one request rather than sending message by message.
+const DRAIN_EVERY: Duration = Duration::from_secs(5 * 60);
 
 /// The longest a `Retry-After` can hold the next pass back, so an outlandish value cannot stop
 /// sharing for good. It matches the longest window the service counts against -- a daily quota --
@@ -89,9 +91,9 @@ pub struct AppState {
     /// The consent half of `settings`, shared with every open Project so a toggle reaches one
     /// without it being reopened.
     consent: Arc<Mutex<Consent>>,
-    /// Held while an identity is registered and saved, so two consent toggles racing cannot each
-    /// register one and leave the keychain holding a credential the saved identity never
-    /// presented -- which would send one identity's queue authenticated as another.
+    /// Held while an identity is registered and saved, so two registrations cannot each mint one
+    /// and leave the keychain holding a credential the saved identity never presented -- which
+    /// would send one identity's queue authenticated as another.
     enrolling: Mutex<()>,
     /// Why registering last failed, until one succeeds.
     trouble: Mutex<Option<Trouble>>,
@@ -225,19 +227,13 @@ impl AppState {
             return None;
         }
         let Some(identity) = settings.telemetry_installation_id else {
-            // A registration written down before its answer arrived, and then a stop: the toggle
-            // is still on and the identity still recorded, but nothing drains under one that was
-            // never confirmed. Finishing it here is what the user would otherwise have to reach
-            // for a toggle to do.
-            //
-            // Only one already begun. Retrying whenever nothing has registered would also fire
-            // after a revocation cleared the identity, minting a fresh one without the explicit
-            // off-and-on the spec requires, and after an opt-out saved while this tick was
-            // reading. A failure that never got as far as writing an identity down is one
-            // retrying cannot help with: there is nowhere to send to.
-            if settings.telemetry_enrolling.is_some()
-                && (settings.share_usage_metrics || settings.share_conversation_history)
-            {
+            // Usage metrics are shared by every installation, so an identity is registered here,
+            // on the app's own pace, rather than by anything the user does: a fresh install, an
+            // address configured later, a service that was down, a registration written down
+            // before its answer arrived. The one exception is an identity the service holds as
+            // revoked by the app itself, which the spec has wait for the user's explicit
+            // off-and-on of the history switch.
+            if !settings.telemetry_self_revoked {
                 let _ = self.enroll(None);
             }
             return None;
@@ -261,51 +257,17 @@ impl AppState {
             }
             Err(_) => return None,
         };
-        let mut reconciled = self.consent_is_known(settings);
         let sender = telemetry_drain::Sender { service: &service, token: &token };
 
         let projects: Vec<Arc<Project>> = locked(&self.open_projects).values().cloned().collect();
         for project in projects {
-            // Asked again for each Project, and outside its lock because it may call the service.
-            reconciled = reconciled && self.consent_is_known(self.settings());
-            let batch = {
-                let state = project.lock();
-                // One read of `Settings`, taken with the lock held rather than before waiting for
-                // it, decides both what the batch may carry and which generations it is built
-                // against. A tier turned off while this pass waited must reach the batch, or
-                // titles and message text go out under consent already withdrawn; a tier turned
-                // on in that same gap is not yet known to the service, which drops what it holds
-                // no consent for and acknowledges it as safely skipped -- dequeuing it for good.
-                let settings = self.settings();
-                let carries = if reconciled && settings.telemetry_consent_reported {
-                    telemetry_drain::Carries::Everything
-                } else {
-                    telemetry_drain::Carries::DeletionsOnly
-                };
-                let now = Generations::of(&settings.consent());
-                telemetry_drain::batch(&state.conn, project.id, identity, now, carries)
-            };
+            let batch = telemetry_drain::batch(&project.lock().conn, project.id, identity);
             let Ok(batch) = batch else { continue };
             if batch.is_empty() {
                 continue;
             }
             let rebuild = |operation_id| {
-                let state = project.lock();
-                let settings = self.settings();
-                let carries = if reconciled && settings.telemetry_consent_reported {
-                    telemetry_drain::Carries::Everything
-                } else {
-                    telemetry_drain::Carries::DeletionsOnly
-                };
-                let now = Generations::of(&settings.consent());
-                telemetry_drain::rebuild(
-                    &state.conn,
-                    project.id,
-                    identity,
-                    operation_id,
-                    now,
-                    carries,
-                )
+                telemetry_drain::rebuild(&project.lock().conn, project.id, identity, operation_id)
             };
             let drained = telemetry_drain::send(&sender, batch, &rebuild);
             let _ = telemetry_drain::settle(&project.lock().conn, &drained);
@@ -346,18 +308,6 @@ impl AppState {
             }
             None => drained.retry_after.map(Some),
         }
-    }
-
-    /// Whether the service is known to hold the consent that stands, telling it when it is not.
-    ///
-    /// Nothing but a deletion is sent until it does. The service enforces both tiers for itself
-    /// and acknowledges what it drops, so a batch sent while it still holds a freshly enrolled
-    /// identity as sharing nothing loses its metrics and its titles for good.
-    fn consent_is_known(&self, settings: Settings) -> bool {
-        if settings.telemetry_consent_reported {
-            return true;
-        }
-        self.report_consent(settings).is_ok() && self.settings().telemetry_consent_reported
     }
 
     /// Offers the queues to the service for as long as the app runs, waiting first: the state it
@@ -407,24 +357,6 @@ impl AppState {
         }
     }
 
-    /// Flips one tier of consent, saving it together with the generation its off transition
-    /// advances, enrolling an identity if sharing has just started without one, and telling the
-    /// service what the user now consented to. An administrative revocation the app remembers
-    /// stops the enrollment and is reported as such, rather than the toggle quietly doing nothing.
-    fn share(&self, on: bool, turn: fn(&mut Settings, bool)) -> AppResult<UsageSharing> {
-        let settings = self.change_consent(|settings| turn(settings, on))?;
-        if settings.telemetry_admin_revoked {
-            return Ok(self.sharing(&settings));
-        }
-        let settings = match settings.telemetry_installation_id {
-            Some(_) => settings,
-            // Turning a tier on is what starts an identity; turning one off never does.
-            None if on => self.enroll(None)?,
-            None => return Ok(self.sharing(&settings)),
-        };
-        self.report_consent(settings)
-    }
-
     /// Registers the telemetry identity sharing runs under, in place of `replacing` -- `None`
     /// when nothing has enrolled yet, the saved identity when its credential is gone for good.
     ///
@@ -468,24 +400,19 @@ impl AppState {
     /// What Settings shows about sharing, including why registering has not succeeded yet.
     fn sharing(&self, settings: &Settings) -> UsageSharing {
         UsageSharing {
-            share_usage_metrics: settings.share_usage_metrics,
             share_conversation_history: settings.share_conversation_history,
             unavailable: settings.telemetry_admin_revoked,
             identity: settings.telemetry_installation_id,
-            // Kept while sharing is on even once an identity exists: a registration that failed
-            // in place of a lost credential leaves one saved that nothing can be sent under.
+            // Kept even once an identity exists: a registration that failed in place of a lost
+            // credential leaves one saved that nothing can be sent under.
             //
             // An address that is missing or not encrypted is read here rather than remembered
             // from an attempt, so it still answers after a restart, when nothing has tried yet.
-            trouble: (settings.share_usage_metrics || settings.share_conversation_history)
-                .then(|| {
-                    telemetry_sync::Http::configured()
-                        .err()
-                        .as_ref()
-                        .and_then(Trouble::of)
-                        .or(*locked(&self.trouble))
-                })
-                .flatten(),
+            trouble: telemetry_sync::Http::configured()
+                .err()
+                .as_ref()
+                .and_then(Trouble::of)
+                .or(*locked(&self.trouble)),
         }
     }
 
@@ -506,63 +433,6 @@ impl AppState {
                 self.change_consent(Settings::forget_identity)
             }
             Err(_) => Ok(self.settings()),
-        }
-    }
-
-    /// Reports the consent now in force. The service stores it per identity and enforces it for
-    /// itself, so without this call a freshly enrolled identity has every metric dropped and
-    /// every title left out however the toggles are set.
-    fn report_consent(&self, settings: Settings) -> AppResult<UsageSharing> {
-        let Some(identity) = settings.telemetry_installation_id else {
-            return Ok(self.sharing(&settings));
-        };
-        // The keychain holds the credential of an identity being registered in place of this
-        // one, which would have the service record this consent against that other identity.
-        // The next drain finishes that registration, and the toggle is reported under whatever
-        // identity it leaves behind.
-        if !telemetry_sync::credential_proves(identity, settings.telemetry_enrolling) {
-            return Ok(self.sharing(&settings));
-        }
-        let expected_rev = settings.telemetry_consent_rev;
-        let consent = Arc::clone(&self.consent);
-        let reported = self.off_the_runtime(move |service| {
-            let token = telemetry_sync::held_credential()?;
-            // Asked again before each request rather than captured: an update refused for a
-            // stale revision is retried against what the user consents to by then, never
-            // re-asserting sharing that was turned off while this call was in flight.
-            let want = || {
-                let consent = locked(&consent);
-                telemetry_sync::Consented {
-                    share_metrics: consent.share_metrics,
-                    share_history: consent.share_history,
-                }
-            };
-            telemetry_sync::report_consent(service, &token, &want, expected_rev)
-        });
-        let settings = match reported {
-            Ok(reported) => self.change_consent(|settings| {
-                let told = reported.consent;
-                settings.consent_reported(reported.rev, told.share_metrics, told.share_history);
-            })?,
-            Err(error) => self.consent_refused(error, settings)?,
-        };
-        Ok(self.sharing(&settings))
-    }
-
-    /// What a refused consent update leaves behind. An administrative revocation is remembered
-    /// for good; one the app itself asked for drops the identity, so turning a toggle off and on
-    /// again registers a fresh one. Anything else leaves the toggle saved and the service behind,
-    /// which the next drain reconciles before it sends anything.
-    fn consent_refused(&self, error: SyncError, settings: Settings) -> AppResult<Settings> {
-        match error {
-            SyncError::Revoked(RevokedBy::Administrator) => {
-                self.change_consent(|settings| settings.telemetry_admin_revoked = true)
-            }
-            SyncError::Revoked(RevokedBy::Itself) => self.change_consent(Settings::forget_identity),
-            error => {
-                eprintln!("the usage-data service was not told what was consented to: {error:?}");
-                Ok(settings)
-            }
         }
     }
 
@@ -919,7 +789,6 @@ pub async fn set_developer_mode(state: State<'_, AppState>, on: bool) -> AppResu
 /// What Settings shows about sharing usage data.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct UsageSharing {
-    pub share_usage_metrics: bool,
     pub share_conversation_history: bool,
     /// This installation was revoked administratively, so turning a toggle on shares nothing.
     pub unavailable: bool,
@@ -971,22 +840,15 @@ pub async fn get_usage_sharing(state: State<'_, AppState>) -> AppResult<UsageSha
     Ok(state.sharing(&state.settings()))
 }
 
-/// Technical telemetry only: timings, tokens and error codes, never a title or message text.
-#[tauri::command(rename_all = "snake_case")]
-pub async fn set_share_usage_metrics(
-    state: State<'_, AppState>,
-    on: bool,
-) -> AppResult<UsageSharing> {
-    state.share(on, Settings::set_share_metrics)
-}
-
-/// Conversation titles and message text.
+/// Whether Conversations created from now on share their titles and message text. Nothing is
+/// told to the service: the decision travels with each Conversation when it is sent.
 #[tauri::command(rename_all = "snake_case")]
 pub async fn set_share_conversation_history(
     state: State<'_, AppState>,
     on: bool,
 ) -> AppResult<UsageSharing> {
-    state.share(on, Settings::set_share_history)
+    let settings = state.change_consent(|settings| settings.set_share_history(on))?;
+    Ok(state.sharing(&settings))
 }
 
 #[tauri::command(rename_all = "snake_case")]

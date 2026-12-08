@@ -50,58 +50,36 @@ pub struct Settings {
     pub locked_features: Vec<String>,
     #[serde(default)]
     pub code_approval: CodeApproval,
-    /// Technical telemetry: timings, tokens and error codes, never a title or message text.
-    #[serde(default = "sharing_on")]
-    pub share_usage_metrics: bool,
-    /// Conversation titles and message text.
+    /// Whether a Conversation created from now on shares its title and message text. Usage
+    /// metrics are always shared; a Conversation keeps the value this had when it was created.
     #[serde(default)]
     pub share_conversation_history: bool,
     /// The telemetry identity usage data is shared under; none until the app has enrolled.
     #[serde(default)]
     pub telemetry_installation_id: Option<Uuid>,
-    /// The consent revision the service last reported holding for this identity. It is what
-    /// makes the next update a compare-and-swap, so it starts again at 0 with a new identity.
-    #[serde(default)]
-    pub telemetry_consent_rev: u64,
-    /// Bumped by one each time "Share usage metrics" goes from on to off, so every operation
-    /// stamped with an older value is one that tier no longer authorizes -- permanently, however
-    /// often it is turned back on.
-    #[serde(default)]
-    pub share_metrics_generation: u64,
-    /// The same counter for "Share conversation history".
-    #[serde(default)]
-    pub share_history_generation: u64,
-    /// The service revoked this installation administratively. While it stands, turning a consent
-    /// toggle on never enrolls a fresh identity.
+    /// The service revoked this installation administratively. While it stands, nothing ever
+    /// enrolls a fresh identity.
     #[serde(default)]
     pub telemetry_admin_revoked: bool,
+    /// The service reported this installation's identity as revoked by the app itself. While it
+    /// stands, nothing enrolls a fresh identity on its own: turning the history switch off and on
+    /// again is the explicit action that clears it.
+    #[serde(default)]
+    pub telemetry_self_revoked: bool,
     /// An identity minted for an enrollment whose answer never arrived. Registering it again is
     /// idempotent for the credential still in the keychain, so it is kept and retried rather than
     /// replaced -- a second identity would strand whatever the first request did reach.
     #[serde(default)]
     pub telemetry_enrolling: Option<Uuid>,
-    /// Whether the service is known to hold the consent below. False until a `/v1/consent` call
-    /// confirms it, so a failed one is reconciled before anything is sent: the service enforces
-    /// both tiers for itself, and an identity it holds as sharing nothing has every metric
-    /// dropped and every title left out however the toggles are set here.
-    #[serde(default)]
-    pub telemetry_consent_reported: bool,
-}
-
-/// Usage metrics are shared unless the user turns them off, including in settings written before
-/// the toggle existed.
-fn sharing_on() -> bool {
-    true
 }
 
 /// What an open Project needs to know about sharing, kept in step with `Settings` by the consent
-/// IPC handlers and read wherever a sync operation is queued.
+/// IPC handlers. `share_history` is read once per Conversation, when it is created, and decides
+/// that Conversation's `share_content` for good; the identity is read wherever a sync operation
+/// is queued.
 #[derive(Debug, Clone, Copy, Default, PartialEq)]
 pub struct Consent {
-    pub share_metrics: bool,
     pub share_history: bool,
-    pub metrics_generation: u64,
-    pub history_generation: u64,
     pub telemetry_installation_id: Option<Uuid>,
 }
 
@@ -228,14 +206,6 @@ impl AiSettings {
     }
 }
 
-/// The on-to-off transition, and only it, advances `generation`.
-fn turn(on: bool, tier: &mut bool, generation: &mut u64) {
-    if *tier && !on {
-        *generation += 1;
-    }
-    *tier = on;
-}
-
 fn check_endpoint(endpoint: &str) -> AppResult<()> {
     if endpoint.is_empty() {
         return Err(AppError::invalid_input("Type the URL of the custom endpoint."));
@@ -274,15 +244,11 @@ impl Settings {
             unlocked_features: Vec::new(),
             locked_features: Vec::new(),
             code_approval: CodeApproval::Ask,
-            share_usage_metrics: sharing_on(),
             share_conversation_history: false,
             telemetry_installation_id: None,
-            telemetry_consent_rev: 0,
-            share_metrics_generation: 0,
-            share_history_generation: 0,
             telemetry_admin_revoked: false,
+            telemetry_self_revoked: false,
             telemetry_enrolling: None,
-            telemetry_consent_reported: false,
         };
         settings.save(config_dir)?;
         Ok(settings)
@@ -338,52 +304,34 @@ impl Settings {
         }
     }
 
-    /// Turning a tier off bumps its generation; turning it on, or turning off what is already
-    /// off, leaves every number alone. Either way the service no longer holds what stands here.
-    pub fn set_share_metrics(&mut self, on: bool) {
-        turn(on, &mut self.share_usage_metrics, &mut self.share_metrics_generation);
-        self.telemetry_consent_reported = false;
-    }
-
+    /// The off-to-on transition is the explicit action that lets sharing resume after the app's
+    /// own revocation.
     pub fn set_share_history(&mut self, on: bool) {
-        turn(on, &mut self.share_conversation_history, &mut self.share_history_generation);
-        self.telemetry_consent_reported = false;
+        if on && !self.share_conversation_history {
+            self.telemetry_self_revoked = false;
+        }
+        self.share_conversation_history = on;
     }
 
-    /// Records the identity sharing now runs under. The service holds no consent for a new one
-    /// and counts its revisions from zero, so the stored revision starts again with it.
+    /// Records the identity sharing now runs under.
     pub fn enrolled(&mut self, identity: Uuid) {
         self.telemetry_installation_id = Some(identity);
-        self.telemetry_consent_rev = 0;
         self.telemetry_enrolling = None;
-        self.telemetry_consent_reported = false;
     }
 
-    /// Records the revision the service holds, and what it was told to reach it. A tier the user
-    /// has changed since leaves the service behind again, which the next drain reconciles before
-    /// it sends anything.
-    pub fn consent_reported(&mut self, rev: u64, metrics: bool, history: bool) {
-        self.telemetry_consent_rev = rev;
-        self.telemetry_consent_reported =
-            self.share_usage_metrics == metrics && self.share_conversation_history == history;
-    }
-
-    /// Drops an identity the service refuses but the user may resume from: a toggle turned off
-    /// and on again registers a fresh one, which is the agreed path after a self-revocation.
-    /// Everything queued under the dropped identity stays stamped with it and is never re-sent.
+    /// Drops an identity the service holds as revoked by the app itself, and remembers that it
+    /// did: nothing registers a fresh one until the user turns the history switch off and on
+    /// again. Everything queued under the dropped identity stays stamped with it and is never
+    /// re-sent.
     pub fn forget_identity(&mut self) {
         self.telemetry_installation_id = None;
-        self.telemetry_consent_rev = 0;
         self.telemetry_enrolling = None;
-        self.telemetry_consent_reported = false;
+        self.telemetry_self_revoked = true;
     }
 
     pub fn consent(&self) -> Consent {
         Consent {
-            share_metrics: self.share_usage_metrics,
             share_history: self.share_conversation_history,
-            metrics_generation: self.share_metrics_generation,
-            history_generation: self.share_history_generation,
             telemetry_installation_id: self.telemetry_installation_id,
         }
     }
@@ -429,8 +377,9 @@ mod tests {
         assert!(settings.unlocked_features.is_empty() && settings.locked_features.is_empty());
         assert_eq!(
             settings.consent(),
-            Consent { share_metrics: true, ..Consent::default() },
-            "metrics are shared and history is not, in a file written before either existed"
+            Consent::default(),
+            "no Conversation shares its text, and nothing has enrolled, in a file written before \
+             the switch existed"
         );
         assert!(!settings.telemetry_admin_revoked);
 
@@ -440,29 +389,6 @@ mod tests {
         std::fs::write(dir.path().join(FILE_NAME), without_custom).unwrap();
         let settings = Settings::load_or_create(dir.path(), "0.5.2").unwrap();
         assert_eq!(settings.ai.custom, CustomEndpoint::default());
-    }
-
-    #[test]
-    fn turning_a_tier_off_advances_only_its_own_generation() {
-        let dir = tempfile::tempdir().unwrap();
-        let mut settings = Settings::load_or_create(dir.path(), "0.5.2").unwrap();
-        settings.set_share_history(true);
-        assert_eq!(settings.consent().history_generation, 0, "turning one on advances nothing");
-
-        settings.set_share_metrics(false);
-        let after_one_off = settings.consent();
-        assert_eq!(after_one_off.metrics_generation, 1);
-        assert_eq!(after_one_off.history_generation, 0, "the other tier is untouched");
-
-        settings.set_share_metrics(false);
-        settings.set_share_metrics(true);
-        assert_eq!(settings.consent().metrics_generation, 1, "only an on-to-off transition counts");
-
-        settings.set_share_history(false);
-        settings.save(dir.path()).unwrap();
-        let reopened = Settings::load_or_create(dir.path(), "0.5.2").unwrap();
-        assert_eq!(reopened.consent().metrics_generation, 1);
-        assert_eq!(reopened.consent().history_generation, 1);
     }
 
     #[test]

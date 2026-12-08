@@ -130,7 +130,6 @@ pub fn run() {
             ipc::take_whats_new,
             ipc::set_developer_mode,
             ipc::get_usage_sharing,
-            ipc::set_share_usage_metrics,
             ipc::set_share_conversation_history,
             ipc::set_reply_debug,
             ipc::list_feature_flags,

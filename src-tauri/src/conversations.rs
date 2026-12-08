@@ -62,7 +62,8 @@ pub fn create(project: &Project) -> AppResult<ConversationSummary> {
     Ok(summary)
 }
 
-/// `conn` may be inside a transaction.
+/// `conn` may be inside a transaction. Whether the Conversation shares its title and its
+/// messages' text is decided here, once, from the switch as it stands now.
 pub fn insert(conn: &Connection, consent: &Consent) -> AppResult<ConversationSummary> {
     let now = now_ms();
     let summary = ConversationSummary {
@@ -73,9 +74,9 @@ pub fn insert(conn: &Connection, consent: &Consent) -> AppResult<ConversationSum
         status: None,
     };
     conn.execute(
-        "INSERT INTO conversations (id, title, created_at, last_activity_at) \
-         VALUES (?1, ?2, ?3, ?4)",
-        params![summary.id.to_string(), summary.title, now, now],
+        "INSERT INTO conversations (id, title, created_at, last_activity_at, share_content) \
+         VALUES (?1, ?2, ?3, ?4, ?5)",
+        params![summary.id.to_string(), summary.title, now, now, consent.share_history],
     )?;
     outbox::queue(conn, consent, summary.id, &[(Entity::Conversation, summary.id)])?;
     Ok(summary)

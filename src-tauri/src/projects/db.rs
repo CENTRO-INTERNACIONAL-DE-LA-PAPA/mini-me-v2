@@ -6,7 +6,7 @@ use rusqlite::{Connection, OpenFlags};
 
 use crate::error::{AppError, AppResult};
 
-pub const SCHEMA_VERSION: i32 = 16;
+pub const SCHEMA_VERSION: i32 = 17;
 
 /// Ordered migrations; entry `i` upgrades the schema from version `i` to `i + 1`.
 const MIGRATIONS: &[&str] = &[r#"
@@ -345,6 +345,33 @@ CREATE TABLE sync_outbox (
 CREATE INDEX sync_outbox_order ON sync_outbox(queued_at, id);
 CREATE INDEX sync_outbox_by_identity ON sync_outbox(telemetry_installation_id);
 "#,
+    r#"
+-- Whether a conversation shares its title and its messages' text, decided once from the "Share
+-- conversation history" switch when the conversation is created and never changed. The drainer
+-- reads it from this row when it builds an entry, never from the switch, so the switch affects
+-- only conversations created after it moves.
+ALTER TABLE conversations ADD COLUMN share_content INTEGER NOT NULL DEFAULT 0;
+
+-- `sync_outbox` without the consent-generation stamps: nothing about consent is decided at drain
+-- time any more. SQLite refuses DROP COLUMN on a column a CHECK names, so the table is rebuilt,
+-- carrying its rows over.
+CREATE TABLE sync_outbox_new (
+    id                         TEXT NOT NULL PRIMARY KEY,
+    telemetry_installation_id  TEXT NOT NULL,
+    entity_type                TEXT NOT NULL CHECK (entity_type IN
+                                    ('conversation', 'message', 'response_metric', 'model_call')),
+    entity_id                  TEXT NOT NULL,
+    op                         TEXT NOT NULL CHECK (op IN ('upsert', 'delete')) DEFAULT 'upsert',
+    queued_at                  INTEGER NOT NULL,
+    CHECK (op = 'upsert' OR (op = 'delete' AND entity_type = 'conversation'))
+);
+INSERT INTO sync_outbox_new
+    SELECT id, telemetry_installation_id, entity_type, entity_id, op, queued_at FROM sync_outbox;
+DROP TABLE sync_outbox;
+ALTER TABLE sync_outbox_new RENAME TO sync_outbox;
+CREATE INDEX sync_outbox_order ON sync_outbox(queued_at, id);
+CREATE INDEX sync_outbox_by_identity ON sync_outbox(telemetry_installation_id);
+"#,
 ];
 
 fn user_version(conn: &Connection) -> AppResult<i32> {
@@ -570,6 +597,38 @@ mod tests {
             )
             .unwrap_err();
         assert!(err.to_string().contains("FOREIGN KEY"));
+    }
+
+    #[test]
+    fn a_version_16_database_keeps_its_queue_and_shares_no_conversations_text() {
+        let (_dir, path) = at_version(
+            16,
+            "INSERT INTO conversations (id, title, created_at, last_activity_at) \
+             VALUES ('c', 'Trial', 1, 1); \
+             INSERT INTO sync_outbox (id, telemetry_installation_id, entity_type, entity_id, op, \
+             metrics_gen_at_enqueue, history_gen_at_enqueue, queued_at) VALUES \
+             ('o1', 'i', 'conversation', 'c', 'upsert', 0, 0, 1), \
+             ('o2', 'i', 'conversation', 'c', 'delete', NULL, NULL, 2);",
+        );
+        let conn = open(&path).unwrap();
+        let queued: Vec<(String, String)> = conn
+            .prepare("SELECT id, op FROM sync_outbox ORDER BY queued_at")
+            .unwrap()
+            .query_map([], |row| Ok((row.get(0)?, row.get(1)?)))
+            .unwrap()
+            .collect::<Result<_, _>>()
+            .unwrap();
+        assert_eq!(
+            queued,
+            vec![("o1".to_string(), "upsert".to_string()), ("o2".to_string(), "delete".to_string())],
+            "what was queued survives the rebuild"
+        );
+        let shared: bool = conn
+            .query_row("SELECT share_content FROM conversations WHERE id = 'c'", [], |row| {
+                row.get(0)
+            })
+            .unwrap();
+        assert!(!shared, "a conversation from before the switch never shares its text");
     }
 
     #[test]

@@ -1,6 +1,6 @@
 //! Sending what the local queues owe the usage-data service, and removing only the operations it
-//! acknowledged. Nothing here decides what may be shared: the queue's enqueue-time stamps and
-//! `outbox::next_batch` do that, and the service enforces consent again for itself.
+//! acknowledged. Nothing here decides what may be shared: a conversation's own `share_content`,
+//! read as each entry is built, does that, and the service enforces it again for itself.
 
 use std::collections::{BTreeMap, HashSet};
 use std::path::Path;
@@ -13,7 +13,7 @@ use time::format_description::well_known::Rfc3339;
 use uuid::Uuid;
 
 use crate::accounts::telemetry_sync::{RevokedBy, Service};
-use crate::conversations::outbox::{self, Entity, Generations, Sending};
+use crate::conversations::outbox::{self, Entity, Queued};
 use crate::error::AppResult;
 use crate::projects;
 use crate::projects::store::parse_id;
@@ -27,6 +27,12 @@ const BATCH: usize = 100;
 /// then be resent for ever, holding up everything queued behind it. The budget leaves room for
 /// the array names and the separators wrapped around the entries counted here.
 const BATCH_BYTES: usize = 900 * 1024;
+
+/// How many bytes of one title or message text go in an entry. A text over this is left out, as
+/// if the conversation did not share it, so the row and the metrics behind it still arrive: an
+/// entry the service refuses for its size alone would otherwise be dropped with them. Kept well
+/// under `BATCH_BYTES`, so one such text never fills a request on its own.
+const MAX_CONTENT_BYTES: usize = 256 * 1024;
 
 /// Who is sending, and to where.
 pub struct Sender<'a> {
@@ -42,7 +48,7 @@ pub struct Sender<'a> {
 /// every reply in that Project until it answered.
 #[derive(Default)]
 pub struct Batch {
-    /// Operations to remove unsent: no tier still authorizes them, or they belong to an identity
+    /// Operations to remove unsent: the row they named is gone, or they belong to an identity
     /// that can never be proven again.
     settled: Vec<Uuid>,
     ready: Vec<Ready>,
@@ -68,15 +74,6 @@ impl Batch {
     }
 }
 
-/// What a Project's queue may offer. Deletion is never gated by consent, at enqueue or at drain
-/// time, so it is the one thing a pass still carries while the service is behind on what the user
-/// has consented to.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Carries {
-    Everything,
-    DeletionsOnly,
-}
-
 /// What one pass settled, and whether the service asked for a pause before the next one.
 #[derive(Debug, Default, PartialEq, Eq)]
 pub struct Drained {
@@ -87,34 +84,22 @@ pub struct Drained {
     pub revoked: Option<RevokedBy>,
 }
 
-/// What a Project's queue owes. `now` is read fresh from `Settings` as the batch is built, never
-/// cached: that comparison is what a tier turned off while the Project was closed relies on.
-pub fn batch(
-    conn: &Connection,
-    project_id: Uuid,
-    identity: Uuid,
-    now: Generations,
-    carries: Carries,
-) -> AppResult<Batch> {
-    let queue = outbox::next_batch(conn, now)?;
+/// What a Project's queue owes.
+pub fn batch(conn: &Connection, project_id: Uuid, identity: Uuid) -> AppResult<Batch> {
     let identity = identity.to_string();
-    let mut batch = Batch { settled: queue.discard, ..Batch::default() };
-    for sending in queue.send {
-        if sending.operation.telemetry_installation_id != identity {
-            batch.settled.push(sending.operation.operation_id);
-            continue;
-        }
-        // Left where it is, not settled: a pass that may carry nothing else still owes it.
-        if carries == Carries::DeletionsOnly && !sending.operation.delete {
+    let mut batch = Batch::default();
+    for queued in outbox::next_batch(conn)? {
+        if queued.telemetry_installation_id != identity {
+            batch.settled.push(queued.operation_id);
             continue;
         }
         if batch.full() {
             break;
         }
-        match resolve(conn, project_id, &sending)? {
+        match resolve(conn, project_id, &queued)? {
             Resolved::Ready(entry) => batch.take(entry),
             // The row it pointed at is gone, so there is nothing left to send for it.
-            Resolved::Gone => batch.settled.push(sending.operation.operation_id),
+            Resolved::Gone => batch.settled.push(queued.operation_id),
             Resolved::NotYet => {}
         }
     }
@@ -130,8 +115,8 @@ struct Owed {
     project_folder: String,
 }
 
-/// The deletions whose Projects are gone, which `telemetry.sqlite` kept outside them. They carry
-/// no consent stamp and are never gated by either tier.
+/// The deletions whose Projects are gone, which `telemetry.sqlite` kept outside them. Nothing
+/// about the switch gates them.
 ///
 /// An instruction is written down before its Project's folder is removed, so that stopping in
 /// the middle of the removal loses nothing; the folder still being there is what says the
@@ -177,55 +162,38 @@ pub fn owed_batch(conn: &Connection, identity: Uuid) -> AppResult<Batch> {
     Ok(batch)
 }
 
-/// Builds one operation's entry again, against the queue and the consent that stand when it is
-/// asked -- never the ones the batch was built under, which a withdrawal arriving while a request
-/// was in flight has already moved past.
+/// Builds one operation's entry again, against the queue as it stands when it is asked -- never
+/// the one the batch was built from, which a rename queued while a request was in flight has
+/// already moved past.
 pub type Rebuild<'a> = &'a dyn Fn(Uuid) -> Rebuilt;
 
 /// What one operation turned out to be when it was built again.
 pub enum Rebuilt {
     Ready(Ready),
-    /// Nothing the entry is built from can go stale, so the bytes already built still stand: a
-    /// deletion carries no consent and names only its conversation.
+    /// Nothing the entry is built from can change, so the bytes already built still stand: a
+    /// deletion names only its conversation.
     Unchanged,
-    /// Remove it unsent: no tier still authorizes it, or the row it named is gone.
+    /// Remove it unsent: the row it named is gone, or its identity can never be proven again.
     Settle,
     /// Leave it queued for the next pass.
     Leave,
 }
 
-/// One queued operation as it stands now: the whole queue read and coalesced again, and its
-/// stamps compared against the generations `now` holds at this moment.
+/// One queued operation as it stands now: the whole queue read and coalesced again.
 ///
 /// The queue is read again rather than this one row, because a rename queued while the failed
-/// batch was in flight merges its title into exactly this operation -- and an entry sent without
-/// it would have the service skip that rename as stale when it drained on its own.
-pub fn rebuild(
-    conn: &Connection,
-    project_id: Uuid,
-    identity: Uuid,
-    operation_id: Uuid,
-    now: Generations,
-    carries: Carries,
-) -> Rebuilt {
-    // Nothing is removed on the strength of a read that did not come back.
-    let sending = match outbox::one(conn, operation_id, now) {
-        Ok(outbox::Alone::Send(sending)) => sending,
-        Ok(outbox::Alone::Discard) => return Rebuilt::Settle,
-        Ok(outbox::Alone::Gone) => return Rebuilt::Leave,
-        Err(_) => return Rebuilt::Leave,
+/// batch was in flight merges into exactly this operation -- and an entry sent without it would
+/// have the service skip that rename as stale when it drained on its own.
+pub fn rebuild(conn: &Connection, project_id: Uuid, identity: Uuid, operation_id: Uuid) -> Rebuilt {
+    // Nothing is removed on the strength of a read that did not come back, and an operation an
+    // earlier retry in this pass settled is already gone.
+    let Ok(Some(queued)) = outbox::one(conn, operation_id) else {
+        return Rebuilt::Leave;
     };
-    if sending.operation.telemetry_installation_id != identity.to_string() {
+    if queued.telemetry_installation_id != identity.to_string() {
         return Rebuilt::Settle;
     }
-    // Offering an operation again alone is a fresh decision to send it, so it answers to the same
-    // gate the batch did: a tier the service has not been told about yet would have it drop what
-    // it holds no consent for and acknowledge it as skipped, taking the only queued copy with it.
-    // A deletion is exempt, here as everywhere.
-    if carries == Carries::DeletionsOnly && !sending.operation.delete {
-        return Rebuilt::Leave;
-    }
-    match resolve(conn, project_id, &sending) {
+    match resolve(conn, project_id, &queued) {
         Ok(Resolved::Ready(entry)) => Rebuilt::Ready(entry),
         Ok(Resolved::Gone) => Rebuilt::Settle,
         Ok(Resolved::NotYet) | Err(_) => Rebuilt::Leave,
@@ -269,76 +237,82 @@ enum Resolved {
     NotYet,
 }
 
-fn resolve(conn: &Connection, project_id: Uuid, sending: &Sending) -> AppResult<Resolved> {
-    let operation_id = sending.operation.operation_id;
-    let id = sending.operation.entity_id;
-    if sending.operation.delete {
+fn resolve(conn: &Connection, project_id: Uuid, queued: &Queued) -> AppResult<Resolved> {
+    let operation_id = queued.operation_id;
+    let id = queued.entity_id;
+    if queued.delete {
         return Ok(Resolved::Ready(Ready {
             operation_id,
             array: "deletes",
             entry: json!({ "operation_id": operation_id, "conversation_id": id }),
         }));
     }
-    match sending.operation.entity {
-        Entity::Conversation => conversation(conn, project_id, operation_id, id, sending.content),
-        Entity::Message => message(conn, operation_id, id, sending.content),
+    match queued.entity {
+        Entity::Conversation => conversation(conn, project_id, operation_id, id),
+        Entity::Message => message(conn, operation_id, id),
         Entity::ResponseMetric => response_metric(conn, operation_id, id),
         Entity::ModelCall => model_call(conn, operation_id, id),
     }
 }
 
-/// `title` is left out of the payload entirely, never sent as null, when the history tier does
-/// not authorize it: the service distinguishes "not shared" from "empty".
+/// `title` is left out of the payload entirely, never sent as null, when the conversation does
+/// not share its text: the service distinguishes "not shared" from "empty".
 fn conversation(
     conn: &Connection,
     project_id: Uuid,
     operation_id: Uuid,
     id: Uuid,
-    content: bool,
 ) -> AppResult<Resolved> {
     let row = conn
         .query_row(
-            "SELECT title, created_at, last_activity_at, sync_rev FROM conversations WHERE id = ?1",
+            "SELECT title, created_at, last_activity_at, sync_rev, share_content \
+             FROM conversations WHERE id = ?1",
             params![id.to_string()],
             |row| {
-                Ok((
-                    row.get::<_, String>(0)?,
-                    row.get::<_, i64>(1)?,
-                    row.get::<_, i64>(2)?,
-                    row.get::<_, i64>(3)?,
-                ))
+                Ok(ConversationRow {
+                    title: row.get(0)?,
+                    created_at: row.get(1)?,
+                    last_activity_at: row.get(2)?,
+                    sync_rev: row.get(3)?,
+                    share_content: row.get(4)?,
+                })
             },
         )
         .optional()?;
-    let Some((title, created_at, last_activity_at, sync_rev)) = row else {
+    let Some(row) = row else {
         return Ok(Resolved::Gone);
     };
     let mut entry = json!({
         "operation_id": operation_id,
         "id": id,
         "project_id": project_id,
-        "created_at": moment(created_at)?,
+        "created_at": moment(row.created_at)?,
         // The remote row refuses activity older than its own creation, which a clock put back
         // between the two writes would otherwise produce.
-        "last_activity_at": moment(last_activity_at.max(created_at))?,
-        "sync_rev": sync_rev,
+        "last_activity_at": moment(row.last_activity_at.max(row.created_at))?,
+        "sync_rev": row.sync_rev,
+        "share_content": row.share_content,
     });
-    if content {
+    if let Some(title) = shareable(row.share_content, row.title, operation_id, "title") {
         entry["title"] = Value::String(title);
     }
     Ok(Resolved::Ready(Ready { operation_id, array: "conversations", entry }))
 }
 
-fn message(
-    conn: &Connection,
-    operation_id: Uuid,
-    id: Uuid,
-    content: bool,
-) -> AppResult<Resolved> {
+struct ConversationRow {
+    title: String,
+    created_at: i64,
+    last_activity_at: i64,
+    sync_rev: i64,
+    share_content: bool,
+}
+
+fn message(conn: &Connection, operation_id: Uuid, id: Uuid) -> AppResult<Resolved> {
     let row = conn
         .query_row(
-            "SELECT conversation_id, author_kind, author_id, status, reply_to, sequence_number, \
-             content, created_at FROM messages WHERE id = ?1",
+            "SELECT m.conversation_id, m.author_kind, m.author_id, m.status, m.reply_to, \
+             m.sequence_number, m.content, m.created_at, c.share_content \
+             FROM messages m JOIN conversations c ON c.id = m.conversation_id WHERE m.id = ?1",
             params![id.to_string()],
             |row| {
                 Ok(MessageRow {
@@ -350,6 +324,7 @@ fn message(
                     sequence_number: row.get(5)?,
                     content: row.get(6)?,
                     created_at: row.get(7)?,
+                    share_content: row.get(8)?,
                 })
             },
         )
@@ -373,8 +348,8 @@ fn message(
         "sequence_number": row.sequence_number,
         "created_at": moment(row.created_at)?,
     });
-    if content {
-        entry["content"] = Value::String(row.content);
+    if let Some(content) = shareable(row.share_content, row.content, operation_id, "content") {
+        entry["content"] = Value::String(content);
     }
     Ok(Resolved::Ready(Ready { operation_id, array: "messages", entry }))
 }
@@ -390,6 +365,22 @@ struct MessageRow {
     sequence_number: i64,
     content: String,
     created_at: i64,
+    share_content: bool,
+}
+
+/// `text` when the conversation shares it and it fits one entry; `None` leaves the field out.
+fn shareable(shared: bool, text: String, operation_id: Uuid, field: &str) -> Option<String> {
+    if !shared {
+        return None;
+    }
+    if text.len() > MAX_CONTENT_BYTES {
+        eprintln!(
+            "usage data: operation {operation_id} is sent without its {field}, which is longer \
+             than one request may carry"
+        );
+        return None;
+    }
+    Some(text)
 }
 
 fn response_metric(conn: &Connection, operation_id: Uuid, message_id: Uuid) -> AppResult<Resolved> {
@@ -666,7 +657,7 @@ mod tests {
     use crate::accounts::telemetry_sync::{Answer, SyncError};
     use crate::conversations::usage::{Started, call_started};
     use crate::conversations::{
-        SendMessageInput, complete_reply, create, delete, send_message, start_reply,
+        SendMessageInput, complete_reply, create, send_message, start_reply,
     };
     use crate::projects::store::Project;
     use crate::projects::test_support::temp_project_sharing;
@@ -738,14 +729,17 @@ mod tests {
 
     /// A Project whose queue holds one Conversation's worth of work: the Conversation, the
     /// question, the reply, its metrics and the one invocation it made.
-    fn queued() -> (tempfile::TempDir, Project, Uuid, Generations) {
+    fn queued() -> (tempfile::TempDir, Project, Uuid) {
+        queued_sharing(true)
+    }
+
+    /// The same, with the Conversation created while the history switch was `share_history`.
+    fn queued_sharing(share_history: bool) -> (tempfile::TempDir, Project, Uuid) {
         let identity = new_id();
         let consent = Consent {
-            share_metrics: true,
-            share_history: true,
-            metrics_generation: 0,
-            history_generation: 0,
+            share_history,
             telemetry_installation_id: Some(identity),
+            ..Consent::default()
         };
         let (dir, project) = temp_project_sharing(Arc::new(Mutex::new(consent)));
         let conversation = create(&project).unwrap().id;
@@ -768,16 +762,13 @@ mod tests {
         )
         .unwrap();
         complete_reply(&project, reply).unwrap();
-        (dir, project, identity, Generations::of(&consent))
+        (dir, project, identity)
     }
 
     /// Builds an operation again from the Project it was queued in, as a pass does between the
     /// batch the service refused and each single-operation request that follows it.
-    fn rebuilding(project: &Project, identity: Uuid, now: Generations) -> impl Fn(Uuid) -> Rebuilt {
-        move |operation_id| {
-            let conn = &project.lock().conn;
-            rebuild(conn, project.id, identity, operation_id, now, Carries::Everything)
-        }
+    fn rebuilding(project: &Project, identity: Uuid) -> impl Fn(Uuid) -> Rebuilt {
+        move |operation_id| rebuild(&project.lock().conn, project.id, identity, operation_id)
     }
 
     fn still_queued(project: &Project) -> Vec<Uuid> {
@@ -803,16 +794,15 @@ mod tests {
 
     #[test]
     fn a_pass_the_service_never_answers_leaves_everything_queued_for_the_next() {
-        let (_dir, project, identity, now) = queued();
+        let (_dir, project, identity) = queued();
         let service = FakeIngest::new();
         *service.reachable.lock().unwrap() = false;
         let sender = Sender { service: &service, token: "held" };
 
-        let unreached =
-            batch(&project.lock().conn, project.id, identity, now, Carries::Everything).unwrap();
+        let unreached = batch(&project.lock().conn, project.id, identity).unwrap();
         let owed = carried(&unreached);
         assert!(owed.len() > 1, "{owed:?}");
-        let drained = send(&sender, unreached, &rebuilding(&project, identity, now));
+        let drained = send(&sender, unreached, &rebuilding(&project, identity));
         settle(&project.lock().conn, &drained).unwrap();
 
         assert_eq!(
@@ -822,9 +812,8 @@ mod tests {
         );
 
         *service.reachable.lock().unwrap() = true;
-        let retried =
-            batch(&project.lock().conn, project.id, identity, now, Carries::Everything).unwrap();
-        let drained = send(&sender, retried, &rebuilding(&project, identity, now));
+        let retried = batch(&project.lock().conn, project.id, identity).unwrap();
+        let drained = send(&sender, retried, &rebuilding(&project, identity));
         settle(&project.lock().conn, &drained).unwrap();
 
         assert!(still_queued(&project).is_empty(), "the later attempt drained the whole queue");
@@ -835,16 +824,15 @@ mod tests {
 
     #[test]
     fn one_operation_the_service_will_never_take_does_not_hold_back_the_rest() {
-        let (_dir, project, identity, now) = queued();
+        let (_dir, project, identity) = queued();
         let service = FakeIngest::new();
         let sender = Sender { service: &service, token: "held" };
 
-        let whole =
-            batch(&project.lock().conn, project.id, identity, now, Carries::Everything).unwrap();
+        let whole = batch(&project.lock().conn, project.id, identity).unwrap();
         let owed = carried(&whole);
         let refused = owed[1];
         service.malformed.lock().unwrap().push(refused);
-        let drained = send(&sender, whole, &rebuilding(&project, identity, now));
+        let drained = send(&sender, whole, &rebuilding(&project, identity));
         settle(&project.lock().conn, &drained).unwrap();
 
         assert!(
@@ -863,15 +851,14 @@ mod tests {
 
     #[test]
     fn one_operation_too_large_for_the_service_does_not_block_the_queue_for_ever() {
-        let (_dir, project, identity, now) = queued();
+        let (_dir, project, identity) = queued();
         let service = FakeIngest::new();
         let sender = Sender { service: &service, token: "held" };
 
-        let whole =
-            batch(&project.lock().conn, project.id, identity, now, Carries::Everything).unwrap();
+        let whole = batch(&project.lock().conn, project.id, identity).unwrap();
         let owed = carried(&whole);
         service.oversized.lock().unwrap().push(owed[1]);
-        let drained = send(&sender, whole, &rebuilding(&project, identity, now));
+        let drained = send(&sender, whole, &rebuilding(&project, identity));
         settle(&project.lock().conn, &drained).unwrap();
 
         assert!(
@@ -882,51 +869,45 @@ mod tests {
     }
 
     #[test]
-    fn an_operation_offered_again_alone_is_not_sent_under_consent_withdrawn_since_the_batch() {
-        let (_dir, project, identity, now) = queued();
-        let service = FakeIngest::new();
-        let sender = Sender { service: &service, token: "held" };
+    fn text_goes_only_with_a_conversation_that_shares_it() {
+        for share_history in [false, true] {
+            let (_dir, project, identity) = queued_sharing(share_history);
+            let ready = batch(&project.lock().conn, project.id, identity).unwrap();
+            let payload = payload(&ready.ready);
 
-        let whole =
-            batch(&project.lock().conn, project.id, identity, now, Carries::Everything).unwrap();
-        service.malformed.lock().unwrap().push(carried(&whole)[0]);
-        // Both tiers are withdrawn while that batch is in flight, which is what advances their
-        // generations: every stamp on the queue is stale by the time the batch comes back.
-        let withdrawn = Generations { metrics: now.metrics + 1, history: now.history + 1 };
-        let drained = send(&sender, whole, &rebuilding(&project, identity, withdrawn));
-        settle(&project.lock().conn, &drained).unwrap();
-
-        assert_eq!(
-            service.requests().len(),
-            1,
-            "only the batch itself: nothing is offered again under consent that has since gone"
-        );
-        assert!(still_queued(&project).is_empty(), "what no tier authorizes is removed unsent");
+            let conversation = &payload["conversations"][0];
+            assert_eq!(conversation["share_content"], json!(share_history));
+            assert_eq!(
+                conversation.get("title").is_some(),
+                share_history,
+                "the title goes only with a conversation created while the switch was on"
+            );
+            for message in payload["messages"].as_array().unwrap() {
+                assert_eq!(
+                    message.get("content").is_some(),
+                    share_history,
+                    "so does every message's text, whatever the switch says now: {message}"
+                );
+            }
+            assert_eq!(payload["response_metrics"].as_array().unwrap().len(), 1);
+        }
     }
 
     #[test]
-    fn a_pass_that_may_carry_nothing_else_still_carries_a_deletion() {
-        let (_dir, project, identity, now) = queued();
-        let doomed = create(&project).unwrap().id;
-        delete(&project, doomed).unwrap();
+    fn text_longer_than_a_request_may_carry_is_left_out_but_its_row_and_metrics_go() {
+        let (_dir, project, identity) = queued();
+        let conversation = create(&project).unwrap().id;
+        let long = "x".repeat(MAX_CONTENT_BYTES + 1);
+        send_message(&project, conversation, text(&long), new_id()).unwrap();
 
-        let deletions =
-            batch(&project.lock().conn, project.id, identity, now, Carries::DeletionsOnly).unwrap();
+        let ready = batch(&project.lock().conn, project.id, identity).unwrap();
+        let payload = payload(&ready.ready);
 
-        let arrays: Vec<&str> = deletions.ready.iter().map(|one| one.array).collect();
-        assert_eq!(
-            arrays,
-            vec!["deletes"],
-            "deletion is never gated by consent, this least of all"
-        );
-        let everything =
-            batch(&project.lock().conn, project.id, identity, now, Carries::Everything).unwrap();
-        let owed: HashSet<Uuid> = everything.ready.iter().map(|one| one.operation_id).collect();
-        assert!(
-            deletions.settled.iter().all(|operation| !owed.contains(operation)),
-            "what this pass may not send is left queued for the one that may: {:?}",
-            deletions.settled
-        );
+        let messages = payload["messages"].as_array().unwrap();
+        let sent = messages.iter().find(|message| message["conversation_id"] == json!(conversation));
+        let sent = sent.expect("the message's row still goes");
+        assert!(sent.get("content").is_none(), "only its text is left out: {sent}");
+        assert!(ready.bytes < BATCH_BYTES, "and it cannot fill a request on its own");
     }
 
     #[test]
@@ -974,14 +955,13 @@ mod tests {
 
     #[test]
     fn a_batch_carries_each_entity_as_the_service_reads_it() {
-        let (_dir, project, identity, now) = queued();
-        let ready =
-            batch(&project.lock().conn, project.id, identity, now, Carries::Everything).unwrap();
+        let (_dir, project, identity) = queued();
+        let ready = batch(&project.lock().conn, project.id, identity).unwrap();
         let payload = payload(&ready.ready);
 
         let conversation = &payload["conversations"][0];
         assert_eq!(conversation["project_id"], json!(project.id));
-        assert!(conversation["title"].is_string(), "history is on, so the title goes with it");
+        assert!(conversation["title"].is_string(), "created while sharing, so the title goes");
         let created_at: i64 = project
             .lock()
             .conn
