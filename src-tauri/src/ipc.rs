@@ -730,9 +730,6 @@ pub async fn send_message(
         model: settings.ai.model(),
         threshold: settings.routing.threshold,
         timeout: ROUTE_TIMEOUT,
-        // Jev's debug record is a developer aid, kept only while Developer mode is on.
-        show_answers: settings.routing.show_answers && state.developer_mode(),
-        show_asked: settings.routing.show_asked && state.developer_mode(),
         reaction_chance: REACTION_CHANCE,
     };
     state.routing.send(

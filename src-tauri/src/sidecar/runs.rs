@@ -65,10 +65,6 @@ pub struct RouteSettings {
     pub model: Option<CallModel>,
     pub threshold: f64,
     pub timeout: Duration,
-    /// Store Jev's answers in the message's debug record (a developer setting).
-    pub show_answers: bool,
-    /// Store what was sent to Jev in the message's debug record (a developer setting).
-    pub show_asked: bool,
     /// Share of confident reactions added, from 0 to 1.
     pub reaction_chance: f64,
 }

@@ -134,8 +134,8 @@ export interface JevAnswer {
   probabilities: Record<string, number>;
 }
 
-/** A message's `jev` debug record. Each part is null while its developer setting was off;
- * `answers` is also null, and `error` set, when Jev did not answer. */
+/** A message's `jev` debug record, stored for every message. `answers` is null, and `error`
+ * set, when Jev did not answer; a record written by an older version may have either part null. */
 export interface JevRecord {
   /** What was sent to Jev: the state, and each question's instructions and option texts. */
   asked: {

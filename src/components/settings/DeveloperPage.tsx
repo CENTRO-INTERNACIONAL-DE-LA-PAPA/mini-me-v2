@@ -210,7 +210,7 @@ function ThresholdRow({ settings, onChanged }: { settings: AiSettings; onChanged
   );
 }
 
-/** Switches for Jev's debug record under each message; each part is stored only while on. */
+/** Switches for the parts of Jev's debug record shown under each message. */
 function JevDebugRows({ settings, onChanged }: { settings: AiSettings; onChanged: () => void }) {
   async function set(part: keyof JevDebug, checked: boolean) {
     await (part === "answers" ? api.setShowJevAnswers(checked) : api.setShowJevAsked(checked));
@@ -224,14 +224,14 @@ function JevDebugRows({ settings, onChanged }: { settings: AiSettings; onChanged
       <SwitchRow
         id="show-jev-answers"
         label="Show Jev's answers"
-        description="Stores Jev's answers and shows them under each message."
+        description="Shows Jev's answers under each message."
         checked={settings.show_answers}
         onChange={(checked) => set("answers", checked)}
       />
       <SwitchRow
         id="show-jev-asked"
         label="Show what Jev was asked"
-        description="Stores the questions and options sent to Jev and shows them under each message."
+        description="Shows the questions and options sent to Jev under each message."
         checked={settings.show_asked}
         onChange={(checked) => set("asked", checked)}
       />
@@ -263,17 +263,17 @@ function ReplyDebugRows({ settings, onChanged }: { settings: AiSettings; onChang
       {row(
         "reply_input",
         "Show what the AI read",
-        "Stores what each model call read and shows it under each reply.",
+        "Stores what each model call read and shows it under each reply. Off, nothing is kept: it is the whole prompt of every step.",
       )}
       {row(
         "reply_details",
         "Show model call details",
-        "Stores each model call's provider, model, time and tokens, shown under each reply.",
+        "Shows each model call's provider, model, time and tokens under each reply.",
       )}
       {row(
         "reply_tools",
         "Show tool calls",
-        "Stores each tool the AI calls, with arguments and result, shown under each reply.",
+        "Shows each tool the AI calls, with arguments and result, under each reply.",
       )}
     </>
   );

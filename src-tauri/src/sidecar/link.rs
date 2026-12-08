@@ -90,8 +90,8 @@ pub struct RunContext {
     pub metrics: bool,
 }
 
-/// Debug parts to collect, each on only while Developer mode and its switch are on; all off means
-/// no `run.debug`.
+/// Debug parts to collect; all off means no `run.debug`. Details and tool calls are always on,
+/// the input only while Developer mode and its switch are.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct DebugParts {
     /// Each model call's input messages.

@@ -99,8 +99,9 @@ pub struct HomeSettings {
     pub show_mini_mes: bool,
 }
 
-/// Developer aids that store parts of each reply's debug records, only while Developer mode is
-/// on as well.
+/// Which parts of each reply's debug records the Developer page shows. Model call details and
+/// tool calls are stored for every reply whatever these say; what the AI read is stored only
+/// while its switch and Developer mode are on, because it holds the whole prompt of every step.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Serialize, Deserialize)]
 pub struct DebugSettings {
     #[serde(default)]
@@ -116,10 +117,10 @@ pub struct RoutingSettings {
     /// Below this confidence in its choice, Jev's Mini-Me is replaced by the fallback Mini-Me
     /// and its reaction is left out; from 0 to 1.
     pub threshold: f64,
-    /// A developer aid: store and show Jev's answers under each message.
+    /// A developer aid: show Jev's answers under each message.
     #[serde(default)]
     pub show_answers: bool,
-    /// A developer aid: store and show what was sent to Jev under each message.
+    /// A developer aid: show what was sent to Jev under each message.
     #[serde(default)]
     pub show_asked: bool,
 }
@@ -275,12 +276,13 @@ impl Settings {
         self.developer_mode.unwrap_or(is_canary)
     }
 
+    /// What every reply's debug records hold: details and tool calls always, the prompt only
+    /// while its switch and Developer mode are on.
     pub fn reply_debug(&self, is_canary: bool) -> DebugParts {
-        let on = self.developer_mode(is_canary);
         DebugParts {
-            input: on && self.debug.reply_input,
-            details: on && self.debug.reply_details,
-            tools: on && self.debug.reply_tools,
+            input: self.developer_mode(is_canary) && self.debug.reply_input,
+            details: true,
+            tools: true,
         }
     }
 
