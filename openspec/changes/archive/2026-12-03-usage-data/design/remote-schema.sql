@@ -56,6 +56,7 @@ CREATE TABLE installations (
     -- "Distinguish voluntary self-revocation from administrative revocation").
     revoked_reason                   TEXT CHECK (revoked_reason IS NULL OR revoked_reason IN ('self', 'admin')),
     last_seen_at                     TIMESTAMPTZ,
+    -- (Removed by 0002 at the end of this file: nothing about sharing is held per installation.)
     -- The consent this installation last reported, enforced server-side at every ingest
     -- regardless of what a given request claims. consent_rev is monotonic and returned from
     -- every consent-update call, so a client can tell a lost acknowledgement from a rejected one.
@@ -212,3 +213,21 @@ CREATE TABLE rate_limit_counters (
 );
 
 INSERT INTO schema_migrations (version) VALUES ('0001_init');
+
+-- ---------------------------------------------------------------------------------------------
+-- services/telemetry/migrations/0002_share_content.sql (revision of 2026-12-07 -- design.md §6)
+-- ---------------------------------------------------------------------------------------------
+
+-- Whether a conversation shares its title and its messages' text, as the client decided once
+-- when it created the conversation. Written the first time the conversation is ingested and
+-- never updated by a later upsert; ingest stores `title`/`content` only where this is true,
+-- whatever a request carries.
+ALTER TABLE conversations ADD COLUMN share_content BOOLEAN NOT NULL DEFAULT false;
+
+-- Nothing about sharing is held per installation any more: usage metrics have no consent tier,
+-- and text sharing is the conversation's own flag above. `POST /v1/consent` is gone with them.
+ALTER TABLE installations DROP COLUMN share_metrics;
+ALTER TABLE installations DROP COLUMN share_history;
+ALTER TABLE installations DROP COLUMN consent_rev;
+
+INSERT INTO schema_migrations (version) VALUES ('0002_share_content');

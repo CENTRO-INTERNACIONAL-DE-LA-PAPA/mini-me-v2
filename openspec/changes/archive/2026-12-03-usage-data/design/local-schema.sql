@@ -159,6 +159,9 @@ CREATE TABLE conversation_identities (
 -- ever sends a row under that identity, never a different, later one (design.md "Fix outbox
 -- ownership").
 --
+-- (Superseded by migration 16 -> 17 at the end of this file, which removes the two stamps the
+-- next paragraph describes; they are kept here as the record of what 15 -> 16 executed.)
+--
 -- `metrics_gen_at_enqueue`/`history_gen_at_enqueue` each hold the value of that tier's
 -- CONSENT GENERATION (`Settings.share_metrics_generation`/`share_history_generation` -- plain
 -- integers in `settings.json`, not SQL) at the moment this row was queued, or NULL if that tier
@@ -225,3 +228,34 @@ CREATE TABLE pending_deletes (
 );
 CREATE INDEX pending_deletes_order ON pending_deletes(queued_at, id);
 CREATE INDEX pending_deletes_by_identity ON pending_deletes(telemetry_installation_id);
+
+-- ---------------------------------------------------------------------------------------------
+-- Migration 16 -> 17 (revision of 2026-12-07: text sharing decided per conversation, usage
+-- metrics always shared -- design.md §6). Supersedes the consent-generation stamps above.
+-- ---------------------------------------------------------------------------------------------
+
+-- Whether this conversation shares its title and its messages' text, decided once from the
+-- "Share conversation history" switch when the conversation is created and never changed. The
+-- drainer reads it from this row when it builds an entry, never from the switch, so the switch
+-- affects only conversations created after it moves.
+ALTER TABLE conversations ADD COLUMN share_content INTEGER NOT NULL DEFAULT 0;
+
+-- `sync_outbox` without the generation stamps: nothing about consent is decided at drain time
+-- any more. SQLite refuses DROP COLUMN on a column a CHECK names, so the table is rebuilt,
+-- carrying its rows over.
+CREATE TABLE sync_outbox_new (
+    id                         TEXT NOT NULL PRIMARY KEY,
+    telemetry_installation_id  TEXT NOT NULL,
+    entity_type                TEXT NOT NULL CHECK (entity_type IN
+                                    ('conversation', 'message', 'response_metric', 'model_call')),
+    entity_id                  TEXT NOT NULL,
+    op                         TEXT NOT NULL CHECK (op IN ('upsert', 'delete')) DEFAULT 'upsert',
+    queued_at                  INTEGER NOT NULL,
+    CHECK (op = 'upsert' OR (op = 'delete' AND entity_type = 'conversation'))
+);
+INSERT INTO sync_outbox_new
+    SELECT id, telemetry_installation_id, entity_type, entity_id, op, queued_at FROM sync_outbox;
+DROP TABLE sync_outbox;
+ALTER TABLE sync_outbox_new RENAME TO sync_outbox;
+CREATE INDEX sync_outbox_order ON sync_outbox(queued_at, id);
+CREATE INDEX sync_outbox_by_identity ON sync_outbox(telemetry_installation_id);

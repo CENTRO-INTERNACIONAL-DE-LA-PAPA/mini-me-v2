@@ -8,8 +8,16 @@ only described — the local one against an in-process SQLite database (Node's b
 the same empty state, never touching `main`) — see "Validation" below for what was run and what
 it proved. This revision corrects a second review pass; it does not revisit the architecture
 already approved (Neon Functions, TypeScript/Hono/pg, SQLite as the operational source of truth
-with PostgreSQL for analytics, anonymous enrollment with a separate telemetry identity, two
-consent tiers, a transactional outbox, 30-day soft-delete retention).
+with PostgreSQL for analytics, anonymous enrollment with a separate telemetry identity, a
+transactional outbox, soft-delete retention).
+
+**Revision of 2026-12-07: text sharing decided per conversation, usage metrics always shared.**
+The two consent tiers, their per-tier generation counters stamped onto every outbox row, the
+`POST /v1/consent` reconciliation and the "send deletions only until the service knows the
+consent" rule are replaced by one decision recorded on each conversation when it is created
+(§6). It also sets the pace of syncing to spend as little of Neon's free plan as possible
+(§ "Neon quota"). Sections that describe the removed machinery are marked where they stand;
+they are kept as the record of what was executed and validated at the time.
 
 ## Context
 
@@ -46,12 +54,12 @@ with a direct `conn.execute("UPDATE conversations SET title = ...")`, outside
 **Goals:** full visible conversation message content (not only titles) is in scope, gated by
 "Share conversation history", subject to legal/privacy review before any of it transmits for
 real; real, durable per-model-call metrics (every invocation, streaming or not, success or
-failure, with time-to-first-token where meaningful) independent of Developer Mode; a consent
-split the server itself enforces at the moment of serialization and again independently at
-ingest; a sync mechanism atomic with the data it describes; a deletion/retention contract that
-survives retries, races, restarts, and the deletion of the Project the data came from; outbox
-operations correctly attributed to the telemetry identity that queued them, never silently
-re-attributed to a different one.
+failure, with time-to-first-token where meaningful) independent of Developer Mode; a
+per-conversation text-sharing decision, fixed when the conversation is created, that the server
+enforces again per conversation at ingest; a sync mechanism atomic with the data it describes;
+a deletion/retention contract that survives retries, races, restarts, and the deletion of the
+Project the data came from; outbox operations correctly attributed to the telemetry identity that
+queued them, never silently re-attributed to a different one.
 
 **Non-Goals:** attachments; internal prompts/system instructions; raw model inputs; tool call
 arguments or results; Jev's routing decisions or inputs; the workshop-attendance/"accelerates
@@ -239,72 +247,57 @@ instruction per conversation into the app-level `pending_deletes` table (outside
 folder, so deleting the Project cannot take it down), preserving each instruction's recorded
 owning identity and giving it its own fresh operation id.
 
-### 6 — Consent contradictions resolved
-Two bugs, corrected together, plus a durability gap in how the first was fixed.
+### 6 — Consent: per conversation, metrics always
+Earlier revisions answered "what may a queued row carry by the time it is sent" with two consent
+tiers, each with a persistent generation counter stamped onto every outbox row and compared at
+drain time, plus a per-installation consent record on the server kept in step through
+`POST /v1/consent`. That machinery was correct but complicated, and a review found two gaps in
+it (a withdrawal racing a batch already built, and a reply whose parent could not be queued under
+history alone). The 2026-12-07 revision replaces it with a model that needs no comparison at all.
 
-**"Current consent at send time" alone is not sufficient — it can wrongly *grant* authorization,
-not just wrongly withhold it.** An operation queued while a tier was **off** (e.g. a
-`conversation`/`message` row queued only because the *other* tier justified the parent row's
-existence — § "Metadata-only parent rows" below) must not gain authorization to send merely
-because that tier happens to be back **on** by the time the drainer gets to it. A send-time-only
-check cannot tell "always authorized" apart from "authorized now, by coincidence" — both read as
-"on" at send time. This applies **symmetrically to both tiers**: a `model_calls`/`response_metrics`
-entry queued while "Share usage metrics" was on must likewise not still send if that tier was
-turned off before it drained, even if it is back on by send time.
+**Usage metrics are always shared.** `response_metrics` and `model_calls` are sent for every
+conversation an installation holds an identity for; there is no toggle. Settings keeps one
+switch, "Share conversation history".
 
-**A pure per-row sweep at toggle-time cannot reach a closed Project.** An earlier fix for this
-(stamp a row `true`/`false` at enqueue time, sweep every currently-queued row to `false` the
-instant the tier turns off) is correct for an **open** Project, but a sweep can only update rows in
-databases that are actually attached at that moment — it does nothing for a Project that happens
-to be closed when the toggle flips, or for the app simply not running. Fixed with **persistent,
-monotonic per-tier consent generations** instead of a sweep: `Settings` gains
-`share_metrics_generation`/`share_history_generation` (plain integers, persisted in
-`settings.json` exactly like the toggles themselves), each incremented by exactly 1 on an
-**on-to-off** transition of its own tier only (never on turning on, never on a redundant
-"off while already off" call). `sync_outbox` stamps each row with `metrics_gen_at_enqueue`/
-`history_gen_at_enqueue` — whichever tier(s) authorized queuing it, set to that tier's **current**
-generation number at the moment of queuing; NULL for a tier that did not authorize it.
+**Text sharing is decided per conversation, once.** `conversations.share_content` (local,
+migration 16→17) is written by `conversations::insert` from the switch's state at that moment
+and never changed. The drainer reads it from the conversation row when it builds each entry —
+`title` and `content` are included only when it is set — never from the switch. So turning the
+switch off affects only conversations created afterwards; turning it on backfills nothing; a
+Project closed while the switch moved needs no sweep; and there is no window in which a batch
+built under one state is sent under another, which is what the generations, the `/v1/consent`
+reconciliation and the deletions-only rule all existed to handle. All three are removed:
+`Settings` loses `share_usage_metrics`, both generations, `telemetry_consent_rev` and
+`telemetry_consent_reported`; `sync_outbox` loses `metrics_gen_at_enqueue`/
+`history_gen_at_enqueue`; `telemetry_sync` loses `report_consent`.
 
-At drain time (whenever that happens — immediately, or after the Project sat closed through
-several toggle flips), the drainer reads the tier generations **fresh from `Settings`** — a single
-small, already-durable, already-app-global read, not a database it has to have been attached to —
-and compares: a stamped generation equal to the tier's current generation means that tier has
-stayed on, continuously, since this row was queued; anything else (an older stamped value, meaning
-at least one off-transition happened since) means that tier's authorization for this row is
-permanently gone, no matter how many more times it is toggled on and off afterward. This is what
-makes the fix durable across restarts and correct for closed Projects: the generation counter
-itself, not any per-Project sweep, is the single source of truth, and it is read lazily, whenever
-needed, rather than pushed eagerly to every database that might care. Validated directly
-(locally): the full set of states a row can be stamped with (`metrics` only, `history` only,
-either as the sole justification for a `conversation`/`message` row) round-trips through the
-schema correctly, and a worked comparison against generation numbers that have since advanced
-produces exactly the discard-vs-send-vs-send-with-content outcome this rule specifies.
+**Parent rows need no special case.** Every conversation and message is queued when it is
+created or ends, since metrics always need the parent row. A reply's `reply_to` chain is still
+queued before it (`outbox::with_parents`) for the one case where the parent predates the
+identity, and each such row carries its text or not by its conversation's own flag — there is no
+"pointer that must not carry text", because a conversation's messages all share one decision.
 
-A pointer row that no longer corresponds to any currently-still-valid stamp at all (every tier
-that once authorized it has since been turned off) is discarded at drain time, unsent — this
-remains a fresh check at drain time, since "should this row be sent at all" and "which stamps are
-still valid" are the same question for this purpose, now answered correctly via generations
-instead of a sweep.
+**The server enforces it per conversation.** The conversation upsert carries `share_content`;
+the service stores it on first sight and ignores it on later upserts (first value wins), and
+drops `title`/`content` for any conversation whose stored flag is false, whatever the request
+contains. This keeps the earlier design's "a client bug cannot leak text past the server"
+property, now keyed on the one place the decision is made (`insert`) rather than on the
+drain-time code that builds entries. `installations.share_metrics`/`share_history`/`consent_rev`
+and `POST /v1/consent` go away (remote migration `0002`).
 
-**Deletion is exempt from all of this.** A conversation-delete operation carries neither stamp and
-is never gated by either tier's current or historical state — consistent with deletion already
-being independent of consent (§5), this exemption is now made explicit in the schema itself (the
-`sync_outbox` CHECK constraints distinguish `op = 'delete'` from every gated `'upsert'` case).
+**Enrollment no longer waits for a toggle.** With metrics always shared, an installation
+registers its identity on the first drain pass after a service address is configured, unless
+it remembers a revocation: `telemetry_admin_revoked`, as before, or the new
+`telemetry_self_revoked`, set when the service reports the identity as revoked by the client
+itself and cleared by the history switch's off→on transition — the explicit action the spec
+requires before sharing resumes after a self-revocation.
 
-**Server-side enforcement must be symmetric across both tiers, not only history.** The ingest
-handler checks the installation's current `share_metrics` the same way it checks `share_history`,
-dropping (not storing, but still acknowledging as a safe `skipped` no-op) any
-`response_metrics`/`model_calls` entry if it is off (§ API contract) — exactly mirroring how it
-drops `title`/`content` when `share_history` is off.
+**Deletion is unaffected**, as before: a conversation-delete operation carries no consent and is
+never gated by the switch.
 
-**Metadata-only parent rows:** `conversations`/`messages` rows are required infrastructure for
-*both* tiers, not only the content tier — `model_calls`/`response_metrics` (the metrics tier's
-own data) hold composite foreign keys through `messages`, so a conversation/message row must
-exist remotely even when only `share_metrics` is on. The fix is not a new consent rule but a
-clarification already implicit in the pointer-based design: a conversation/message entry is
-queued and sent whenever **either** tier is on; `title`/`content` fields are populated in that
-same payload only when `share_history` specifically is on, per the paragraph above. This is
-exactly why `title`/`content` are nullable, not a separate, differently-triggered sync path.
+**Oversized text.** A message whose text would push one request past the service's body limit
+is sent without its text (`MAX_CONTENT_BYTES` in the drainer, well under the service's 1 MiB),
+so its row and its metrics still arrive; the omission is logged with the operation id.
 
 ### 7 — Concurrency and acknowledgement semantics
 "Deletes before upserts" ordering only resolves ordering **within one request's own
@@ -410,31 +403,29 @@ transaction as the event(s) that made it terminal:
   (a) sweeping any still-`'running'` `model_calls` rows for the message to `'cancelled'` (§8);
   (b) inserting `response_metrics`; (c) checking `conversation_identities` for this conversation —
   if a row already exists under a *different* identity than the current one, queuing is skipped
-  entirely for this conversation (§ "Identity continuity"); otherwise, for each entity queued,
-  stamping `metrics_gen_at_enqueue`/`history_gen_at_enqueue` from the shared `Consent` cell's
-  current generation numbers for whichever tier(s) are on (§ defect 6) and inserting a
+  entirely for this conversation (§ "Identity continuity"); otherwise queuing each entity, with
+  the message every queued reply answers placed before it, and inserting a
   `conversation_identities` row (insert-or-ignore) under the current identity.
 - `stop_reply` and `answer_approval`'s non-resume branch already use `persist_all` — they gain
   the same three steps in their existing closures.
-- `send_message`/`system_reply` gain content-tier outbox queuing (and the `conversation_identities`
-  write) for an already-`Complete` message.
-- `conversations::create`/`insert` bumps `sync_rev` to `1` and, if a tier is on, queues a
-  conversation-upsert entry, in the transaction wrapping its own `INSERT`.
+- `send_message`/`system_reply` queue the message (and the `conversation_identities` write) for
+  an already-`Complete` message.
+- `conversations::create`/`insert` records `share_content` from the switch's state at that moment
+  and queues a conversation-upsert entry, in the transaction wrapping its own `INSERT`.
 - `conversations::rename`/`set_title_if_default` change from a bare `UPDATE` to one that also
-  bumps `sync_rev` and, if a tier is on, queues a conversation-upsert entry — this is what makes
+  queues a conversation-upsert entry (which is what advances `sync_rev`) — this is what makes
   a title-only change visible to the remote `sync_rev` ordering guard, which `last_seq` alone
   never would.
 
 **Consent reaches `ProjectState`** via one shared `Arc<Mutex<Consent>>` held by `AppState` —
-`struct Consent { share_metrics: bool, share_history: bool, metrics_generation: u64,
-history_generation: u64 }` — updated in place by the consent-toggle IPC handlers (which also
-persist the same values to `Settings`/`settings.json`, the two copies always kept in lockstep),
-cloned into `Project::new` (via `projects::open`) alongside the existing `Origin` — mirroring the
-existing `Runs::set_debug`/`Runs::set_active_features` pattern at the `ProjectState` layer, so a
-toggle takes effect in an already-open Project immediately, with no new per-call lookup back
-through `AppState`. The IPC handler that turns a tier off increments that tier's generation (in
-both the shared cell and `Settings`) as part of the same operation that flips the boolean —
-one atomic change from the caller's perspective, never a separate step that could be skipped.
+`struct Consent { share_history: bool, telemetry_installation_id: Option<Uuid> }` — updated in
+place by the toggle's IPC handler and by enrollment (which also persist the same values to
+`Settings`/`settings.json`, the two copies always kept in lockstep), cloned into `Project::new`
+(via `projects::open`) alongside the existing `Origin` — mirroring the existing
+`Runs::set_debug`/`Runs::set_active_features` pattern at the `ProjectState` layer, so the switch
+is read live when a conversation is created, with no new per-call lookup back through
+`AppState`. `share_history` is read exactly once per conversation, by `insert`; everything queued
+afterwards reads the conversation's own `share_content` instead.
 
 ## Schema
 
@@ -447,28 +438,31 @@ remain the only operational tables, each with the concrete job named in-file.
 
 ## API contract
 
-`design/api-contract.md`: `POST /v1/enroll`, `/v1/rotate`, `/v1/consent`, `/v1/ingest`,
-`/v1/revoke`; every request/response shape now keyed by `operation_id`; the advisory-lock
-concurrency fix; why the administrative immediate-erasure path is deliberately not a public
-endpoint.
+`design/api-contract.md`: `POST /v1/enroll`, `/v1/rotate`, `/v1/ingest`, `/v1/revoke`; every
+request/response shape keyed by `operation_id`; the per-conversation `share_content` flag the
+server enforces; the advisory-lock concurrency fix; why the administrative immediate-erasure path
+is deliberately not a public endpoint.
 
 ## Rate limiting and abuse protection
 
 Unchanged in approach from the prior draft (Postgres-backed fixed-window counters, not Redis or
 an in-process per-isolate counter), with a global aggregate counter added (a fixed sentinel
 `installation_id` of all zeros represents "every installation," per `rate_limit_counters`'
-comment in `remote-schema.sql`) and a scheduled hourly expiry sweep. Restated plainly: anonymous
+comment in `remote-schema.sql`) and a scheduled daily expiry sweep (§ "Neon quota"). Restated
+plainly: anonymous
 tokens and the absence of a signed-binary check do not, by themselves, prove a request comes from
 a genuine Mini-Me Desktop build — they prove continuity of a credential already issued. Device
 attestation remains named future work.
 
 ## Deletion and retention
 
-30-day soft-delete, then a scheduled hourly purge — corrected in this revision to actually be
-two distinct phases, not one. The prior draft's own `api-contract.md` described *ordinary ingest*
-of a delete operation as inserting the tombstone **and** issuing the cascading `DELETE FROM
-conversations` in the same step — contradicting the 30-day retention this document otherwise
-specifies, since a hard delete at ingest time leaves nothing to retain. Fixed: ordinary ingestion
+A soft delete, then a scheduled daily purge once the configured retention window has elapsed
+(`RETENTION_DAYS`, 30 by default, validated when the service starts) — corrected in an earlier
+revision to actually be two distinct phases, not one. The prior draft's own `api-contract.md`
+described *ordinary ingest* of a delete operation as inserting the tombstone **and** issuing the
+cascading `DELETE FROM conversations` in the same step — contradicting the retention this
+document otherwise specifies, since a hard delete at ingest time leaves nothing to retain. Fixed:
+ordinary ingestion
 of a delete operation is a **soft** delete only — insert the tombstone, set
 `conversations.deleted_at`/`purge_after` — and never issues `DELETE FROM conversations`. The
 `ON DELETE CASCADE` chain (§2) exists for, and is invoked only by, the scheduled purge job and the
@@ -484,11 +478,26 @@ holds both before this two-phase distinction and after it, and was validated at 
 separately. The 30-day window, and handling of data orphaned under a lost/revoked identity, remain
 **pending institutional policy** (§ below).
 
+## Neon quota
+
+The service runs on Neon's free plan, whose compute suspends after a few idle minutes and is
+billed by the time it is awake, so what costs is how often something wakes it, not how much data
+goes through. Three choices follow. The drainer runs every **five minutes**, not every minute,
+and makes no request while nothing is queued, so an active conversation costs one request per
+pass rather than one per message; the queue is durable, so a later pass loses nothing. The
+maintenance function (retention purge, counter sweep) runs **once a day**, at 03:00 UTC, instead
+of hourly, which the retention window tolerates. And `/v1/consent` no longer exists, which removes
+one request per toggle and the reconciliation retries behind it.
+
 ## Validation
 
 Executed, not only described, on 2026-12-03, against disposable environments — neither touched
 production data, deployed anything, or ran application code. Extended with a second pass after
 the contract-defect review, re-using the same two environments.
+
+(The generation-stamp checks below describe migration 15→16 as executed then; the 2026-12-07
+revision removes those stamps in migration 16→17 and the per-installation consent columns in
+remote migration `0002` — see §6.)
 
 **SQLite** (`node:sqlite`, in-process, `:memory:`): built the pre-migration base schema exactly as
 it exists on `origin/dev` (`conversations`/`messages` from `db.rs`'s `MIGRATIONS[0]`), applied
@@ -580,7 +589,8 @@ deleted whenever asked.
 Carried over, unchanged in substance, from the prior draft: two sources of pending-delete state
 (`sync_outbox` and `pending_deletes`); `sync_rev` as a second ordering concept alongside
 `last_seq`; a shared `Arc<Mutex<Consent>>` as new cross-cutting state; `services/telemetry/` as a
-new, independently-deployed component; two consent toggles; 30-day retention before hard delete.
+new, independently-deployed component; one sharing switch whose effect is per conversation,
+which a user has to be told plainly; a retention window before hard delete.
 Added by this revision: `conversation_identities` is a small but permanent-growth local table,
 exactly one row per conversation — accepted, since its entire purpose is to outlive the transient
 outbox rows it backstops. [A conversation's owning identity is permanent] → Accepted per
@@ -592,20 +602,26 @@ already-accepted "orphaned data needs an administrative process" gap, not a new 
 ## Migration Plan
 
 Local: additive SQLite migration 15→16 (`design/local-schema.sql`, executed and verified above),
-plus the new `telemetry.sqlite`, plus two new additive `Settings` fields
-(`share_metrics_generation`/`share_history_generation`, both starting at `0`) and a persisted
-admin-revocation flag — all plain JSON additions, no migration machinery needed. Protocol:
+then 16→17 (`conversations.share_content`; `sync_outbox` rebuilt without the consent stamps,
+carrying its rows over), plus the new `telemetry.sqlite`, plus the `Settings` fields
+(`share_conversation_history`, `telemetry_installation_id`, `telemetry_enrolling`, the persisted
+admin- and self-revocation flags) — all plain JSON additions, no migration machinery needed;
+fields from the earlier revision left in a `settings.json` are ignored. Protocol:
 additive, **23→24** — `ModelCallStarted`/`ModelCallFinished`, `RunContext.metrics`. Remote:
 `0001_init.sql` (`design/remote-schema.sql`, executed and verified above against a disposable
 branch, including the added `installations.revoked_reason` column), tracked by
-`schema_migrations`, no ORM.
+`schema_migrations`, no ORM; then `0002_share_content.sql` (`conversations.share_content`;
+`installations` loses `share_metrics`/`share_history`/`consent_rev`).
 
 ## Pending institutional policy (not settled by this design)
 
-Unchanged from the prior revision: whether message content actually ships once built and how
-users are told about it; the 30-day retention default specifically; the administrative
-privacy-request process's exact procedure; handling of data orphaned under a lost/rotated-away
-identity. Everything else in this document — the schema, the protocol bump, the outbox mechanics,
-the enrollment/rotation reliability fixes, the concurrency/acknowledgement fixes, the rate-limiting
-approach, and the API contract's shape — is a settled technical decision, now executed and
-verified against real SQLite and PostgreSQL engines, not pending policy.
+Two things changed in the 2026-12-07 revision that CIP's privacy office approved in a different
+form and should see again: usage metrics no longer have an opt-out (the earlier approval was "on
+by default, with a switch"), and conversation text is now decided per conversation when it is
+created rather than by the switch's state at send time. Unchanged from the prior revision:
+whether message content actually ships once built and how users are told about it; the retention
+default (now configurable, 30 days unless set otherwise); the administrative privacy-request
+process's exact procedure; handling of data orphaned under a lost/rotated-away identity.
+Everything else in this document — the schema, the protocol bump, the outbox mechanics, the
+enrollment/rotation reliability fixes, the concurrency/acknowledgement fixes, the rate-limiting
+approach, and the API contract's shape — is a settled technical decision.

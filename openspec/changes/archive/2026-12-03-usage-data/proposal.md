@@ -21,13 +21,16 @@ up.
   sidecar crash or an interrupted app never silently loses a call's existence. Today's
   `on_llm_error` records nothing on failure; this fixes that gap regardless of whether any
   sharing is ever turned on.
-- Two independent Settings toggles replace the issue's single "share usage data" idea: "Share
-  usage metrics" (technical telemetry — timings, tokens, errors; default on) and "Share
-  conversation history" (**full conversation titles and message content**, not only titles;
-  default off), each separately revocable, and either alone is enough to trigger enrollment and
-  the matching sync. The remote service enforces this split itself — a client bug cannot leak a
-  title or message body past a consent record the server holds independently.
-- While a toggle is on, a local outbox queues the matching terminal-state data for sync,
+- Usage metrics (timings, tokens, errors) are shared by every installation, with no toggle;
+  one Settings toggle, "Share conversation history", decides whether **full conversation titles
+  and message content** (not only titles) are shared — and it decides it per conversation, once,
+  when the conversation is created: a conversation created while it is on shares the text of
+  every message it ever holds, one created while it is off never does, whatever the toggle does
+  later. The remote service stores that decision with the conversation and enforces it itself,
+  so a client bug cannot leak a title or message body past it. (This revision supersedes the two
+  separately-revocable tiers of the earlier draft, which CIP's privacy office reviewed; see
+  design.md "Pending institutional policy".)
+- A local outbox queues every conversation's terminal-state data for sync,
   atomically with the write that made it terminal (the same database transaction, not a
   follow-up step). Conversation deletion always queues a remote delete, regardless of either
   toggle's current state, so data synced during an earlier "on" period can still be deleted
@@ -38,10 +41,10 @@ up.
   independent of the app's existing `installation_id`), stored in the OS keychain alongside AI
   provider keys; a lost credential re-enrolls under a fresh identity without ever touching the
   old one's already-synced data.
-- A deleted conversation is soft-deleted remotely (30-day retention, then purged by a scheduled
-  job) rather than erased immediately, so an accidental or duplicate delete request is safe;
-  an administrative, non-self-service immediate-erasure path exists for a genuine privacy
-  request against already-retained data.
+- A deleted conversation is soft-deleted remotely (a configurable retention window, 30 days by
+  default, then purged by a scheduled daily job) rather than erased immediately, so an
+  accidental or duplicate delete request is safe; an administrative, non-self-service
+  immediate-erasure path exists for a genuine privacy request against already-retained data.
 - Out of scope: the workshop-attendance/familiarity comparison and "accelerates discovery"
   measurement raised in the issue's comments; any cost/pricing methodology beyond schema-ready
   `NULL` columns; device-attestation-strength anti-abuse (the enrollment threat model names this
@@ -50,7 +53,8 @@ up.
 - New external service and cost: a dedicated Neon Postgres project (`mini-me-telemetry`, region
   `us-east-2`, free tier to start) and the Neon Functions runtime hosting the ingestion API —
   the first network destination the desktop app talks to besides CIP's existing Dataverse
-  integration.
+  integration. Syncing is paced to stay inside the free tier: the app sends every five minutes
+  and only when it has something queued, and the service's housekeeping runs once a day.
 - Repository baseline verified against `dev` at commit `ff420a4`: `SIDECAR_PROTOCOL` is already
   `23` there (an unrelated change bumped it after this proposal's first draft), so this change's
   protocol bump is **23 → 24**; `SCHEMA_VERSION` is unchanged at `15`, so the local migration is
@@ -77,10 +81,11 @@ up.
 ### New Capabilities
 
 - `usage-data`: unconditional local capture of per-model-call metrics with a durable
-  started/finished lifecycle; the two-tier consent model (either tier independently sufficient
-  to enroll and sync); the transactional local sync outbox; the remote ingestion service's
-  enrollment, rotation, consent, ingestion, idempotency, deletion/retention and rate-limiting
-  contract; and the documented threat model for anonymous enrollment.
+  started/finished lifecycle; always-shared usage metrics with per-conversation text sharing
+  decided when the conversation is created; the transactional local sync outbox; the remote
+  ingestion service's enrollment, rotation, ingestion, idempotency, deletion/retention and
+  rate-limiting contract; the pacing that keeps the service inside Neon's free tier; and the
+  documented threat model for anonymous enrollment.
 
 ### Modified Capabilities
 
@@ -90,9 +95,11 @@ up.
   reading `openspec/specs/trait-execution/spec.md`: its "Starting a Trait call" requirement
   already documents `call_id`/model/context resolution and is unaffected; the new frames are an
   addition, not a change to that requirement's text.
-- No other existing capability's documented requirements change. In particular: Developer Mode's
-  debug-records behavior (`developer-mode` spec) is untouched — the new capture path is a
-  separate, independent mechanism; `conversations`' documented create/rename/send/delete/reply
+- `developer-mode`: Jev's record, model-call details and tool calls are stored for every message
+  whatever the Developer switches say; the switches only decide what is shown. "Show what the AI
+  read" keeps gating its own capture, since the full prompt of every step is what weighs.
+- No other existing capability's documented requirements change. In particular,
+  `conversations`' documented create/rename/send/delete/reply
   behavior is unchanged from the user's perspective (the new `sync_rev` column and outbox writes
   are internal bookkeeping inside those same operations, not a change to what they do or return).
 
@@ -107,18 +114,19 @@ up.
   (`complete_reply`/`fail_locked`/`cancel_reply`/`create`/`rename`/`set_title_if_default` moved
   onto `persist_all` with a running-call sweep, metrics, and identity-stamped outbox writes all
   in the same transaction; delete cascade; conversation-identity-driven Project-deletion
-  pending-delete hand-off), `accounts/settings.rs` (two new toggles,
-  `telemetry_installation_id`), `accounts/secrets.rs` (new keychain entry), `ipc.rs`/`lib.rs`
-  (new commands, a shared `Arc<Mutex<Consent>>`), a new `telemetry_sync.rs` module (HTTP client +
-  background drainer that re-checks consent immediately before building each batch, mirroring
-  `accounts/dataverse.rs` and `app/updates.rs`).
+  pending-delete hand-off), `accounts/settings.rs` (one new toggle, `telemetry_installation_id`,
+  the revocation flags), `accounts/secrets.rs` (new keychain entry), `ipc.rs`/`lib.rs` (new
+  commands, a shared `Arc<Mutex<Consent>>`), new `telemetry_sync.rs`/`telemetry_drain.rs`
+  modules (HTTP client + a background drainer every five minutes that reads each conversation's
+  own sharing flag, mirroring `accounts/dataverse.rs` and `app/updates.rs`).
 - Sidecar: `debug.py` (always-on metrics recording, the `on_llm_error` fix), `providers.py` (ttft
   timestamping in `stream()`; the two new frames also wrap the non-streaming
   `structured_arguments`/`structured_answer`/`ask_arguments`/`ask_structured` calls used by
   decisions, approval questions, and summaries — not only the streamed Trait-answer path),
   `model_chat.py` (the two new frames sent around each `providers.stream()` call).
-- UI: two new Settings toggles and a minimal sync-status row, modeled on the existing Developer
-  Mode row in `AboutPage.tsx`.
+- UI: one new Settings toggle and a minimal sync-status row, modeled on the existing Developer
+  Mode row in `AboutPage.tsx`; the Developer page's Jev and reply-debug switches become
+  display-only.
 - New service: `services/telemetry/` — a self-contained Node/TypeScript Neon Function (Hono,
   `pg`, Zod, hand-written SQL migrations), its own `package.json` and tests, deployed
   independently of the desktop app's release cycle. Full schema and API contract in `design/`.

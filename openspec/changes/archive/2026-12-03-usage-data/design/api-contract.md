@@ -53,70 +53,51 @@ Responses:
   `new_token_hash` (this exact rotation already happened; idempotent retry).
 - `401 Unauthorized` — the presented token matches neither `token_hash` nor a still-valid
   `previous_token_hash`.
+- `409 Conflict`, `{ "error": "token_in_use" }` — `new_token_hash` is already another
+  installation's credential; the client picks a different token.
+- `409 Conflict`, `{ "error": "rotation_conflict" }` — a concurrent rotation displaced the
+  credential this call authenticated with before its own update ran; the client re-reads what it
+  holds rather than treating the rotation as done.
 - `429 Too Many Requests`.
-
-## `POST /v1/consent` — authenticated
-
-Updates this installation's consent record. `expected_rev` makes the update itself a
-compare-and-swap (validated directly against a live `mini-me-telemetry` test branch: an update
-whose `expected_rev` does not match the stored value is the one this endpoint refuses — see the
-correction report for the exact query).
-
-Request:
-```json
-{ "share_metrics": true, "share_history": false, "expected_rev": 3 }
-```
-
-Responses:
-- `200 OK`, `{ "consent_rev": 4 }` — applied; `consent_rev` is always `expected_rev + 1` on
-  success.
-- `409 Conflict`, `{ "current_rev": 5, "share_metrics": true, "share_history": true }` — the
-  installation's `consent_rev` was not `expected_rev`; the caller re-reads the current state
-  (returned in the same response) and retries if it still wants to change it.
-- `401 Unauthorized`.
-
-Turning `share_history` off here is what makes the server stop accepting `title`/`content` on
-the next ingest (§ "Consent contract" in design.md) — it is enforced here and at ingest time, not
-only by the client choosing not to send them. **Revocation is not retroactive on an
-already-in-flight request**: a batch built and sent before this call lands reflects whatever
-consent was true at the moment the client serialized it, not a change that arrives after.
 
 ## `POST /v1/ingest` — authenticated
 
 One Postgres transaction per request. Every array is optional; an absent array means "none of
 this kind in this batch", not an error. Every entry in every array carries its own
 `operation_id` — the id of the local outbox row (or `pending_deletes` row) that produced it, as
-generated client-side (a UUIDv7). **`accepted`/`skipped` in the response report `operation_id`
+generated client-side (a UUIDv7). **`applied`/`skipped` in the response report `operation_id`
 values, never an entity id** (a message id, a `response_metrics.message_id`, etc.) — the two are
 never interchangeable, since one outbox operation always corresponds to exactly one entity write,
 but the entity's own identity is not what the client tracks its queue by.
 
-A `conversations`/`messages` entry's `title`/`content` field may be **entirely absent** — not
-present at all, not `null` — when only `share_metrics` is on for that installation, or when the
-local outbox row's own `history_gen_at_enqueue` stamp no longer equals history's current
-generation (design.md "Consent history"): a metadata-only row is still required so
-`model_calls`/`response_metrics` have a valid
-foreign-key target, but nothing is lost by omitting a field that consent does not yet authorize
-(design.md "Metadata-only parent rows"). **The server never trusts the client's omission alone**:
-it independently checks the installation's *current* `share_history` and drops `title`/`content`
-regardless of what the request contains — this is defense in depth against a client bug, not the
-primary enforcement (the primary enforcement is the client's enqueue-time stamp, which the server
-cannot see or second-guess, since it is never sent on the wire at all). Symmetrically, the server
-also checks the installation's *current* `share_metrics` and drops any `response_metrics`/
-`model_calls` entries if it is off, exactly as it drops `title`/`content` when `share_history` is
-off — both consent tiers are enforced server-side, not only history.
+A `conversations` entry always carries `share_content`: whether that conversation shares its
+title and its messages' text, decided once by the client when the conversation was created and
+never changed afterwards (design.md §6). A `conversations`/`messages` entry's `title`/`content`
+field is **entirely absent** — not present at all, not `null` — when its conversation does not
+share text; the row itself is still required so `model_calls`/`response_metrics` have a valid
+foreign-key target. **The server never trusts the omission alone**: it stores `share_content` the
+first time it sees a conversation, ignores the field on every later upsert (the first value
+wins), and drops `title`/`content` for any conversation whose stored flag is false, regardless
+of what the request contains — defense in depth against a client bug, keyed on the one place the
+decision is made rather than on the code that builds entries. `response_metrics`/`model_calls`
+entries are always accepted: usage metrics have no consent tier.
+
+There is no consent endpoint. Nothing about sharing is held per installation, and a toggle
+change on the client affects only conversations created after it, so a batch in flight when the
+toggle moves cannot contradict it.
 
 Request:
 ```json
 {
   "conversations": [
     { "operation_id": "uuid", "id": "uuid", "project_id": "uuid", "created_at": "...",
-      "last_activity_at": "...", "sync_rev": 7, "title": "optional, omitted entirely if not authorized" }
+      "last_activity_at": "...", "sync_rev": 7, "share_content": true,
+      "title": "optional, omitted entirely when share_content is false" }
   ],
   "messages": [
     { "operation_id": "uuid", "id": "uuid", "conversation_id": "uuid", "author_kind": "user|mini_me|system",
       "author_id": "string", "status": "complete|failed|cancelled", "reply_to": "uuid|null",
-      "sequence_number": 7, "content": "optional, omitted entirely if not authorized", "created_at": "..." }
+      "sequence_number": 7, "content": "optional, omitted unless share_content", "created_at": "..." }
   ],
   "response_metrics": [
     { "operation_id": "uuid", "message_id": "uuid", "conversation_id": "uuid",
@@ -135,9 +116,8 @@ Request:
 }
 ```
 
-`response_metrics`/`model_calls` entries are present only when `share_metrics` is on for this
-installation; `conversations`/`messages` entries are present whenever **either** tier is on (they
-are the common parent rows both tiers need — see design.md). Every object schema is `.strict()`
+`conversations`/`messages` entries are the parent rows every other entry needs (see design.md).
+Every object schema is `.strict()`
 (Zod) — an unknown key anywhere fails the **whole** batch, never silently stripped.
 
 **Concurrency.** A batch commonly touches more than one `conversation_id` at once. Before touching
@@ -156,7 +136,8 @@ guards, both ran successfully against the live test branch (see the correction r
 Processing order inside the one transaction, after every conversation's lock is held: (1) apply
 any `deletes` first — **this is a soft delete, never a hard one**: insert the tombstone (if one
 does not already exist for this installation/conversation) and, only if `deleted_at` is still
-NULL, set `deleted_at = now()`, `purge_after = now() + 30 days`. It does **not** issue
+NULL, set `deleted_at = now()` and `purge_after` to `now()` plus the configured retention window
+(`RETENTION_DAYS`, 30 by default). It does **not** issue
 `DELETE FROM conversations` — that statement is reserved for the scheduled purge job and the
 administrative immediate-erasure path (design.md "Deletion and retention"); ordinary ingestion of
 a delete operation leaves every dependent row physically present, merely excluded from here on by
@@ -176,11 +157,9 @@ update, but still acknowledge — see "Acknowledgement" below) any whose `conver
 `WHERE NOT EXISTS (SELECT 1 FROM deleted_conversations ...)` inserted nothing against an
 already-tombstoned id, both immediately after a delete and, separately, after a later purge. (4)
 Within `conversations`, upsert only where incoming `sync_rev` is greater than stored. (5) Within
-`messages`/`response_metrics`/`model_calls`, upsert by primary key (naturally idempotent) — but
-first, drop (not store, but still acknowledge as skipped) any `response_metrics`/`model_calls`
-entry if this installation's current `share_metrics` is off, and drop `title`/`content` from any
-`conversations`/`messages` entry if `share_history` is off, regardless of what the request
-contains. (6) Commit.
+`messages`/`response_metrics`/`model_calls`, upsert by primary key (naturally idempotent),
+storing `content` only when the stored `share_content` of its conversation is true — and likewise
+`title` in step (4) — regardless of what the request contains. (6) Commit.
 
 Response, only sent after commit:
 ```json
@@ -188,28 +167,29 @@ Response, only sent after commit:
   "applied": ["operation-id-1", "operation-id-2", "..."],
   "skipped": [
     { "operation_id": "operation-id-3", "reason": "tombstoned" },
-    { "operation_id": "operation-id-4", "reason": "stale_sync_rev" },
-    { "operation_id": "operation-id-5", "reason": "consent_metrics_off" }
+    { "operation_id": "operation-id-4", "reason": "stale_sync_rev" }
   ]
 }
 ```
 A `conversations`/`messages` entry whose `title`/`content` was dropped but whose other fields were
 otherwise stored is reported in `applied`, not `skipped` — the operation itself succeeded, only
-one field inside it was withheld. `consent_metrics_off` is for the case where an entire
-`response_metrics`/`model_calls` entry was dropped because `share_metrics` is currently off.
-A `skipped` entry is **not** a failure — it is a safe no-op the client should dequeue exactly like
-an `applied` one, since resending it would change nothing (it is either for data already deleted,
-or superseded by a newer update already stored). The client removes a local outbox row from
-`sync_outbox`/`pending_deletes` once its `operation_id` appears in **either** list. An
-`operation_id` absent from both (because the whole batch failed schema validation, `422`) stays
+one field inside it was withheld. A `skipped` entry is **not** a failure — it is a safe no-op the
+client should dequeue exactly like an `applied` one, since resending it would change nothing (it
+is either for data already deleted, or superseded by a newer update already stored). The client
+removes a local outbox row from `sync_outbox`/`pending_deletes` once its `operation_id` appears
+in **either** list. An `operation_id` absent from both (because the whole batch was refused,
+`422`) stays
 queued for retry.
 
 Status codes: `200` (processed — see `applied`/`skipped` for what happened to each operation; a
 batch can "succeed" at the HTTP level while every operation in it was skipped), `401` (bad token,
 or `{ "error": "revoked", "reason": "self" | "admin" }` for a revoked one — same `reason`
 semantics as `/v1/enroll`'s `409`), `413` (body over the size limit, rejected before JSON
-parsing), `422` (schema validation failed — whole batch rejected, nothing applied), `429` (rate-
-or quota-limited).
+parsing), `422` (`{ "error": "invalid_body" }` when the body fails schema validation;
+`{ "error": "invalid_batch" }` when the database refuses a value the schema cannot see — a parent
+in neither the batch nor the database, a duplicate `(conversation_id, sequence_number)`, an
+`active_duration_ms` above its `latency_ms`; either way the whole batch is rejected and nothing
+applied), `429` (rate- or quota-limited).
 
 ## Retry behavior: permanent vs. transient failures
 
@@ -250,14 +230,14 @@ voluntary self-revocation from administrative revocation").
 ## Administrative immediate-erasure
 
 Deliberately **not** a public endpoint. Forcing erasure of retained (soft-deleted, within its
-30-day window) or already-purged-but-tombstoned data ahead of schedule, for a genuine privacy
+retention window) or already-purged-but-tombstoned data ahead of schedule, for a genuine privacy
 request, is an access-controlled, manual operation performed directly against the database by
 whoever administers it — not something any installation's token can trigger, and not part of
 this v1 contract's attack surface.
 
 ## Status codes used throughout
 `200` success / idempotent no-op / partially-skipped-but-processed, `201` created, `401`
-unauthenticated or revoked, `409` conflict (enrollment replacement guard, consent revision
-mismatch), `413` payload too large, `422` schema validation failure, `429` rate/quota limited.
+unauthenticated or revoked, `409` conflict (enrollment replacement guard, rotation conflicts),
+`413` payload too large, `422` invalid body or batch, `429` rate/quota limited.
 `5xx` is never returned for a client error — a request this contract rejects always gets a `4xx`
 with no retry benefit from the client's side other than correcting the request itself.

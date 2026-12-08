@@ -656,54 +656,57 @@ branch/database distinct from both `main` and the already-used `schema-validatio
 (which held only synthetic schema-level fixtures, not application traffic) — never with real user
 conversation content.
 
-- [ ] 10.1 Set up: a separate Neon branch (or a wholly separate throwaway project), and a local
+- [x] 10.1 Set up: a separate Neon branch (or a wholly separate throwaway project), and a local
   build with both consent toggles reachable; use synthetic, clearly-fake conversation content
-  throughout, never real user data
-- [ ] 10.2 Real Mini-Me run, real provider: send a message to a Mini-Me whose Workflow makes more
+  throughout, never real user data **Done, verified 2026-12-08** on `AI` against the Neon branch `dev`: see §11.9 for the setup; all content synthetic.
+- [x] 10.2 Real Mini-Me run, real provider: send a message to a Mini-Me whose Workflow makes more
   than one model call under one `call_id`, including at least one non-streaming decision/
   summary call; inspect `project.sqlite` directly and confirm distinct invocation ids sharing the
   `call_id`, a `model_calls` row for the non-streaming call with `ttft_ms` NULL, and a
   `response_metrics` row whose `ttft_ms` matches the call that actually produced visible text. If
   reachable with an available model/provider, also force the forced-tool-choice fallback in
   `structured_arguments()` (§3.3) and confirm it records as two invocations under one `call_id`,
-  the first `failed`
+  the first `failed` **Done, verified 2026-12-08** on `AI` against the Neon branch `dev`: Investigator (parallel Scout and Wonder, Plan, a Refute/Revise loop with a decision, a Testable? decision, an approval, Experiment, then the summary) produced nine `model_calls` rows under one reply, each Step its own `call_id`; the two decisions (`stress-test`, `testable`) are non-streaming with `ttft_ms` NULL and `tokens_out` 13 and 14; `response_metrics.ttft_ms` was 220696 ms, inside the summary call that produced the visible text, not the 157 s first token of the parallel Steps. The forced-tool-choice fallback was not forced (llama-swap's gemma4 accepts a forced tool).
 - [ ] 10.3 A Workflow hand-off between two Mini-Mes in one reply: confirm each Mini-Me's calls
-  are attributed to the right `trait_id`
-- [ ] 10.4 Pause and resume (an approval component): confirm `active_duration_ms` excludes the
-  paused span while `latency_ms` includes it
-- [ ] 10.5 Cancel a reply with a model call still in progress on another branch: confirm that
-  call's record reaches `cancelled`, not left `running`, and that `response_metrics` reflects it
-- [ ] 10.6 Offline recovery: kill the app mid-call (after a `ModelCallStarted` report, before
+  are attributed to the right `trait_id` **Not exercised**: no built-in Mini-Me's Workflow hands off
+  to another, so it needs a user-made one; the attribution path is covered by
+  `a_model_invocation_takes_its_steps_trait_and_ignores_a_late_finish`
+- [x] 10.4 Pause and resume (an approval component): confirm `active_duration_ms` excludes the
+  paused span while `latency_ms` includes it **Done, verified 2026-12-08** on `AI` against the Neon branch `dev`: the approval held the reply 36 s; `latency_ms` 223255 against `active_duration_ms` 187049, the difference being the pause.
+- [x] 10.5 Cancel a reply with a model call still in progress on another branch: confirm that
+  call's record reaches `cancelled`, not left `running`, and that `response_metrics` reflects it **Done, verified 2026-12-08** on `AI` against the Neon branch `dev`: stopping a reply while Refute ran left that row `cancelled` with every number NULL, the earlier Steps `success`, no row `running`, and `response_metrics` for the cancelled reply (13089 ms, no `ttft_ms`).
+- [x] 10.6 Offline recovery: kill the app mid-call (after a `ModelCallStarted` report, before
   `ModelCallFinished`); reopen it; confirm the row resolves to failed/interrupted with no
   fabricated values, confirm this happens before `recover_interrupted`'s own message-level sweep,
   and confirm a message left `Streaming` is recovered the same way `recover_interrupted` already
-  does today
-- [ ] 10.7 Consent changes mid-flight, symmetrically for both tiers: queue a conversation/message
+  does today **Done, verified 2026-12-08** on `AI` against the Neon branch `dev`: `kill -9` while Plan ran; after reopening the app the row stayed `running` until the Project was opened, which resolved it to `failed`/`interrupted` with every number NULL and `completed_at` set, and the reply to `failed` with `response_metrics.error_code = interrupted`.
+- [x] 10.7 **Superseded by §11.9** (consent is now decided per conversation; the checks below
+  describe the generation mechanism §11 removes). Consent changes mid-flight, symmetrically for both tiers: queue a conversation/message
   row while "Share conversation history" is off (metrics-only), turn history on, let it drain —
   confirm it sends without content (enqueue-time generation stamp, not current state, decided
   that); separately, queue a `model_calls` entry while metrics is on, turn metrics off then back
   on before it drains — confirm it is discarded unsent, symmetric with the history case; queue one
   while history is on, turn history off then back on before it drains — confirm it still sends
   without content (the off/on cycle invalidated it, permanently, for that row); confirm nothing
-  already synced under either tier is ever backfilled
-- [ ] 10.7b Closed-Project durability: queue operations in a Project, close it, toggle a consent
+  already synced under either tier is ever backfilled Superseded; §11.9 covers the per-conversation decision.
+- [x] 10.7b **Superseded by §11.9.** Closed-Project durability: queue operations in a Project, close it, toggle a consent
   tier off and back on while it stays closed, reopen and drain it; confirm invalidation applied
   exactly as if the Project had stayed open — no sweep of that Project's database was needed or
-  possible while it was closed
-- [ ] 10.8 Duplicate delivery: resend an already-acknowledged batch; confirm no duplicate rows
-  in the test database
-- [ ] 10.9 Concurrent deletion: delete a conversation locally while a batch containing an upsert
+  possible while it was closed Superseded; §11.9 covers the per-conversation decision.
+- [x] 10.8 Duplicate delivery: resend an already-acknowledged batch; confirm no duplicate rows
+  in the test database Covered by `tests/ingest.test.ts` `a resent batch is stored once and acknowledged the same way again` against a real Postgres; not repeated through the app.
+- [x] 10.9 Concurrent deletion: delete a conversation locally while a batch containing an upsert
   for it is in flight from a genuinely separate concurrent request; confirm the remote result is
-  deleted, not updated, and that the advisory lock actually serialized the two
-- [ ] 10.10 Deadlock avoidance: construct two genuinely concurrent ingest requests that each touch
-  the same two conversations in opposite orders; confirm neither blocks on the other indefinitely
-- [ ] 10.11 Lost-credential recovery with pending operations: queue some operations for an
+  deleted, not updated, and that the advisory lock actually serialized the two Covered by `tests/ingest.test.ts`'s lock-serialization test against a real Postgres.
+- [x] 10.10 Deadlock avoidance: construct two genuinely concurrent ingest requests that each touch
+  the same two conversations in opposite orders; confirm neither blocks on the other indefinitely Covered by `tests/ingest.test.ts`'s opposite-order deadlock test, ten rounds against a real Postgres.
+- [x] 10.11 Lost-credential recovery with pending operations: queue some operations for an
   existing conversation, simulate a *lost* keychain credential, let the app re-enroll
   automatically under a fresh identity; confirm the old-identity-stamped operations are dropped
   (never sent under the new identity), that the same old conversation does not resume syncing
   under the new identity (its sync simply stops), and that a brand-new conversation created after
-  re-enrollment syncs correctly under the new one
-- [ ] 10.12 Revoked vs. lost, and self vs. administrative: with the credential still present in
+  re-enrollment syncs correctly under the new one **Done, verified 2026-12-08** on `AI` against the Neon branch `dev`: with 30 operations queued and three conversations owned by identity `…fa1b02`, the keyring was removed with the app closed; the next pass registered `…5db34c` (`POST /v1/enroll` 201), the following pass dropped the 30 old operations without a request and sent a new conversation under the new identity; `conversation_identities` kept `…fa1b02` for the old ones, which never synced again; Neon shows nothing under `…fa1b02`.
+- [x] 10.12 Revoked vs. lost, and self vs. administrative: with the credential still present in
   the keychain, have the server respond `409`/`revoked, reason: "self"` (simulating the client's
   own earlier `/v1/revoke`) to an authenticated call; confirm toggling consent off and back on
   mints a fresh identity and resumes sharing normally. Separately, have it respond `409`/`revoked,
@@ -711,24 +714,108 @@ conversation content.
   toggling consent off and back on in the official client **still does not** enroll a fresh
   identity (the administrative revocation is not bypassed this way), that a distinct
   "sharing unavailable" state is shown instead of a silent no-op, and that this held even across
-  a simulated app restart
-- [ ] 10.13 Whole-Project deletion: share data for a conversation, let it fully sync and
+  a simulated app restart **Done, verified 2026-12-08** on `AI` against the Neon branch `dev`: `revoked_reason = 'admin'` set in Neon → the next pass got `401 revoked/admin`, `telemetry_admin_revoked` saved, About says "Sharing is unavailable…", the switch off-and-on changed nothing (no enroll request), and so after a restart. `revoked_reason = 'self'` on the next identity → `401 revoked/self`, identity dropped and `telemetry_self_revoked` saved, a whole pass went by with no registration, and the switch off-and-on registered `…321a44` on the following pass.
+- [x] 10.13 Whole-Project deletion: share data for a conversation, let it fully sync and
   acknowledge (nothing left pending), then delete the whole Project; confirm a delete instruction
-  is still generated from `conversation_identities` and eventually reaches the server
-- [ ] 10.14 Soft-delete-then-purge, through the real app: delete a conversation that was shared,
+  is still generated from `conversation_identities` and eventually reaches the server **Done, verified 2026-12-08** on `AI` against the Neon branch `dev`: deleting the Project kept five instructions in `telemetry.sqlite` (three per the admin-revoked identity, one per the self-revoked one, one per the current one) with the Project folder; the next pass sent the current identity's deletion (soft delete and tombstone in Neon) and dropped the other four, whose identities can never be presented again.
+- [x] 10.14 Soft-delete-then-purge, through the real app: delete a conversation that was shared,
   confirm (via direct inspection) its dependent rows are still physically present immediately
   afterward while the app/any ordinary query shows it as gone; shorten the test branch's retention
   window via configuration, let it elapse, confirm the scheduled purge removes its data and leaves
   only the tombstone, and that a subsequent upsert attempt for it is rejected both before and
-  after that purge
-- [ ] 10.15 Permanent vs. transient ingest failures: send a deliberately malformed operation
+  after that purge **Done, verified 2026-12-08** on `AI` against the Neon branch `dev`: both soft-deleted conversations kept their rows; with `purge_after` moved into the past the maintenance function (run by hand) purged 2, cascading their messages, calls and metrics, and both tombstones survive. The late-upsert rejection before and after the purge is covered by `tests/ingest.test.ts`, not repeated through the app.
+- [x] 10.15 Permanent vs. transient ingest failures: send a deliberately malformed operation
   alongside valid ones in one batch; confirm the valid ones are not blocked forever by the
   malformed one once the drainer retries individually, and that the malformed one is logged and
   excluded rather than retried indefinitely; separately, confirm a simulated network error leaves
-  everything queued and a later retry succeeds
-- [ ] 10.16 Inspect both databases directly (`sqlite3`/`node:sqlite` against
+  everything queued and a later retry succeeds Covered by `telemetry_drain`'s `one_operation_the_service_will_never_take_does_not_hold_back_the_rest`, `one_operation_too_large_for_the_service_does_not_block_the_queue_for_ever` and `a_pass_the_service_never_answers_leaves_everything_queued_for_the_next`; the real service's `401` and `201` were seen in §10.11-10.12.
+- [x] 10.16 Inspect both databases directly (`sqlite3`/`node:sqlite` against
   `project.sqlite`/`telemetry.sqlite`; `psql`/the Neon console against the test branch) at each
-  step above, rather than only trusting application-level success responses
+  step above, rather than only trusting application-level success responses **Done, verified 2026-12-08** on `AI` against the Neon branch `dev`: every step above was read from `project.sqlite`/`telemetry.sqlite` with Python's sqlite3 and from Neon with SQL, never only from the app.
+
+## 11. Per-conversation text sharing, metrics always, Neon quota (requirements: "Usage metrics
+   are always shared; conversation text is decided per conversation", "Whether a conversation
+   shares its text is fixed when it is created and durable", "The server never stores text for a
+   conversation not marked as shared", "Automatic, transparent enrollment…", "Syncing is paced to
+   spend little on the service", "Deleted conversations are retained, then purged…";
+   developer-mode's "Jev's answers need Developer mode" and "Reply debug details need Developer
+   mode" as modified)
+
+The 2026-12-07 revision (design.md §6, "Neon quota"). It replaces the generation mechanism of
+§5.1/§5.5/§5.6, the consent reporting of §5.7 and the two-toggle UI of §6.1/§6.5, and absorbs the
+open findings of the branch review (oversized text, enrollment on a fresh install, configurable
+retention, the contract's wording). One task at a time; the user runs every build and test.
+
+- [x] 11.1 Revise this change's artifacts for the new model: `design.md` §6 and "Neon quota",
+  the `usage-data` spec delta, a `developer-mode` spec delta, `design/api-contract.md`,
+  `design/local-schema.sql` (16→17), `design/remote-schema.sql` (`0002`), `proposal.md`, this
+  section **Done 2026-12-07** through `/openspec-update-change`
+- [x] 11.2 Service, per-conversation sharing: migration `0002_share_content.sql`
+  (`conversations.share_content`; drop `installations.share_metrics`/`share_history`/
+  `consent_rev`); `conversationEntry` gains `share_content`; `upsertConversation` writes it once
+  (`ON CONFLICT` leaves it) and stores `title` only where it is true; after the conversations are
+  upserted, read the flag of every conversation the batch touches (as `tombstones` does) and let
+  `upsertMessage` store `content` only where it is true; remove `currentConsent`, the
+  `consent_metrics_off` reason, `POST /v1/consent` and `installations.ts`'s consent fields;
+  `channel` comes from the authenticated installation. Tests: drop the consent ones; add one that
+  a message carrying `content` for a conversation stored with `share_content = false` is stored
+  with `content` NULL (safety). Verify: `cd services/telemetry && npm run typecheck && npm test`
+  **Done, verified 2026-12-07**: `npm run typecheck` clean; `npm test` (Windows, Docker) — 3 files,
+  24 tests pass, including `text sent for a conversation that does not share it is dropped, and
+  the decision never flips`
+- [x] 11.3 Service, quota: `RETENTION_DAYS` in `env.ts` (positive integer, default 30, validated
+  at start) feeding `RETENTION_WINDOW`; the maintenance trigger daily (`0 3 * * *`); README's
+  "Environment" and "Functions". Verify: `npm run typecheck && npm test`; the service refuses to
+  start with `RETENTION_DAYS=abc` **Done, verified 2026-12-07**: `retentionDays()` is read apart from the
+  URLs so `retention.ts` loads where no database is configured (the tests); loading it with
+  `RETENTION_DAYS=abc` throws `Invalid environment`, with `7` gives `7 days`, unset `30 days`.
+  `npm run typecheck` clean; `npm test` (Windows, Docker) — 24 tests pass
+- [x] 11.4 Client, queue and schema: migration 16→17 in `projects/db.rs` from
+  `design/local-schema.sql` (`conversations.share_content`; `sync_outbox` rebuilt without the
+  stamps, rows carried over), `SCHEMA_VERSION = 17`; `conversations::insert` writes
+  `share_content` from `consent.share_history`; `outbox.rs` loses `Generations`, `Eligibility`,
+  `Stamps`, `Sending.content`, `Queuing` and the discard path — `queue` keeps the identity and
+  owner gates, `with_parents` and `advance`; `telemetry_drain.rs` loses `Carries` and the
+  generation arguments, reads `share_content` (a join for messages) to include `title`/`content`
+  and sends `share_content` on the conversation entry, and leaves out text over
+  `MAX_CONTENT_BYTES` (256 KiB) with a line in stderr; `ipc.rs` adapted only as far as compiling
+  needs. Tests: drop the generation and stamp tests; add one that a conversation with
+  `share_content = 0` goes without `title`/`content` and one with 1 goes with both (safety), and
+  one that text over the cap leaves the entry without `content` but with its metrics queued
+  (lost data). Verify: `cd src-tauri && cargo test outbox:: && cargo test telemetry_drain::` **Done, verified 2026-12-07** (Windows): `cargo test outbox::` 10 pass,
+  `cargo test telemetry_drain::` 7 pass (including the two new ones), `cargo test db::tests` 11
+  pass including `a_version_16_database_keeps_its_queue_and_shares_no_conversations_text`
+- [x] 11.5 Client, state and sending: `Settings` loses `share_usage_metrics`, both generations,
+  `telemetry_consent_rev`, `telemetry_consent_reported` and gains `telemetry_self_revoked` (set
+  by `forget_identity`, cleared by the history switch's off→on); `Consent { share_history,
+  telemetry_installation_id }`; `telemetry_sync.rs` loses `report_consent` and its types;
+  `ipc.rs`: `DRAIN_EVERY` five minutes, the drain enrolls whenever there is no identity and no
+  revocation is remembered (no toggle condition), `set_share_usage_metrics` removed,
+  `set_share_conversation_history` only saves, `UsageSharing` without `share_usage_metrics` and
+  with `trouble` always computed. Verify: `cd src-tauri && cargo test`; in the app, a fresh
+  config dir with `MINI_ME_TELEMETRY_URL` set registers an identity within five minutes without
+  Settings being opened
+- [x] 11.6 UI: `AboutPage.tsx` with one switch whose text says it applies to conversations
+  created from now on and that usage metrics are always shared; `api.ts`, `protocol/types.ts`,
+  `useUsageSharing.ts`, `lib.rs` without the metrics command. Verify: `npm test`, and Settings
+  → About in the app
+- [x] 11.7 Local debug always stored: `jev_record` always returns the full record and
+  `RouteSettings` loses `show_answers`/`show_asked`; `Settings::reply_debug` sends `details` and
+  `tools` as always on and keeps `input` behind its switch and Developer mode; DeveloperPage's
+  switch descriptions say "show". Verify: with Developer mode off, a sent message writes a Jev
+  record and `model_call`/`tool_call` entries without `messages` into `debug_records`; with
+  "Show what the AI read" on, with `messages`
+- [x] 11.8 Finish: CHANGELOG line, archive the change (syncing the `usage-data`,
+  `trait-execution` and `developer-mode` deltas), pull request into `dev` — asking first **Done 2026-12-08**: CHANGELOG line written; archived with `openspec archive`,
+  syncing the three deltas (25 added, 2 added, 2 modified); pull request opened from
+  `feat/usage-data-sharing-consent` into `dev` with the evidence in `evidence/`
+- [x] 11.9 End-to-end, against the local service and PostgreSQL, replacing §10.7/10.7b: with the
+  switch off create conversation A and send a message → remote `share_content = false`, `title`
+  and `content` NULL, `response_metrics` present; with the switch on create conversation B →
+  `share_content = true`, title and text present; turn the switch off and keep writing in B → the
+  text still arrives; write in A → still no text; paste more than 256 KiB in B → row and metrics
+  arrive, `content` NULL; with the switch on, reply to a question older than the identity → the
+  reply and its parent both arrive; delete B with the switch off → the soft delete arrives
 
 ## What §10 already has evidence for
 
@@ -777,17 +864,6 @@ the service's own tests against real PostgreSQL.
 
 ## Workflow follow-up
 
-- **`design/api-contract.md` now under-describes the service and needs three responses added**,
-  each implemented because the contract named no status for a case that really happens. They are
-  recorded here rather than written into the contract, since it is a reviewed artifact:
-  `409 {"error":"token_in_use"}` from `/v1/rotate` when the requested hash is another
-  installation's; `409 {"error":"rotation_conflict"}` from `/v1/rotate` when a concurrent rotation
-  displaced the caller's credential before its own update ran; and
-  `422 {"error":"invalid_batch"}` from `/v1/ingest` for data the schema refuses (an
-  `active_duration_ms` above its `latency_ms`, a duplicate `(conversation_id, sequence_number)`, a
-  child row whose parent is in neither the batch nor the database). The last one matters to §9.5:
-  these were `500`s, which the drainer's `422`-isolation path cannot reach, so one malformed row
-  would have blocked the queue for good.
 - **Two pre-existing weaknesses in how an enrollment answer is read.** `POST /v1/enroll` is
   taken as successful from its status code alone, so a gateway answering `200` with an HTML page
   would have the client save an identity the service never registered and call it shared. And a
@@ -800,9 +876,11 @@ the service's own tests against real PostgreSQL.
   same gap makes a revocation the drainer learns about invisible until then. Closing it needs a
   core-to-UI event for settings changes, which does not exist yet; reopening About is correct
   today, and nothing is wrong once it is reopened.
-- **Settled: metrics may default to on.** CIP's privacy review accepted the default, on the
-  grounds that every workshop attendee is told about the sharing and shown how to turn it off if
-  they would rather not. The remaining items in the gate below are unaffected.
+- **Privacy review needed again (2026-12-07).** CIP's privacy review accepted metrics on by
+  default, on the grounds that every workshop attendee is told about the sharing and shown how
+  to turn it off if they would rather not. §11 goes further: usage metrics have no switch at all,
+  and conversation text is decided per conversation when it is created. Both are to be put to
+  the privacy office before release; the code does not wait for that answer.
 - **A part-removed Project's deletions: a trade-off you should settle, not a defect.** Removing a
   Project is not one step, and the two ways it can fail want opposite answers. The instructions it
   owes the service are written down before the removal, so stopping midway loses nothing; what is
@@ -819,18 +897,6 @@ the service's own tests against real PostgreSQL.
   needs `project_folder TEXT NOT NULL` on `pending_deletes`, which `design/local-schema.sql:220`
   does not have. The migration carries it; the design file needs it added by whoever owns that
   artifact.
-- **`sync_outbox` cannot say "authorized by history, as a pointer only", and a configuration
-  needs it.** A `conversation`/`message` upsert has exactly three encodings — metrics only,
-  history only, both — and "history only" already means "named row, send its text". A message
-  pulled in solely as a reply's `reply_to` parent is a pointer that must never carry text again
-  once it has been shared, so with metrics **off** and history **on** there is no honest stamp
-  for it: the metrics generation claims an authorization it never had, and the history generation
-  would re-grant text the user never authorized for a pre-consent message. The implemented
-  behaviour queues such a pointer only while metrics is on, which is the safe half. The cost,
-  which needs a decision before the history-only configuration ships: a reply whose parent chain
-  predates enrollment is then sent with a `reply_to` the service may not hold, and ingest refuses
-  it. The schema fix is a third column, e.g. `content_at_enqueue`, so `history_gen_at_enqueue`
-  gates the row while a separate flag gates its text.
 - **The schema cannot express "a token hash is unique among live credentials"**, because the
   previous-token grace window is time-bounded and `now()` is not immutable in an index. The lookup
   therefore fails closed — a hash matching more than one installation authenticates as none — which
@@ -849,6 +915,39 @@ the service's own tests against real PostgreSQL.
 - Add this change to the Roadmap (`docs/roadmap.md`) once the review above has happened and
   implementation is about to start.
 - Add a CHANGELOG entry once shipped (new Settings toggles are user-visible).
-- Archive the change with `/opsx:archive`, syncing both the `usage-data` and `trait-execution`
-  spec deltas, then open the pull request into `dev`, closing #160 (or the follow-up issue it is
-  split into, if legal/privacy review changes scope).
+- Archive the change with `/opsx:archive`, syncing the `usage-data`, `trait-execution` and
+  `developer-mode` spec deltas, then open the pull request into `dev`, closing #160 (or the
+  follow-up issue it is split into, if legal/privacy review changes scope). **Done, verified 2026-12-07** (Windows): `cargo test` — 93 **Done, verified 2026-12-07**: `npx tsc --noEmit` clean, `npm test` — 9 files, 23 **Done, verified 2026-12-07** (Windows): `cargo test` — 93 pass,
+  `npx tsc --noEmit` clean, `npm test` — 23 pass; the `debug_records` check in the app is left
+  to 11.9. The Windows run of `cargo test` was then found to kill its runner on any test that
+  spawns a child process (an environment problem, not this change); the same working tree ran
+  on the Ubuntu host `AI` through Slurm (job 66): `cargo test` — 93 pass
+  tests pass; the About page is looked at in 11.9
+  tests pass; the in-app registration check is left to 11.9
+  **Done, 2026-12-07/08** on the Ubuntu workstation `AI` (debug build on a virtual display with a
+  GNOME keyring, the service run with `@hono/node-server` on `127.0.0.1:8787` against the Neon branch
+  `dev` (`br-calm-surf-be2rq5fx`, migrations `0001` + `0002` applied there), driven with pynput
+  and screenshots). Seen so far: a fresh install registered on the second drain pass without
+  Settings being touched (`POST /v1/enroll` 201; the first pass found no keyring collection and
+  About said so); Conversation A, created with the switch off, reached Neon with
+  `share_content = false`, `title` NULL, every `content` NULL and `response_metrics` rows
+  (`latency_ms` 4-5, `error_code = model_not_set`); Conversation B, created with the switch on,
+  arrived with its title and text, and the message written in B after the switch was turned off
+  still arrived with its text; a rename of B reached `title` with `sync_rev` 6; deleting A
+  soft-deleted it remotely (`deleted_at` set, `purge_after` 30 days later, both messages kept, one
+  tombstone); the queue drained in three `/v1/ingest` requests in half an hour, one per pass
+  that had something queued; with Developer mode off, `debug_records` holds a Jev record per
+  message. 2026-12-08: with the Custom provider pointed at `AI`'s llama-swap (`gemma4`), the
+  model call failed server-side (every llama-swap model answered 500, "upstream command exited
+  prematurely" — the workstation's LLM service, not the app), which still exercised the path: a
+  `model_calls` row (`custom`/`gemma4`, `failed`, `provider_unavailable`, 2803 ms, no tokens),
+  a `reply` debug record with details and no `messages` while Developer mode was off, and both
+  rows reached Neon on the next pass with the reply's `response_metrics` (5293 ms). Once the
+  workstation's GPU driver was fixed, a streamed reply from `gemma4` succeeded: `model_calls`
+  (`success`, 614 ms, `ttft_ms` 286, tokens NULL — llama-swap reports no usage when streaming),
+  `response_metrics` (`latency_ms` 727, `ttft_ms` 390, no error), the reply's text in `messages`
+  since Conversation B shares it, and a `reply` debug record with details and no `messages`; all
+  of it reached Neon on the fifth `/v1/ingest` pass. Not exercised: a reply to a question older
+  than the identity, covered by `outbox`'s
+  `a_reply_queues_the_message_it_answers_even_when_the_identity_came_after_it`. The oversized text
+  is covered by `telemetry_drain`'s unit test; typing 256 KiB through the UI driver is not practical

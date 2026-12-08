@@ -1,18 +1,19 @@
-# Spec Delta
+# usage-data Specification
 
 ## Purpose
 
-Lets the team see how Mini-Me is actually used — call latency, token usage, errors, and
-(separately, by explicit opt-in) conversation titles and message content — captured locally in
-full regardless of Developer Mode, and optionally synced to CIP's own ingestion service under the
-user's control, atomically, durably, and attributed to the right identity.
+Lets the team see how Mini-Me is actually used. Usage metrics — call latency, token usage,
+errors — are captured locally in full regardless of Developer Mode and shared with CIP's own
+ingestion service by every installation. Conversation titles and message content are shared only
+for conversations created while the user had that sharing on. Syncing is atomic, durable,
+attributed to the right identity, and paced to spend little on the service.
 
-## ADDED Requirements
+## Requirements
 
 ### Requirement: Every model invocation is captured, streaming or not, with a durable lifecycle
 Every model invocation — whether it streams its answer or not — SHALL produce a local record at
 the moment it starts, with its outcome filled in once it finishes, regardless of Developer Mode
-or either consent toggle in this spec. A record's outcome fields SHALL be filled on success, on
+or the sharing toggle in this spec. A record's outcome fields SHALL be filled on success, on
 failure, and on cancellation; a record left without an outcome after an interruption SHALL be
 resolved to a failed outcome, never left to imply the call is still in progress indefinitely.
 
@@ -78,106 +79,64 @@ the time-to-first-token of any single one of them.
 - **THEN** the reply's own duration reflects the wall-clock time the reply took, not the sum of
   both calls' individual durations
 
-### Requirement: Two independent, separately-revocable consent tiers
-Settings SHALL offer two toggles: "Share usage metrics" (technical telemetry: call timings,
-tokens, errors, and conversation/message identifiers and status — never title or content;
-default on) and "Share conversation history" (conversation titles and message content; default
-off). Turning one off SHALL NOT affect the other. Turning either one on, independent of the
-other, SHALL be sufficient to enroll and begin syncing the data that tier covers. A conversation
-or message record required as the foreign-key parent of metrics data SHALL be created and synced
-even while "Share conversation history" is off, with its title/content fields absent.
+### Requirement: Usage metrics are always shared; conversation text is decided per conversation
+Usage metrics (call timings, tokens, errors, and conversation/message identifiers and status —
+never a title or message text) SHALL be shared for every conversation, without a toggle. Settings
+SHALL offer one toggle, "Share conversation history". Whether a conversation's title and message
+text are shared SHALL be decided once, from that toggle's state at the moment the conversation is
+created, and recorded with the conversation. It SHALL NOT change afterward, whatever the toggle
+does later: a conversation created with the toggle off SHALL never share its text, and one
+created with it on SHALL share the text of every message it ever holds. A conversation or message
+record SHALL be created and synced for every conversation as the parent of its metrics, with its
+title/content fields absent when the conversation does not share text.
 
-#### Scenario: Metrics shared, history not
-- **WHEN** "Share usage metrics" is on and "Share conversation history" is off
-- **THEN** synced data includes call/timing/error records and conversation/message identifiers,
-  and never includes a conversation's title or a message's content
+#### Scenario: Created while the toggle is off
+- **WHEN** a conversation is created while "Share conversation history" is off
+- **THEN** its conversation and message records sync with identifiers, status and metrics, and
+  never with its title or any message's text — even after the toggle is turned on
 
-#### Scenario: History shared, metrics not
-- **WHEN** "Share conversation history" is on and "Share usage metrics" is off
-- **THEN** conversation titles and message content sync, and no `response_metrics` or
-  `model_calls` record is ever queued or sent
+#### Scenario: Created while the toggle is on, then the toggle is turned off
+- **WHEN** a conversation is created while "Share conversation history" is on, the toggle is
+  later turned off, and the user keeps writing in that conversation
+- **THEN** every message of that conversation, including the later ones, still syncs with its
+  text
 
-#### Scenario: History turned off after being on
-- **WHEN** "Share conversation history" is turned off
-- **THEN** no title or content data already queued but not yet sent SHALL transmit afterward,
-  and no previously-synced title or content is backfilled or re-sent when it is turned on again
+#### Scenario: A message's text is larger than the service accepts
+- **WHEN** a message of a conversation that shares its text holds more text than one request to
+  the service may carry
+- **THEN** the message record and its metrics are still sent, with the text left out
 
-### Requirement: Eligibility to send is fixed when data is queued, not re-decided at send time — symmetrically for both tiers
-Whether a queued operation is eligible to send — a conversation/message's title/content under
-"Share conversation history", or a `response_metrics`/`model_calls` entry's existence at all under
-"Share usage metrics" — SHALL be determined by whether the relevant tier was on at the moment it
-was queued, not by whatever that tier's toggle happens to be when the operation is actually sent.
-Turning either tier off SHALL immediately and permanently invalidate eligibility for everything
-already queued under it, such that turning that tier back on afterward SHALL NOT restore
-eligibility for data queued before it was turned off. This invalidation SHALL be durable: it
-SHALL survive an app restart, and SHALL apply to a Project that was closed at the time the tier
-was turned off, exactly as it applies to one left open. Whether a queued operation is sent **at
-all** SHALL still depend on whether any tier currently authorizes it; an operation no tier
-currently authorizes SHALL be discarded unsent, not held indefinitely. A conversation-delete
-operation SHALL be exempt from all of this — it SHALL be sent independent of either tier's current
-or historical state, never invalidated and never gated by it.
+### Requirement: Whether a conversation shares its text is fixed when it is created and durable
+The decision SHALL be stored with the conversation in the Project's own database, so that it
+survives an app restart, a closed Project, and any later change of the toggle, and so that the
+sender reads it from the conversation itself — never from the toggle's current state — every time
+it builds a batch. A conversation-delete operation SHALL be sent independent of it.
 
-#### Scenario: Queued while history was off, then history is turned on
-- **WHEN** a conversation/message row is queued while "Share conversation history" is off (because
-  "Share usage metrics" alone justified queuing it) and "Share conversation history" is later
-  turned on before that row is sent
-- **THEN** the row sends without its title/content, since eligibility was fixed at the moment it
-  was queued, not re-granted by the later toggle
-
-#### Scenario: History is turned off after something was queued with it on
-- **WHEN** "Share conversation history" is on when a message is queued, then turned off before
-  that message is actually sent
-- **THEN** the message's content is not sent, even though it was authorized at the time it was
-  queued
-
-#### Scenario: Metrics is turned off after a model-call record was queued
-- **WHEN** "Share usage metrics" is on when a `model_calls` entry is queued, then turned off
-  before that entry is actually sent
-- **THEN** the entry is discarded unsent, even though it was authorized at the time it was queued,
-  symmetrically with how history-gated content is withheld
-
-#### Scenario: An off/on cycle does not revive stale eligibility, for either tier
-- **WHEN** either tier is turned off, then back on, while an operation queued during an earlier
-  "on" period for that same tier is still unsent
-- **THEN** that operation's eligibility under that tier is still not restored — the off
-  transition permanently invalidated it, and turning the toggle on again starts fresh only for
-  newly-queued data
-
-#### Scenario: Invalidation applies to a Project that was closed at the time
-- **WHEN** a tier is turned off while a Project holding operations queued under that tier is
-  closed, and that Project is reopened and drained later, without ever having been open at the
-  moment the toggle changed
-- **THEN** those operations are invalidated exactly as if the Project had been open throughout
+#### Scenario: The toggle changes while the Project is closed
+- **WHEN** "Share conversation history" is turned off or on while a Project is closed, and that
+  Project is reopened and drained later
+- **THEN** each of its conversations syncs exactly as decided when it was created
 
 #### Scenario: Deletion is unaffected
-- **WHEN** both tiers are off, and have been off since before a conversation was deleted
-- **THEN** the delete instruction for that conversation is still sent, unaffected by either tier's
-  state now or at any point in the past
+- **WHEN** a conversation that shared its text is deleted after the toggle was turned off
+- **THEN** the delete instruction for that conversation is still sent
 
-### Requirement: The server enforces both consent tiers independently, not only the client and not only history
-The ingestion service SHALL hold its own record of each installation's current consent for
-**both** tiers and SHALL reject or drop data belonging to either tier for any installation whose
-record shows that tier off, independent of what a given request contains: title/content when
-conversation-history consent is off, and `response_metrics`/`model_calls` entries entirely when
-usage-metrics consent is off. Consent updates SHALL be authenticated and versioned, so a delayed
-or out-of-order update cannot silently overwrite a newer one.
+### Requirement: The server never stores text for a conversation not marked as shared
+Every conversation upsert SHALL carry whether that conversation shares its text. The service
+SHALL record it the first time it sees the conversation and SHALL NOT change it on a later upsert.
+It SHALL drop a title or message content for a conversation whose record says text is not shared,
+whatever a request contains, and SHALL still accept the rest of the request.
 
 #### Scenario: A client bug sends content anyway
-- **WHEN** an ingest request includes a conversation title or message content for an installation
-  whose conversation-history consent is off
-- **THEN** the server does not store that title or content, and the rest of the request's
-  otherwise-valid data is still accepted
-
-#### Scenario: A client bug sends metrics anyway
-- **WHEN** an ingest request includes a `response_metrics` or `model_calls` entry for an
-  installation whose usage-metrics consent is off
-- **THEN** the server does not store that entry, and the rest of the request's otherwise-valid
+- **WHEN** an ingest request includes a message's content for a conversation recorded as not
+  sharing its text
+- **THEN** the server does not store that content, and the rest of the request's otherwise-valid
   data is still accepted
 
-#### Scenario: A stale consent update arrives late
-- **WHEN** a consent-update request names a revision that is not the installation's current
-  revision
-- **THEN** the update is refused and the installation's consent is unchanged
+#### Scenario: A later upsert claims the opposite
+- **WHEN** a conversation upsert arrives claiming a different sharing decision than the one the
+  service recorded for that conversation
+- **THEN** the recorded decision stands
 
 ### Requirement: Outbox writes are atomic with the data they describe
 Queuing a conversation, message, response-metric, or model-call entry for sync SHALL happen in
@@ -244,9 +203,9 @@ current when it first queues anything.
   identity, and eventually sent
 
 #### Scenario: Deleted without ever having been shared
-- **WHEN** a conversation that was never queued for sync is deleted, and no consent toggle has
-  ever been on
-- **THEN** no enrollment happens and no network request is made for it
+- **WHEN** a conversation created before the installation had a telemetry identity, so nothing
+  of it was ever queued, is deleted
+- **THEN** no network request is made for it
 
 #### Scenario: Owning identity lost partway through a conversation's life
 - **WHEN** a conversation shared some data under one telemetry identity, which is later
@@ -280,16 +239,17 @@ those instructions outside the Project's own files before removing them.
   evidence that it was ever shared, not only from whatever happened to still be queued
 
 ### Requirement: Automatic, transparent enrollment with a dedicated, self-generated credential
-Turning on either consent tier for the first time SHALL automatically register a new, dedicated
-telemetry identity with the ingestion service, with no code, account, password, CAPTCHA, or
-manual approval step. The credential SHALL be generated and stored locally before the
-registration request is sent, so that a lost response to that request never leaves the
-installation without its own credential.
+An installation with no telemetry identity SHALL register one with the ingestion service on its
+own, as soon as a service address is configured and without any toggle being touched — usage
+metrics are always shared — unless it remembers a revocation (below). Registering SHALL need no
+code, account, password, CAPTCHA, or manual approval step. The credential SHALL be generated and
+stored locally before the registration request is sent, so that a lost response to that request
+never leaves the installation without its own credential.
 
-#### Scenario: First time on
-- **WHEN** a user turns on either consent toggle for the first time
-- **THEN** the app generates and stores its credential, then enrolls automatically, without
-  asking the user for anything
+#### Scenario: A fresh installation
+- **WHEN** the app runs with a service address configured and has never registered
+- **THEN** it generates and stores its credential, then enrolls automatically, without asking
+  the user for anything, and retries on its own pace until the service answers
 
 #### Scenario: The registration response is lost
 - **WHEN** the registration request reaches the service and is recorded, but the app never
@@ -330,28 +290,29 @@ credential that is still present locally. Sharing SHALL resume only after an exp
 - **WHEN** the app presents a credential that is still stored locally, and the service reports it
   as revoked
 - **THEN** the app does not generate or register a new identity on its own, and sync for that
-  installation stops until the user explicitly turns a consent toggle off and back on
+  installation stops until the user explicitly turns the conversation-history toggle off and
+  back on
 
 ### Requirement: Administrative revocation cannot be bypassed by the official client's own consent toggle
 The service SHALL distinguish, in its own record and in what it tells the client, between an
 installation revoking its own credential and one revoked by an administrative action. The official
 client SHALL remember, durably, when its own identity was revoked administratively — distinct from
 when it revoked itself — and SHALL NOT mint or register a new telemetry identity in response to
-turning a consent toggle off and back on while that administrative revocation is remembered.
-Resuming sharing for that installation after an administrative revocation SHALL require something
-other than the ordinary consent-toggle action.
+turning the conversation-history toggle off and back on while that administrative revocation is
+remembered. Resuming sharing for that installation after an administrative revocation SHALL
+require something other than the ordinary toggle action.
 
 #### Scenario: The client revokes its own credential
 - **WHEN** the app itself requests revocation of its own credential (a deliberate "stop sharing"
   action)
-- **THEN** turning a consent toggle off and back on afterward registers a fresh identity and
-  resumes sharing normally, as an ordinary lost-credential recovery would
+- **THEN** turning the conversation-history toggle off and back on afterward registers a fresh
+  identity and resumes sharing normally, as an ordinary lost-credential recovery would
 
 #### Scenario: An administrative action revokes the credential
 - **WHEN** the installation's credential is revoked by an action the client itself did not
   request, and the client later learns this
-- **THEN** the client does not register a new identity merely from turning a consent toggle off
-  and back on, and this remains true across an app restart
+- **THEN** the client does not register a new identity merely from turning the
+  conversation-history toggle off and back on, and this remains true across an app restart
 
 ### Requirement: Idempotent, commit-acknowledged ingestion, tracked by operation id
 An ingest batch SHALL be applied in one transaction. A repeated or retried batch SHALL NOT create
@@ -442,6 +403,20 @@ refused without being partially applied.
 #### Scenario: Batch too large
 - **WHEN** an ingest batch exceeds the configured size or payload limit
 - **THEN** the service refuses the entire batch and nothing in it is stored
+
+### Requirement: Syncing is paced to spend little on the service
+The app SHALL offer what its queues hold at most once every five minutes per Project, SHALL make
+no request while nothing is queued, and SHALL keep what it could not send queued rather than
+retrying within the same pass. The service's own scheduled maintenance — the retention purge and
+the rate-limit counter sweep — SHALL run once a day.
+
+#### Scenario: Nothing to send
+- **WHEN** no operation is queued in any open Project
+- **THEN** no request is made to the service
+
+#### Scenario: A busy conversation
+- **WHEN** a user sends several messages within a few minutes
+- **THEN** they reach the service in one request per five-minute pass, not one per message
 
 ### Requirement: No credential or sensitive content in logs
 Service logs SHALL NOT contain a bearer token, a full request body, or raw database error detail
