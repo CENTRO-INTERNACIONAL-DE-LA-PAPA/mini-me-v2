@@ -1,9 +1,10 @@
 import type { Queryable } from "./db.ts";
+import { retentionDays } from "./env.ts";
 
-// How long a soft-deleted conversation's data is kept before the purge removes it. The length
-// itself is pending institutional policy (design.md "Pending institutional policy"); 30 days is
-// what this version ships.
-export const RETENTION_WINDOW = "30 days";
+// How long a soft-deleted conversation's data is kept before the purge removes it, as a Postgres
+// interval. Read once when the service starts; it only affects deletes from then on, since each
+// one stores its own `purge_after`.
+export const RETENTION_WINDOW = `${retentionDays()} days`;
 
 // The only hard delete in normal operation, and the only caller of the schema's `ON DELETE
 // CASCADE` chain apart from the administrative immediate-erasure path (README.md): the

@@ -5,16 +5,20 @@ The ingestion service for Mini-Me's usage data: a Neon Function (Hono, `pg`, Zod
 app's release cycle.
 
 The contract it implements is
-`openspec/changes/2026-12-03-usage-data/design/api-contract.md`; the schema is
-`migrations/0001_init.sql`, which is the executed form of that change's `design/remote-schema.sql`.
+`openspec/changes/2026-12-03-usage-data/design/api-contract.md`; the schema is the `migrations/`
+directory, which is the executed form of that change's `design/remote-schema.sql`.
 
 ## Environment
 
 - `DATABASE_URL` — the pooled endpoint; what the running function uses.
 - `DATABASE_URL_UNPOOLED` — the direct endpoint; **required** to run migrations, which hold a
   session-scoped advisory lock that the pooled endpoint cannot keep on one server session.
+- `RETENTION_DAYS` — how many days a deleted conversation's data is kept before the purge removes
+  it; a positive whole number, 30 unless set. The service refuses to start on any other value.
+  It applies to deletes received from then on: each one stores its own purge date.
 
-Both are injected by Neon.
+The two URLs are injected by Neon; `RETENTION_DAYS` is set on the function when the default is
+not wanted.
 
 ## Commands
 
@@ -29,11 +33,13 @@ npm test            # starts a real Postgres in Docker; Docker must be running
 Two are deployed from this directory (`neon.ts`):
 
 - `telemetry` (`src/index.ts`) — the `/v1` service the API contract describes.
-- `maintenance` (`src/maintenance.ts`) — the hourly housekeeping an `0 * * * *` schedule trigger
+- `maintenance` (`src/maintenance.ts`) — the daily housekeeping a `0 3 * * *` schedule trigger
   invokes. It runs the retention purge and the rate-limit counter sweep, and nothing else. It is
   its own function rather than a path on the service so the `/v1` surface stays exactly what the
   contract names. Both of its steps act only on deadlines that have already passed, so an
-  invocation from anywhere else repeats the same no-op and can reach nothing still retained.
+  invocation from anywhere else repeats the same no-op and can reach nothing still retained. Once
+  a day rather than once an hour because every invocation wakes the database's compute, which
+  the free plan bills by the time it is awake, and the retention window is measured in days.
 
 ## Rate limiting
 
@@ -62,7 +68,7 @@ what bounds the service as a whole.
 
 A request over any of its limits is refused with `429` and a `Retry-After` before its handler
 runs, so nothing it asked for is partially applied. Counters whose window closed are deleted by
-the hourly `maintenance` function rather than left to grow.
+the daily `maintenance` function rather than left to grow.
 
 ## Administrative revocation
 
@@ -95,7 +101,7 @@ its original credential or any other.
 ## Administrative immediate-erasure
 
 Also not an endpoint, and for the same reason. Forcing erasure of retained (soft-deleted, inside
-its 30-day window) or already-purged-but-tombstoned data ahead of schedule, for a genuine privacy
+its retention window) or already-purged-but-tombstoned data ahead of schedule, for a genuine privacy
 request, is a manual, access-controlled operation against the database. See the change's
 `design.md` ("Deletion and retention") for what the ordinary, scheduled path does instead.
 

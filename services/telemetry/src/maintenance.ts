@@ -8,7 +8,7 @@ import { purgeExpired } from "./retention.ts";
 const pool = new pg.Pool({ connectionString: readEnv().DATABASE_URL, max: 2 });
 attachDatabasePool(pool);
 
-// The hourly schedule trigger in `neon.ts` is what invokes this. Both of its steps are bounded by
+// The daily schedule trigger in `neon.ts` is what invokes this. Both of its steps are bounded by
 // a deadline that has already passed — a conversation whose retention window elapsed, a counter
 // whose window closed — so an invocation from anywhere else can only repeat the same work and
 // cannot reach anything still retained. Nothing here is driven by a request's contents.

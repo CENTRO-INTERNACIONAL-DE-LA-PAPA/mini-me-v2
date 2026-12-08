@@ -16,7 +16,9 @@ export default defineConfig({
       source: "src/maintenance.ts",
     },
   },
+  // Once a day: every invocation wakes the database's compute, and the retention window is
+  // measured in days, so an hourly purge would spend compute on nothing.
   triggers: {
-    hourly: { type: "schedule", function: "maintenance", cron: "0 * * * *" },
+    daily: { type: "schedule", function: "maintenance", cron: "0 3 * * *" },
   },
 });

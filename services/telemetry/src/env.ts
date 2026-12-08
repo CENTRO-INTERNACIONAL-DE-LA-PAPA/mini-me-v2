@@ -8,10 +8,24 @@ const schema = z.object({
   DATABASE_URL_UNPOOLED: z.url().optional(),
 });
 
+// How long a deleted conversation's data is kept before the purge removes it. Read apart from
+// the URLs so the module that needs it loads where no database is configured, such as a test
+// against a throwaway one; a value that is not a whole number of days stops the service rather
+// than silently becoming the default.
+const retention = z.object({ RETENTION_DAYS: z.coerce.number().int().positive().default(30) });
+
 type Env = z.infer<typeof schema>;
 
 export function readEnv(source: NodeJS.ProcessEnv = process.env): Env {
-  const parsed = schema.safeParse(source);
+  return parse(schema, source);
+}
+
+export function retentionDays(source: NodeJS.ProcessEnv = process.env): number {
+  return parse(retention, source).RETENTION_DAYS;
+}
+
+function parse<Schema extends z.ZodType>(shape: Schema, source: NodeJS.ProcessEnv): z.output<Schema> {
+  const parsed = shape.safeParse(source);
   if (!parsed.success) {
     const problems = parsed.error.issues
       .map((issue) => `${issue.path.join(".")}: ${issue.message}`)

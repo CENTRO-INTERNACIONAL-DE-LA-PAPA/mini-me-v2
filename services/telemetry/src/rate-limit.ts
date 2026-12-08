@@ -154,7 +154,7 @@ export function limitEnrollingIdentity(
 }
 
 // Counters are only ever read inside their own window, so one whose window closed longer ago than
-// the longest window lasts can never be read again. Run hourly from `maintenance.ts`.
+// the longest window lasts can never be read again. Run daily from `maintenance.ts`.
 export async function sweepRateLimitCounters(db: Queryable): Promise<number> {
   const { rowCount } = await db.query(
     "DELETE FROM rate_limit_counters WHERE window_start < now() - make_interval(secs => $1)",
