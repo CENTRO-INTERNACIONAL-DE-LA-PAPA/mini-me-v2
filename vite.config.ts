@@ -9,8 +9,7 @@ const host = process.env.TAURI_DEV_HOST;
 export default defineConfig(() => ({
   plugins: [react(), tailwindcss()],
 
-  // The app's own suite only. Each package under services/ is a separate npm package with its
-  // own dependencies and its own vitest run.
+  // The app's own suite only; the Rust core and the sidecar carry their own.
   test: {
     include: ["src/**/*.test.ts"],
   },
