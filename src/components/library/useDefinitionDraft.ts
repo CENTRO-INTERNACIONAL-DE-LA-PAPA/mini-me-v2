@@ -4,10 +4,12 @@ import { useLoad } from "../../hooks/useLoad";
 import type { LibraryView, SavedDefinition } from "../../protocol/types";
 import { copyName, NIL_ID } from "./library";
 
-/** The draft starts as the saved item `id`, else a copy of `from` under a free name, else `empty`. */
+/** The draft starts as `kept`, else the saved item `id`, else a copy of `from` under a free name,
+ * else `empty`. */
 export function useDefinitionDraft<D extends { id: string; name: string }>({
   id,
   from,
+  kept,
   open,
   source,
   names,
@@ -19,6 +21,7 @@ export function useDefinitionDraft<D extends { id: string; name: string }>({
 }: {
   id?: string;
   from?: string;
+  kept?: D;
   /** The saved item `id` names; throws when there is none. */
   open: (id: string, library: LibraryView) => D | Promise<D>;
   /** The item a copy starts from, or undefined to start from `empty`. */
@@ -34,7 +37,9 @@ export function useDefinitionDraft<D extends { id: string; name: string }>({
   const { value, setValue, error } = useLoad(async () => {
     const library = await api.listLibrary();
     let draft = empty;
-    if (id) {
+    if (kept) {
+      draft = kept;
+    } else if (id) {
       draft = await open(id, library);
     } else if (from) {
       const copied = await source(from, library);

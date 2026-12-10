@@ -1,5 +1,8 @@
+import type { MiniMeDefinition } from "../../protocol/types";
+
 /** What the main area shows; the Overview, Files, a Conversation and a document need a Project.
- * A Conversation scrolls to `messageId`. An editor opens `id`, copies `from`, or starts anew.
+ * A Conversation scrolls to `messageId`. An editor opens `id`, copies `from`, or starts anew;
+ * a Mini-Me's editor restores an unsaved `draft`, and a Trait opened from it returns to `back`.
  * Elsewhere closing returns to `from` (What's new: else Home); License and Third-party return to
  * Settings → About. A document is drafted from the Conversation `draftFrom`. */
 export type View =
@@ -15,8 +18,16 @@ export type View =
   | { kind: "avatars" }
   | { kind: "components" }
   | { kind: "library"; tab?: LibraryTab }
-  | { kind: "mini-me"; id?: string; from?: string }
-  | { kind: "trait"; id?: string; from?: string };
+  | MiniMeView
+  | { kind: "trait"; id?: string; from?: string; back?: MiniMeView };
+
+export type MiniMeView = {
+  kind: "mini-me";
+  id?: string;
+  from?: string;
+  draft?: MiniMeDefinition;
+  tab?: string;
+};
 
 export type LibraryTab = "mini-mes" | "traits";
 
