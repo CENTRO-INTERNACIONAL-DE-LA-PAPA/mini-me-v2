@@ -10,10 +10,9 @@ import { useState, type FormEvent } from "react";
 
 import { api, errorMessage } from "../../api";
 
-import type { AiSettings, ReplyDebugSettings } from "../../protocol/types";
+import type { AiSettings } from "../../protocol/types";
 
-import { refreshJevDebug, type JevDebug } from "../../hooks/useJevDebug";
-import { refreshReplyDebug } from "../../hooks/useReplyDebug";
+import { refreshShowDebug } from "../../hooks/useShowDebug";
 import { reloadFeatureFlags, useFeatureFlags } from "../../hooks/useFeatureFlags";
 import { refreshMiniMes } from "../../hooks/useMiniMes";
 
@@ -42,8 +41,7 @@ export function DeveloperPage({
         description="Options for developing and testing Mini-Me. This page is listed while Developer mode (Settings → About) is on."
       />
       <ThresholdRow settings={settings} onChanged={onChanged} />
-      <JevDebugRows settings={settings} onChanged={onChanged} />
-      <ReplyDebugRows settings={settings} onChanged={onChanged} />
+      <ShowDebugRow settings={settings} onChanged={onChanged} />
       <DebugDataRow projectId={projectId} />
       <SidecarLogRow />
       <SettingRow
@@ -210,72 +208,21 @@ function ThresholdRow({ settings, onChanged }: { settings: AiSettings; onChanged
   );
 }
 
-/** Switches for the parts of Jev's debug record shown under each message. */
-function JevDebugRows({ settings, onChanged }: { settings: AiSettings; onChanged: () => void }) {
-  async function set(part: keyof JevDebug, checked: boolean) {
-    await (part === "answers" ? api.setShowJevAnswers(checked) : api.setShowJevAsked(checked));
-    const shown = { answers: settings.show_answers, asked: settings.show_asked };
-    refreshJevDebug({ ...shown, [part]: checked });
+function ShowDebugRow({ settings, onChanged }: { settings: AiSettings; onChanged: () => void }) {
+  async function set(checked: boolean) {
+    await api.setShowDebug(checked);
+    refreshShowDebug(checked);
     onChanged();
   }
 
   return (
-    <>
-      <SwitchRow
-        id="show-jev-answers"
-        label="Show Jev's answers"
-        description="Shows Jev's answers under each message."
-        checked={settings.show_answers}
-        onChange={(checked) => set("answers", checked)}
-      />
-      <SwitchRow
-        id="show-jev-asked"
-        label="Show what Jev was asked"
-        description="Shows the questions and options sent to Jev under each message."
-        checked={settings.show_asked}
-        onChange={(checked) => set("asked", checked)}
-      />
-    </>
-  );
-}
-
-/** The switches for the parts of each reply's debug records. */
-function ReplyDebugRows({ settings, onChanged }: { settings: AiSettings; onChanged: () => void }) {
-  async function set(part: keyof ReplyDebugSettings, checked: boolean) {
-    const debug = { ...settings.debug, [part]: checked };
-    await api.setReplyDebug(debug);
-    refreshReplyDebug(debug);
-    onChanged();
-  }
-
-  const row = (part: keyof ReplyDebugSettings, label: string, description: string) => (
     <SwitchRow
-      id={`debug-${part}`}
-      label={label}
-      description={description}
-      checked={settings.debug[part]}
-      onChange={(checked) => set(part, checked)}
+      id="show-debug"
+      label="Show debug"
+      description="Shows what Jev and each AI model did under every message."
+      checked={settings.show_debug}
+      onChange={set}
     />
-  );
-
-  return (
-    <>
-      {row(
-        "reply_input",
-        "Show what the AI read",
-        "Stores what each model call read and shows it under each reply. Off, nothing is kept: it is the whole prompt of every step.",
-      )}
-      {row(
-        "reply_details",
-        "Show model call details",
-        "Shows each model call's provider, model, time and tokens under each reply.",
-      )}
-      {row(
-        "reply_tools",
-        "Show tool calls",
-        "Shows each tool the AI calls, with arguments and result, under each reply.",
-      )}
-    </>
   );
 }
 

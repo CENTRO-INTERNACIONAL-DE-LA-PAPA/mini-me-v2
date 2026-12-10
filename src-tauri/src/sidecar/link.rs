@@ -80,26 +80,11 @@ pub struct RunContext {
     /// The document a comment thread is about, for a run answering a comment in it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub document: Option<RunDocument>,
-    /// Which parts of the reply's debug records the sidecar sends as `run.debug`.
-    #[serde(default)]
-    pub debug: DebugParts,
     /// Whether this run's model invocations report their own start and finish, independent of
-    /// `debug` and of Developer mode. Set for every run; the switch lets capture be turned off
+    /// Developer mode. Set for every run; the switch lets capture be turned off
     /// without another protocol version.
     #[serde(default)]
     pub metrics: bool,
-}
-
-/// Debug parts to collect; all off means no `run.debug`. Details and tool calls are always on,
-/// the input only while Developer mode and its switch are.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
-pub struct DebugParts {
-    /// Each model call's input messages.
-    pub input: bool,
-    /// Each model call's provider, model, time and tokens.
-    pub details: bool,
-    /// Each tool call, with its arguments and result.
-    pub tools: bool,
 }
 
 /// An Asset of the Conversation, as a run's picked file.

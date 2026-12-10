@@ -19,28 +19,29 @@ page SHALL be listed, just before About, only while Developer mode is on.
 #### Scenario: Turned on in Mini-Me
 - **WHEN** the user turns Developer mode on in Mini-Me
 - **THEN** the Developer page appears in Settings, holding "Jev's confidence threshold",
-  "Show Jev's answers", "Show what Jev was asked", "Show what the AI read", "Show model call
-  details", "Show tool calls", "Debug data", "Sidecar log", "Avatars" and "Feature flags", and
-  stays after a restart
+  "Show debug", "Debug data", "Sidecar log", "Avatars" and "Feature flags", and stays after a
+  restart
 
 #### Scenario: Turned off
 - **WHEN** Developer mode is off
 - **THEN** Settings lists General, Models & keys, Accounts and About, with no Developer page
 
-### Requirement: Jev's answers need Developer mode
-Jev's answers and what Jev was asked SHALL be stored as a debug record of every message, whatever
-Developer mode and the Jev switches say. The record SHALL be shown under the message in
-"[DEBUG] Jev" only while Developer mode is on: its answers only while "Show Jev's answers" is on,
-and what Jev was asked only while "Show what Jev was asked" is on.
+### Requirement: Debug records are stored for every message and shown on request
+Every message SHALL store its debug records, whatever Developer mode and "Show debug" say: Jev's
+answers and what Jev was asked, and for a reply each model call (what the AI read, provider,
+model, time and tokens) and each tool call. "Show debug" SHALL be off until the user turns it on.
+"[DEBUG] Jev" and "[DEBUG] AI" SHALL be shown under messages only while both Developer mode and
+"Show debug" are on.
+
+#### Scenario: Shown later
+- **WHEN** messages are sent with "Show debug" off, and the user then turns it on with Developer
+  mode on
+- **THEN** those messages show their "[DEBUG] Jev" and "[DEBUG] AI" records
 
 #### Scenario: Developer mode turned off
-- **WHEN** both Jev switches are on and the user turns Developer mode off
-- **THEN** new messages still store their Jev record, and no message shows "[DEBUG] Jev"
-
-#### Scenario: Only one switch on
-- **WHEN** Developer mode and "Show what Jev was asked" are on, and "Show Jev's
-  answers" is off
-- **THEN** "[DEBUG] Jev" shows what Jev was asked and no answers
+- **WHEN** "Show debug" is on and the user turns Developer mode off
+- **THEN** new messages still store their debug records, and no message shows "[DEBUG] Jev" or
+  "[DEBUG] AI"
 
 ### Requirement: Avatars page in Settings
 The avatar parts page SHALL be opened from Settings → Developer as "Avatars" while Developer
@@ -72,16 +73,3 @@ in the app's log directory; nothing is copied into a Project folder.
 #### Scenario: Opening the log
 - **WHEN** the user clicks Open next to "Sidecar log"
 - **THEN** the sidecar log opens in the system's default app for log files
-
-### Requirement: Reply debug details need Developer mode
-"Show what the AI read", "Show model call details" and "Show tool calls" SHALL each be off until
-the user turns it on. Model call details and tool calls SHALL be stored as a reply's debug records
-for every reply, whatever the switches and Developer mode say. What the AI read SHALL be stored
-only while both its switch and Developer mode are on, since it holds the whole prompt of every
-step. Each part SHALL be shown under the reply in "[DEBUG] AI" only while both Developer mode and
-its own switch are on.
-
-#### Scenario: Developer mode turned off
-- **WHEN** the three reply switches are on and the user turns Developer mode off
-- **THEN** new replies still store their model call details and tool calls, but not what the AI
-  read, and no reply shows "[DEBUG] AI"

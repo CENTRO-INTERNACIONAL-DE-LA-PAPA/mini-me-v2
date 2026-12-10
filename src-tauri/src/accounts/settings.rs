@@ -12,7 +12,7 @@ use crate::app::features::{self, FEATURES, Feature};
 use crate::error::{AppError, AppResult};
 use crate::projects::paths::write_atomic;
 use crate::protocol::{Origin, new_id};
-use crate::sidecar::link::{ApiFormat, CallModel, DebugParts};
+use crate::sidecar::link::{ApiFormat, CallModel};
 
 const FILE_NAME: &str = "settings.json";
 
@@ -28,7 +28,7 @@ pub struct Settings {
     #[serde(default)]
     pub routing: RoutingSettings,
     #[serde(default)]
-    pub debug: DebugSettings,
+    pub show_debug: bool,
     #[serde(default)]
     pub home: HomeSettings,
     /// Shows developer options; while unset it follows the app (on in Mini-Me Canary, off in
@@ -99,38 +99,17 @@ pub struct HomeSettings {
     pub show_mini_mes: bool,
 }
 
-/// Which parts of each reply's debug records the Developer page shows. Model call details and
-/// tool calls are stored for every reply whatever these say; what the AI read is stored only
-/// while its switch and Developer mode are on, because it holds the whole prompt of every step.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Serialize, Deserialize)]
-pub struct DebugSettings {
-    #[serde(default)]
-    pub reply_input: bool,
-    #[serde(default)]
-    pub reply_details: bool,
-    #[serde(default)]
-    pub reply_tools: bool,
-}
-
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct RoutingSettings {
     /// Below this confidence in its choice, Jev's Mini-Me is replaced by the fallback Mini-Me
     /// and its reaction is left out; from 0 to 1.
     pub threshold: f64,
-    /// A developer aid: show Jev's answers under each message.
-    #[serde(default)]
-    pub show_answers: bool,
-    /// A developer aid: show what was sent to Jev under each message.
-    #[serde(default)]
-    pub show_asked: bool,
 }
 
 impl Default for RoutingSettings {
     fn default() -> Self {
         Self {
             threshold: 0.5,
-            show_answers: false,
-            show_asked: false,
         }
     }
 }
@@ -237,7 +216,7 @@ impl Settings {
             recent_projects: HashMap::new(),
             ai: AiSettings::default(),
             routing: RoutingSettings::default(),
-            debug: DebugSettings::default(),
+            show_debug: false,
             home: HomeSettings::default(),
             developer_mode: None,
             quarto_path: None,
@@ -274,16 +253,6 @@ impl Settings {
 
     pub fn developer_mode(&self, is_canary: bool) -> bool {
         self.developer_mode.unwrap_or(is_canary)
-    }
-
-    /// What every reply's debug records hold: details and tool calls always, the prompt only
-    /// while its switch and Developer mode are on.
-    pub fn reply_debug(&self, is_canary: bool) -> DebugParts {
-        DebugParts {
-            input: self.developer_mode(is_canary) && self.debug.reply_input,
-            details: true,
-            tools: true,
-        }
     }
 
     pub fn active_features(&self, is_canary: bool) -> Vec<&'static Feature> {

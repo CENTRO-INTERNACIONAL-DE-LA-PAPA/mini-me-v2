@@ -17,7 +17,7 @@ use crate::accounts::ai2::{Ai2, Ai2Status, AppSecrets};
 use crate::accounts::dataverse::{self, Dataset, DataverseFile, Search, SearchPage};
 use crate::accounts::secrets::{self, KeychainSecrets};
 use crate::accounts::settings::{
-    AiSettings, CodeApproval, Consent, CustomEndpoint, DebugSettings, HomeSettings, Settings,
+    AiSettings, CodeApproval, Consent, CustomEndpoint, HomeSettings, Settings,
 };
 use crate::accounts::telemetry_db;
 use crate::accounts::telemetry_drain;
@@ -186,7 +186,6 @@ impl AppState {
         ));
         runs.set_active_features(active_feature_ids(&settings, is_canary));
         runs.set_code_approval(settings.code_approval);
-        runs.set_debug(settings.reply_debug(is_canary));
         let routing = Routing::new(
             Arc::clone(&library),
             KeychainSecrets::saved().iter().any(|k| k == secrets::TYPESAFE),
@@ -788,13 +787,8 @@ pub async fn set_routing_threshold(state: State<'_, AppState>, threshold: f64) -
 }
 
 #[tauri::command(rename_all = "snake_case")]
-pub async fn set_show_jev_answers(state: State<'_, AppState>, show: bool) -> AppResult<()> {
-    state.update_settings(|settings| settings.routing.show_answers = show)
-}
-
-#[tauri::command(rename_all = "snake_case")]
-pub async fn set_show_jev_asked(state: State<'_, AppState>, show: bool) -> AppResult<()> {
-    state.update_settings(|settings| settings.routing.show_asked = show)
+pub async fn set_show_debug(state: State<'_, AppState>, show: bool) -> AppResult<()> {
+    state.update_settings(|settings| settings.show_debug = show)
 }
 
 /// True once per new app version, never in Mini-Me Canary.
@@ -815,9 +809,7 @@ pub async fn get_developer_mode(state: State<'_, AppState>) -> AppResult<bool> {
 
 #[tauri::command(rename_all = "snake_case")]
 pub async fn set_developer_mode(state: State<'_, AppState>, on: bool) -> AppResult<()> {
-    let settings = state.updated_settings(|settings| settings.developer_mode = Some(on))?;
-    state.runs.set_debug(settings.reply_debug(state.is_canary));
-    Ok(())
+    state.update_settings(|settings| settings.developer_mode = Some(on))
 }
 
 /// What Settings shows about sharing usage data.
@@ -883,14 +875,6 @@ pub async fn set_share_conversation_history(
 ) -> AppResult<UsageSharing> {
     let settings = state.change_consent(|settings| settings.set_share_history(on))?;
     Ok(state.sharing(&settings))
-}
-
-/// Applies to runs started from now on.
-#[tauri::command(rename_all = "snake_case")]
-pub async fn set_reply_debug(state: State<'_, AppState>, debug: DebugSettings) -> AppResult<()> {
-    let settings = state.updated_settings(|settings| settings.debug = debug)?;
-    state.runs.set_debug(settings.reply_debug(state.is_canary));
-    Ok(())
 }
 
 fn active_feature_ids(settings: &Settings, is_canary: bool) -> Vec<String> {
@@ -1038,9 +1022,7 @@ pub struct AiSettingsView {
     providers: Vec<secrets::AccountName>,
     accounts: Vec<secrets::AccountName>,
     threshold: f64,
-    show_answers: bool,
-    show_asked: bool,
-    debug: DebugSettings,
+    show_debug: bool,
 }
 
 #[tauri::command(rename_all = "snake_case")]
@@ -1065,9 +1047,7 @@ pub async fn get_ai_settings(state: State<'_, AppState>) -> AppResult<AiSettings
         providers: secrets::providers(),
         accounts: secrets::key_accounts(),
         threshold: settings.routing.threshold,
-        show_answers: settings.routing.show_answers,
-        show_asked: settings.routing.show_asked,
-        debug: settings.debug,
+        show_debug: settings.show_debug,
     })
 }
 

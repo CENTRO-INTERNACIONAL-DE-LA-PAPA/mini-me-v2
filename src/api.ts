@@ -31,7 +31,6 @@ import type {
   MiniMeDefinition,
   OpenedDocument,
   QuartoStatus,
-  ReplyDebugSettings,
   ThirdParty,
   UsageSharing,
   Overview,
@@ -291,9 +290,7 @@ export const api = {
     invoke<void>("save_api_key", { provider, key }),
   removeApiKey: (provider: KeyAccount) => invoke<void>("remove_api_key", { provider }),
   setRoutingThreshold: (threshold: number) => invoke<void>("set_routing_threshold", { threshold }),
-  setShowJevAnswers: (show: boolean) => invoke<void>("set_show_jev_answers", { show }),
-  setShowJevAsked: (show: boolean) => invoke<void>("set_show_jev_asked", { show }),
-  setReplyDebug: (debug: ReplyDebugSettings) => invoke<void>("set_reply_debug", { debug }),
+  setShowDebug: (show: boolean) => invoke<void>("set_show_debug", { show }),
   /** Deletes every debug record of the Project. */
   clearDebugRecords: (project_id: Uuid) => invoke<void>("clear_debug_records", { project_id }),
   /** Opens the sidecar log in the system's default app for it. */

@@ -11,7 +11,7 @@ from langgraph.types import Command
 
 from mini_me_sidecar.adapters.base import Adapter
 from mini_me_sidecar.context import CallContext, Requests, TraitError
-from mini_me_sidecar.debug import Parts, recording
+from mini_me_sidecar.debug import recording
 from mini_me_sidecar.link import Link, log
 from mini_me_sidecar.workflow import state as saved_state
 from mini_me_sidecar.workflow.decide import decide, write_questions
@@ -42,7 +42,6 @@ class Run:
         self.model = frame.get("model")
         self.input: dict[str, Any] = frame.get("input") or {}
         self.context: dict[str, Any] = frame.get("context") or {}
-        self.debug = Parts.from_context(self.context.get("debug"))
         self.mini_me_name = (frame.get("mini_me") or {}).get("name")
         self.resume: dict[str, Any] | None = frame.get("resume")
         self.cancelled = False
@@ -101,7 +100,7 @@ class Run:
         }
         ctx = self._call(call_id, start, stream)
         try:
-            with recording(self.debug, self.send_debug, step_name, str(definition.get("name"))):
+            with recording(self.send_debug, step_name, str(definition.get("name"))):
                 await adapter.run(ctx, dict(self.input))
         finally:
             self._close(ctx)
@@ -115,7 +114,7 @@ class Run:
         ctx = self._call(call_id, start, stream=False)
         try:
             message = str(self.input.get("text", ""))
-            with recording(self.debug, self.send_debug, name, None):
+            with recording(self.send_debug, name, None):
                 choice = await decide(ctx, step.question, choices, message, earlier)
         finally:
             self._close(ctx)
@@ -129,7 +128,7 @@ class Run:
         ctx = self._call(call_id, start, stream=False)
         try:
             message = str(self.input.get("text", ""))
-            with recording(self.debug, self.send_debug, name, None):
+            with recording(self.send_debug, name, None):
                 return await write_questions(ctx, step.prompt, message, earlier)
         finally:
             self._close(ctx)
@@ -194,7 +193,7 @@ class Run:
         start = {"trait": {"name": "Summary"}, "model": self.model, "context": {"steps": earlier}}
         ctx = self._call(call_id, start, stream=True)
         try:
-            with recording(self.debug, self.send_debug, "Summary", None):
+            with recording(self.send_debug, "Summary", None):
                 await summarize(ctx, str(self.input.get("text", "")), earlier)
         finally:
             self._close(ctx)

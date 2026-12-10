@@ -20,7 +20,7 @@ use crate::library::{Library, StepKind, TraitDef, Workflow};
 use crate::projects::store::Project;
 use crate::protocol::{Author, ErrorInfo, Message, new_id};
 use crate::sidecar::link::{
-    AdapterInfo, CallModel, CoreFrame, DebugParts, RouteMiniMe, RunComponent, RunContext, RunFile,
+    AdapterInfo, CallModel, CoreFrame, RouteMiniMe, RunComponent, RunContext, RunFile,
     RunHandOff, RunMiniMe, RunPlan, RunResume, RunTrait, SidecarFrame,
 };
 use crate::code_runs::CodeRunner;
@@ -227,8 +227,6 @@ pub struct Runs {
     features: Mutex<Vec<String>>,
     code_approval: Mutex<CodeApproval>,
     code_answers: Mutex<HashMap<Uuid, mpsc::Sender<bool>>>,
-    /// What new runs collect for reply debug records.
-    debug: Mutex<DebugParts>,
 }
 
 impl Runs {
@@ -254,12 +252,7 @@ impl Runs {
             features: Mutex::new(Vec::new()),
             code_approval: Mutex::new(CodeApproval::default()),
             code_answers: Mutex::new(HashMap::new()),
-            debug: Mutex::new(DebugParts::default()),
         }
-    }
-
-    pub fn set_debug(&self, parts: DebugParts) {
-        *locked(&self.debug) = parts;
     }
 
     pub fn set_code_approval(&self, approval: CodeApproval) {
@@ -460,7 +453,6 @@ impl Runs {
                 hand_off: spec.hand_off.clone(),
                 mini_mes: RouteMiniMe::all(&self.library.current(), &self.active_flag_ids()),
                 document: comments::run_document(&project, conversation_id).ok().flatten(),
-                debug: *locked(&self.debug),
                 metrics: true,
             },
         };
