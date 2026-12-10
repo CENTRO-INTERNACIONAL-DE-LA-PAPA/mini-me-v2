@@ -12,12 +12,15 @@
 ## Improved
 
 - Saving a Trait or a Mini-Me shows a short "Saved" confirmation under the Save button.
+- Replies from Mini-Mes that run several Steps now show just their summary. Each Step's tables and charts appear when you select that Step, and the Workflow editor no longer has a "Show its results in the reply" switch.
 - Each file in a Project has its own name. Adding a file whose name is taken asks whether to replace it or keep both, and copies get a number, like `data-1.csv`. A missing file shows "(Missing)" wherever it was used; click it to choose a new file.
 - Tables saved to Files get tidy names, like `yield_by_variety.csv`.
 - With a Custom provider, Mini-Me now gives a local server a few minutes to load its model before giving up, so testing the model, naming Conversations, summaries and drafts no longer fail while it loads.
 
 ## Fixed
 
+- Back from a Trait you opened in a Mini-Me returns to that Mini-Me, even after duplicating the Trait, and keeps the Mini-Me's unsaved changes.
+- Copying a message and pasting it into the composer keeps its @ and # references as pills instead of plain text.
 - When other Mini-Mes have replied since a Mini-Me last answered, it now answers your newest message instead of picking up an earlier request.
 - On macOS, AI models running on your local network can now be reached once Mini-Me is allowed Local Network access.
 - Anthropic models with built-in reasoning now have a higher output token limit so longer replies and Python code runs no longer stop early with an empty answer.

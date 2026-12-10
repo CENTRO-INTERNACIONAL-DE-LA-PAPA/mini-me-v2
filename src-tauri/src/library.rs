@@ -77,8 +77,6 @@ pub enum StepKind {
     Trait {
         #[serde(rename = "trait")]
         trait_id: Uuid,
-        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-        show_results: bool,
     },
     Approval {
         prompt: String,
@@ -555,7 +553,7 @@ mod tests {
         library.mini_mes[0].workflow.steps.clear();
         let collect = library.traits.iter().find(|t| t.name == "Collect Data").unwrap().id;
         library.mini_mes[1].workflow.steps[0].kind =
-            StepKind::Trait { trait_id: collect, show_results: false };
+            StepKind::Trait { trait_id: collect };
         let problems = library.problems();
         assert!(problems.iter().any(|p| p.contains("share an ID")));
         assert!(problems.iter().any(|p| p.contains("Title Case")));

@@ -13,7 +13,7 @@ import { EDITOR_BODY, EditorHeader, EditorPage, SaveButton } from "./LibraryPart
 import { MiniMeAvatar } from "../minime/MiniMeAvatar";
 import { MiniMeSurface } from "../minime/MiniMeSurface";
 import { SheetSection } from "../shell/Sheet";
-import type { View } from "../shell/view";
+import type { MiniMeView, View } from "../shell/view";
 import { TraitIconPicker } from "./TraitIconPicker";
 import { useDefinitionDraft } from "./useDefinitionDraft";
 
@@ -34,12 +34,14 @@ const draftOf = (t: TraitSummary): TraitDraft => ({
 export function TraitEditor({
   id,
   from,
+  back,
   savedAt,
   onOpen,
   onBack,
 }: {
   id?: string;
   from?: string;
+  back?: MiniMeView;
   savedAt?: number;
   onOpen: (view: View) => void;
   onBack: () => void;
@@ -60,13 +62,15 @@ export function TraitEditor({
     empty: EMPTY,
     save: api.saveTrait,
     remove: api.deleteTrait,
-    onSaved: (id) => onOpen({ kind: "trait", id, savedAt: Date.now() }),
+    onSaved: (id) => onOpen({ kind: "trait", id, back, savedAt: Date.now() }),
     onRemoved: onBack,
   });
 
+  const backLabel = back ? back.draft?.name || "Mini-Me" : "Traits";
+
   if (!library || !draft) {
     return problems ? (
-      <EditorPage title="Trait" back="Traits" actions={null} problems={problems} onBack={onBack}>
+      <EditorPage title="Trait" back={backLabel} actions={null} problems={problems} onBack={onBack}>
         {null}
       </EditorPage>
     ) : null;
@@ -82,7 +86,7 @@ export function TraitEditor({
 
   const actions = builtIn ? (
     promptBased && (
-      <Button variant="secondary" onClick={() => onOpen({ kind: "trait", from: draft.id })}>
+      <Button variant="secondary" onClick={() => onOpen({ kind: "trait", from: draft.id, back })}>
         Duplicate
       </Button>
     )
@@ -113,7 +117,7 @@ export function TraitEditor({
           )
         }
         subtitle={builtIn ? "Built-in Trait" : saved ? "Your Trait" : "Not saved yet"}
-        back="Traits"
+        back={backLabel}
         actions={actions}
         problems={problems}
         onBack={onBack}
