@@ -49,8 +49,9 @@ KEY_LIKE = re.compile(r"\b(sk-[\w-]+|AIza[\w-]+)")
 
 MAX_LOGGED_CHARS = 600
 
-# Anthropic requires an output limit; this leaves room for long summaries.
-ANTHROPIC_MAX_TOKENS = 4096
+# Anthropic requires an output limit that includes reasoning tokens, leaving room for thinking,
+# code tool calls and long summaries.
+ANTHROPIC_MAX_TOKENS = 16384
 
 # Finish reasons of a provider's safety filter; asking again gets the same verdict.
 REFUSED = {"content_filter", "refusal"}
