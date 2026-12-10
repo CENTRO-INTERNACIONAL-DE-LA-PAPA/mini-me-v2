@@ -28,15 +28,13 @@ const REPOSITORY_URL = "https://github.com/CENTRO-INTERNACIONAL-DE-LA-PAPA/mini-
  */
 const TROUBLE: Record<string, string | undefined> = {
   keychain:
-    "Mini-Me could not use this computer's keychain, so it has nowhere to keep what it needs to register. Nothing is shared until it can.",
-  insecure:
-    "The address Mini-Me was given for CIP is not encrypted, so nothing is sent to it.",
-  unconfigured: "This build of Mini-Me has nowhere to share to, so nothing is sent.",
-  offline: "CIP could not be reached. Mini-Me keeps trying; nothing is sent until it registers.",
-  unwritable:
-    "Mini-Me could not save what it needs to register. Nothing is shared until its settings can be written.",
+    "Mini-Me can't use this computer's keychain, so it can't connect to CIP. Nothing is sent.",
+  insecure: "This build's CIP address isn't secure (https), so nothing is sent.",
+  unconfigured: "This build has no CIP address, so nothing is sent.",
+  offline: "Can't reach CIP right now. Mini-Me keeps trying; nothing is sent until it connects.",
+  unwritable: "Mini-Me can't save its settings, so it can't connect to CIP. Nothing is sent.",
   unanswerable:
-    "CIP answered in a way this version of Mini-Me does not understand. Nothing is shared; a newer version may be needed.",
+    "CIP sent an answer this version doesn't understand. Update Mini-Me; nothing is sent until then.",
 };
 
 export function AboutPage({
@@ -106,11 +104,11 @@ function UsageSharingRows() {
   // drain running in the background, and only the core hears it.
   useEffect(reloadUsageSharing, []);
   const status = sharing.unavailable
-    ? "Sharing is unavailable for this installation. Turning the switch on shares nothing."
+    ? "CIP has stopped sharing from this computer, so nothing is sent, even with the switch on."
     : (TROUBLE[sharing.trouble ?? "none"] ??
       (sharing.identity
-        ? "Shared anonymously, under an identity of its own that is not your account."
-        : "Waiting to register with CIP; nothing is sent until it has."));
+        ? "Connected to CIP. Shared anonymously, never linked to your account."
+        : "Connecting to CIP. Nothing is sent until then."));
 
   return (
     <>
@@ -119,10 +117,10 @@ function UsageSharingRows() {
         label="Share conversation history"
         description={
           <>
-            Conversations you create while this is on send CIP their title and the text of
-            their messages, for as long as they exist; Conversations created while it is off
-            never do. How long replies take, how many tokens they use and which errors happen
-            are always shared, without any text.
+            Send CIP the title and messages of conversations you start while this is on, to help
+            improve Mini-Me. Turning it off doesn't affect conversations that already exist.
+            Mini-Me always shares how replies perform (time, tokens, errors), never what you
+            wrote.
           </>
         }
         checked={sharing.share_conversation_history}
@@ -130,7 +128,7 @@ function UsageSharingRows() {
           showUsageSharing(await api.setShareConversationHistory(checked))
         }
       />
-      <SettingRow label="Sharing" description={status}>
+      <SettingRow label="Sharing status" description={status}>
         <span />
       </SettingRow>
     </>
