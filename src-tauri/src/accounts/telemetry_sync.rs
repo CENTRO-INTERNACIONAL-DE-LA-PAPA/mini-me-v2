@@ -486,9 +486,7 @@ mod tests {
 
     #[test]
     fn a_token_is_hashed_the_way_the_service_looks_it_up() {
-        // The SHA-256 of the token as it travels in the Authorization header, base64url without
-        // padding -- the service looks an installation up by exactly this, so the two have to
-        // agree (services/telemetry/src/tokens.ts).
+        // The service looks an installation up by exactly this hash, so the two have to agree.
         assert_eq!(token_hash("token"), "PEaenWxYddN6Q_NT1PiOYfz4EsZu7jRXRlpAsNpBU-A");
     }
 }
