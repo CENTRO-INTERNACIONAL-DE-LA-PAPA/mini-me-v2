@@ -454,22 +454,6 @@ Steps) or "unclear" (a written-answer approval whose questions the AI model writ
 - **THEN** the second condition answers "both", *Model* runs first and saves the model bundle,
   and *Predict* runs next using that saved model on `test.csv`
 
-### Requirement: The data Mini-Mes show their analyses in the reply
-In the Exploratory Data Analysis Mini-Me's Workflow, the *Profile Data*, *Describe Variables*,
-*Find Correlations*, *Detect Outliers*, *Find Clusters* and *Plot* Steps; in the Diagnostic
-Analytics Mini-Me's Workflow, the *Compare Groups*, *Find Drivers*, *Check Confounders*,
-*Analyze Trends* and *Plot* Steps; and in the Predictive Analytics Mini-Me's Workflow, the
-*Model*, *Predict* and *Plot* Steps, SHALL have `show_results` set.
-
-#### Scenario: An exploration's charts under the summary
-- **WHEN** an Exploratory Data Analysis run ends
-- **THEN** the reply shows the summary, then the tables and charts of the Steps that ran
-
-#### Scenario: Predictive Analytics code and outputs under the summary
-- **WHEN** a Predictive Analytics run ends
-- **THEN** the reply shows the summary, then the code runs, outputs and any chart of the Steps
-  that ran
-
 ### Requirement: A feature flag can hide a library entry
 A built-in Mini-Me or Trait definition MAY name a feature flag by its ID. While that flag is
 off, the entry is not in the `@` list, not in the Library view, and not offered to Jev, to
