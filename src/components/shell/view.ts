@@ -15,8 +15,8 @@ export type View =
   | { kind: "avatars" }
   | { kind: "components" }
   | { kind: "library"; tab?: LibraryTab }
-  | { kind: "mini-me"; id?: string; from?: string }
-  | { kind: "trait"; id?: string; from?: string };
+  | { kind: "mini-me"; id?: string; from?: string; savedAt?: number }
+  | { kind: "trait"; id?: string; from?: string; savedAt?: number };
 
 export type LibraryTab = "mini-mes" | "traits";
 

@@ -27,6 +27,7 @@ import {
   List,
   OriginBadge,
   Row,
+  SaveButton,
   TraitIcon,
 } from "./LibraryParts";
 import { MainSheet } from "../shell/Sheet";
@@ -59,11 +60,13 @@ const EMPTY: MiniMeDefinition = {
 export function MiniMeEditor({
   id,
   from,
+  savedAt,
   onOpen,
   onBack,
 }: {
   id?: string;
   from?: string;
+  savedAt?: number;
   onOpen: (view: View) => void;
   onBack: () => void;
 }) {
@@ -78,7 +81,7 @@ export function MiniMeEditor({
     remove: api.deleteMiniMe,
     onSaved: (id) => {
       refreshMiniMes();
-      onOpen({ kind: "mini-me", id });
+      onOpen({ kind: "mini-me", id, savedAt: Date.now() });
     },
     onRemoved: () => {
       refreshMiniMes();
@@ -153,9 +156,12 @@ export function MiniMeEditor({
                     Delete
                   </ConfirmButton>
                 )}
-                <Button disabled={readOnly} onClick={save}>
-                  Save
-                </Button>
+                <SaveButton
+                  saved="Saved Mini-Me"
+                  savedAt={savedAt}
+                  disabled={readOnly}
+                  onSave={save}
+                />
               </>
             )
           }

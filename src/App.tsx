@@ -289,6 +289,7 @@ function Main({
           key={`${view.id ?? ""}-${view.from ?? ""}`}
           id={view.id}
           from={view.from}
+          savedAt={view.savedAt}
           onOpen={onNavigate}
           onBack={() => onNavigate({ kind: "library", tab: "mini-mes" })}
         />
@@ -299,6 +300,7 @@ function Main({
           key={`${view.id ?? ""}-${view.from ?? ""}`}
           id={view.id}
           from={view.from}
+          savedAt={view.savedAt}
           onOpen={onNavigate}
           onBack={() => onNavigate({ kind: "library", tab: "traits" })}
         />,
