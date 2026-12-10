@@ -75,7 +75,7 @@ class Chat:
 
 
 def asking(link: Any, chat: Chat) -> Any:
-    ctx = CallContext(link, Requests(link), CALL_ID, {"context": {"metrics": True}}, "run-1")
+    ctx = CallContext(link, Requests(link), CALL_ID, {}, "run-1")
     return asyncio.run(structured_arguments(chat, Answer, [], ctx=ctx, model=MODEL))
 
 

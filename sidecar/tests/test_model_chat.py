@@ -48,7 +48,7 @@ class ReadFile:
 
 def talking(link: Any, chat: Rounds) -> None:
     """Runs `chat`'s prepared rounds as one Trait call reporting its invocations."""
-    ctx = CallContext(link, Requests(link), CALL_ID, {"context": {"metrics": True}}, "run-1")
+    ctx = CallContext(link, Requests(link), CALL_ID, {}, "run-1")
     asyncio.run(model_chat.converse(ctx, chat, [], MODEL, {"read_file": ReadFile()}, Secret("k")))
 
 

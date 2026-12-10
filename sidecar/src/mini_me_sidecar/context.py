@@ -147,8 +147,6 @@ class CallContext:
         self.mini_me_name: str | None = context.get("mini_me_name")
         # The run's earlier Trait Steps, `{ step_id, name, output }`, in finishing order.
         self.steps: list[dict[str, Any]] = context.get("steps") or []
-        # Whether this run's model invocations report their own start and finish as metrics.
-        self.metrics: bool = bool(context.get("metrics"))
         self.run_id = run_id
         self.cancelled = asyncio.Event()
         self.ended = False
@@ -177,21 +175,18 @@ class CallContext:
                 self._link.send({"type": "run.delta", "run_id": self.run_id, "text": text})
 
     def model_call_started(self, model: Model) -> tuple[str, float]:
-        """Always returns an invocation id and start time, so the caller can time and finish
-        the call unconditionally; only sends a frame when this run's metrics sharing is on."""
         invocation_id = str(uuid.uuid7())
         began = time.monotonic()
-        if self.metrics:
-            self._link.send(
-                {
-                    "type": "model_call.started",
-                    "run_id": self.run_id,
-                    "id": invocation_id,
-                    "call_id": self.call_id,
-                    "provider": model.provider,
-                    "model": model.model,
-                }
-            )
+        self._link.send(
+            {
+                "type": "model_call.started",
+                "run_id": self.run_id,
+                "id": invocation_id,
+                "call_id": self.call_id,
+                "provider": model.provider,
+                "model": model.model,
+            }
+        )
         return invocation_id, began
 
     def model_call_finished(
@@ -205,8 +200,6 @@ class CallContext:
         tokens_out: int | None = None,
         ttft_ms: int | None = None,
     ) -> None:
-        if not self.metrics:
-            return
         self._link.send(
             {
                 "type": "model_call.finished",

@@ -80,11 +80,6 @@ pub struct RunContext {
     /// The document a comment thread is about, for a run answering a comment in it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub document: Option<RunDocument>,
-    /// Whether this run's model invocations report their own start and finish, independent of
-    /// Developer mode. Set for every run; the switch lets capture be turned off
-    /// without another protocol version.
-    #[serde(default)]
-    pub metrics: bool,
 }
 
 /// An Asset of the Conversation, as a run's picked file.

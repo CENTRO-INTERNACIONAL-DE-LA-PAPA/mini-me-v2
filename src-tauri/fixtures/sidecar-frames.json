@@ -89,8 +89,7 @@
         "component": { "component_id": "0199d0a0-0000-7000-8000-000000000701" },
         "tools": ["show_table", "save_file"],
         "hand_off": { "mini_me_id": "0199d0a0-0000-7000-8000-000000000702" },
-        "mini_mes": [],
-        "metrics": true
+        "mini_mes": []
       },
       "resume": {
         "state": "eyJmb3JtYXQiOjF9",

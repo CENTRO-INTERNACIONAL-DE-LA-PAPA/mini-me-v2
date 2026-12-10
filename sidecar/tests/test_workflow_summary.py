@@ -33,7 +33,7 @@ class Keys:
 def test_a_workflow_summary_is_one_invocation_of_the_replys_call(link, monkeypatch) -> None:
     monkeypatch.setattr(summary, "chat_model", lambda model, key: Chat())
     ctx = CallContext(
-        link, Keys(), CALL_ID, {"model": MODEL, "context": {"metrics": True}}, "run-1"
+        link, Keys(), CALL_ID, {"model": MODEL}, "run-1"
     )
 
     asyncio.run(summary.summarize(ctx, "What did the Steps find?", []))
