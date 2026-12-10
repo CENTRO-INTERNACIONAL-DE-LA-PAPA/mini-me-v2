@@ -1,4 +1,4 @@
-# API Contract — `services/telemetry/` v1
+# API Contract — usage-data ingestion service v1
 
 Base path `/v1`. Every endpoint below is JSON in, JSON out, over HTTPS. Every authenticated
 endpoint resolves the caller's identity solely from `Authorization: Bearer <token>` — no request

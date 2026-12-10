@@ -35,7 +35,7 @@ up.
   follow-up step). Conversation deletion always queues a remote delete, regardless of either
   toggle's current state, so data synced during an earlier "on" period can still be deleted
   later — and survives both an app restart and the deletion of the Project it came from.
-- A new ingestion service (`services/telemetry/`, a Neon Function in front of a dedicated Neon
+- A new ingestion service (a Neon Function, kept in its own repository, in front of a dedicated Neon
   Postgres project) receives synced data over HTTPS. Each installation enrolls automatically and
   transparently for a bearer token it generates itself (a new `telemetry_installation_id`,
   independent of the app's existing `installation_id`), stored in the OS keychain alongside AI
@@ -127,6 +127,6 @@ up.
 - UI: one new Settings toggle and a minimal sync-status row, modeled on the existing Developer
   Mode row in `AboutPage.tsx`; the Developer page's Jev and reply-debug switches become
   display-only.
-- New service: `services/telemetry/` — a self-contained Node/TypeScript Neon Function (Hono,
+- New service, in its own repository: a self-contained Node/TypeScript Neon Function (Hono,
   `pg`, Zod, hand-written SQL migrations), its own `package.json` and tests, deployed
-  independently of the desktop app's release cycle. Full schema and API contract in `design/`.
+  independently of the desktop app's release cycle. The API contract the app relies on is in `design/`.

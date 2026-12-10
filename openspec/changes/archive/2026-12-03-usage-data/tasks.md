@@ -316,7 +316,7 @@ unless told it is allowed on that machine; each task names what to ask the user 
   discarded, none is sent, and no sweep of that database happened or could have. It goes red if
   eligibility is judged by a stamp existing rather than by its generation
 - [x] 5.7 Tell the server what the user consented to. Nothing calls `POST /v1/consent`, and
-  `installations.share_metrics`/`share_history` default to false (`design/remote-schema.sql:62`),
+  `installations.share_metrics`/`share_history` default to false (the service's `0001_init.sql`),
   so a freshly enrolled identity has every metric dropped as `consent_metrics_off` and every
   title nulled however the local toggles are set — the two tiers are enforced correctly on both
   sides and still never agree. Send the current state at enrollment and on every toggle, through
@@ -471,65 +471,14 @@ unless told it is allowed on that machine; each task names what to ask the user 
   **In-app verification is left to the user**: `npm run tauri dev` needs a GUI session and was
   not run here
 
-## 7. Remote service scaffolding and schema (`services/telemetry/`)
+## 7. Remote service scaffolding and schema
 
-- [x] 7.1 Scaffold the Neon Function project (Hono, `pg`, Zod, its own `package.json`/tests)
-  against the `mini-me-telemetry` Neon project (`blue-band-19101509`, `us-east-2`).
-  **Done, verified 2026-12-04**: `services/telemetry/` as its own npm package (`neon.ts` declaring
-  the `telemetry` function, `src/index.ts` Hono entry with a module-scope `pg` pool, `src/env.ts`
-  Zod-validated `DATABASE_URL`); Node 24 runs the TypeScript sources directly, no build step.
-  `cd services/telemetry && npm install && npx tsc --noEmit` — clean. Root suite kept separate:
-  `vite.config.ts` now scopes vitest to `src/**/*.test.ts`; root `npx tsc --noEmit` and `npm test`
-  — 9 files, 23 tests pass, unchanged. New `telemetry` job in `.github/workflows/ci.yml`.
-- [x] 7.2 Apply `design/remote-schema.sql` as `migrations/0001_init.sql` via the hand-written
-  migration runner — the exact statements have already been executed successfully against the
-  disposable `schema-validation-test` branch (`br-lucky-resonance-bef9nwrf`); apply against a
-  fresh test branch for this task's own verification, never the project's default branch, until
-  review clears. **Done, verified 2026-12-04**: `src/migrate.ts` (session advisory lock, one
-  transaction per migration, `schema_migrations` probed with `to_regclass` since `0001_init`
-  creates it) plus the `npm run migrate` CLI. `cd services/telemetry && npm test` — 1 test passes
-  (`applies 0001_init to a fresh database and never reapplies it`), against a real Postgres 17
-  started by `@testcontainers/postgresql`; `npm run migrate` also run twice by hand against a
-  throwaway Docker Postgres (`Applied 0001_init.` then `No pending migrations.`, 8 tables
-  present). **Not applied to any Neon branch** — that needs the user's explicit go-ahead.
+Done in the service's own repository, where its tasks and verification are recorded.
 
 ## 8. Enrollment, rotation, consent (requirements: same as §6, plus "The server enforces the
    consent split…")
 
-- [x] 8.1 Implement `POST /v1/enroll` per `design/api-contract.md`: idempotent same-credential
-  retry, refuse a different credential for an active identity, and include `reason` (`"self"` or
-  `"admin"`, from `installations.revoked_reason`) in every `409`/`revoked` response; verify both
-  conflict cases, plus that a revoked identity cannot be re-enrolled under its old id and that the
-  reported `reason` matches how it was actually revoked **Done, verified 2026-12-04**:
-  `services/telemetry/src/routes/identity.ts`; `cd services/telemetry && npm test` — 9 tests pass
-  against a Dockerised Postgres 17, including
-  `re-enrolling repeats the first credential or is refused, and never replaces it` and
-  `a revoked identity cannot be re-enrolled under its old id, and the refusal says how it was
-  revoked`; `npx tsc --noEmit` clean
-- [x] 8.2 Implement `POST /v1/rotate` with the previous-token grace window (the paired
-  `previous_token_hash`/`previous_token_expires_at` update was already validated directly against
-  Postgres); verify a client that doesn't know whether its last rotate landed can authenticate
-  with either token during the window and converges on the new one **Done, verified 2026-12-04**:
-  `cd services/telemetry && npm test` —
-  `either token authenticates during the rotation grace window, and only the new one after it`
-  passes, as do the two credential-collision guards it needed
-  (`a hash held as one installation's superseded token resolves to the installation holding it
-  now`, `rotating into a credential another installation holds is refused, not a server error`)
-- [x] 8.3 Implement `POST /v1/consent` with `expected_rev` compare-and-swap (already validated
-  directly: an update only applies when `expected_rev` matches, incrementing exactly once);
-  verify a stale update is refused and returns the current state **Done, verified 2026-12-04**:
-  `cd services/telemetry && npm test` —
-  `a stale consent revision is refused and answered with the state that stands` passes
-- [x] 8.4 Implement `POST /v1/revoke`, setting `revoked_at`/`revoked_reason = 'self'` (idempotent;
-  does not overwrite an existing `'admin'` reason); document the administrative revocation path
-  (the same `revoked_at` column, set directly by an access-controlled database action with
-  `revoked_reason = 'admin'` — not a new endpoint) in the service's own operational notes; verify
-  every authenticated endpoint's `401`/`409` "revoked" response reports whichever `reason` is
-  actually stored **Done, verified 2026-12-04**: endpoint in
-  `services/telemetry/src/routes/identity.ts`, administrative path in
-  `services/telemetry/README.md`; `cd services/telemetry && npm test` —
-  `self-revocation is idempotent and never replaces an administrative revocation` and
-  `an authenticated call from a revoked installation reports the reason that is stored` pass
+Done in the service's own repository, where its tasks and verification are recorded.
 
 ## 9. Ingestion, concurrency, deletion/retention (requirements: "Idempotent, commit-acknowledged
    ingestion, tracked by operation id", "Concurrent operations on the same conversation are
@@ -537,74 +486,8 @@ unless told it is allowed on that machine; each task names what to ask the user 
    retained, then purged, with races prevented", "The server enforces both consent tiers
    independently…", "Rate limits and quotas…", "No credential or sensitive content in logs")
 
-- [x] 9.1 Implement `POST /v1/ingest` per `design/api-contract.md`: bearer-only identity
-  resolution, `.strict()` Zod schemas keyed by `operation_id`; collect every distinct
-  `conversation_id` the batch touches, sort them into one deterministic order, and take an
-  advisory-xact-lock for each in that order before any read/write (the lock call itself was
-  already validated directly against Postgres) — this ordering is what actually prevents a
-  deadlock between two concurrent batches sharing conversations in different orders, not merely
-  "ordering within one batch"; apply writes in dependency order, `conversations` before `messages`
-  before `response_metrics`/`model_calls`; server-side consent enforcement, symmetric across both
-  tiers (drop `title`/`content` when `share_history` is off, drop entire
-  `response_metrics`/`model_calls` entries when `share_metrics` is off — report both as `skipped`,
-  not errors); one transaction per batch, idempotent upserts, `sync_rev`-guarded conversation
-  updates, acknowledgement by `operation_id` only after commit; verify idempotency (resend yields
-  one row), the `sync_rev` ordering guard, that a disallowed field/entry is dropped-and-skipped
-  without failing the rest of the batch, that two concurrent requests touching the same
-  conversation (one upsert, one delete) cannot interleave past each other, and that two concurrent
-  batches sharing two conversations in opposite orders do not deadlock **Done, verified 2026-12-05**:
-  new `services/telemetry/src/ingest.ts` (the `.strict()` schemas, the sorted
-  `pg_advisory_xact_lock` per conversation taken before any read, dependency-ordered upserts,
-  symmetric consent enforcement, one transaction, acknowledgement built only after `COMMIT`) and
-  `src/routes/ingest.ts`; `src/installations.ts` now also reads `channel`, which the request
-  never carries and every analytical row needs. `cd services/telemetry && npm test` — 17 tests
-  pass (3 files); `npx tsc --noEmit` clean. Each new test was shown to fail against a broken
-  implementation before being kept: dropping the sort in `lockOrder` turns the deadlock test red
-  (`expected [ 500, 200 ] to deeply equal [ 200, 200 ]` — a real Postgres deadlock), and removing
-  the lock call turns both the serialization test (`expected true to be false`) and the deadlock
-  test red. Note for the drainer (§9.5): a byte-identical resend acknowledges every operation,
-  but the `conversations` entry comes back `skipped: stale_sync_rev`, since its `sync_rev` is no
-  longer *greater* than what is stored — dequeued exactly like an applied one
-- [x] 9.2 Implement delete handling as a **soft** delete inside the ingest transaction: insert the
-  tombstone (idempotent) and, only if not already deleted, set `deleted_at`/`purge_after` —
-  **never** issue `DELETE FROM conversations` here (that statement belongs only to §9.3); verify
-  that immediately afterward the conversation and its dependents are still physically present
-  (`count = 1` each, as already shown live in design.md's Validation) while an ordinary
-  `deleted_at IS NULL`-filtered query finds none of them, and that duplicate delete requests never
-  extend `purge_after` **Done, verified 2026-12-05**: `softDelete` in
-  `services/telemetry/src/ingest.ts` inserts the tombstone `ON CONFLICT DO NOTHING` and sets
-  `deleted_at`/`purge_after` only `WHERE deleted_at IS NULL`; no `DELETE FROM conversations`
-  anywhere in the ingest path. Covered by `tests/ingest.test.ts`'s "a deleted conversation keeps
-  its data physically…": all four counts stay at 1 while the ordinary `deleted_at IS NULL` query
-  sees none of them, and a repeated delete leaves `purge_after` identical. Replacing the soft
-  delete with a hard one turns that test red (`expected { conversations: +0 … } to deeply equal
-  { conversations: 1 … }`)
-- [x] 9.3 Implement the hourly purge trigger (its `DELETE FROM conversations WHERE deleted_at IS
-  NOT NULL AND purge_after <= now()` is the **only** place a hard delete happens during normal
-  operation — cascading dependent-row removal via `ON DELETE CASCADE` was already validated
-  directly for this exact statement shape) and the administrative immediate-erasure path (an
-  access-controlled operation, not a public endpoint); verify a past-retention conversation is
-  fully purged, cascading correctly, leaving only its tombstone, and that a late upsert attempt
-  against it is rejected both right after the soft-delete and after this purge has run **Done, verified
-  2026-12-05**: `purgeExpired` in `services/telemetry/src/retention.ts`, invoked hourly by the new
-  `maintenance` function (`src/maintenance.ts`) through the `0 * * * *` schedule trigger declared
-  in `neon.ts` — a function of its own rather than a path on the service, so `/v1` stays exactly
-  the contract's surface. Immediate erasure stays a manual, access-controlled operation and is now
-  written out in `README.md` beside the administrative-revocation note, tombstone-first so an
-  in-flight batch cannot store the conversation again. Verified by the same test: the purge
-  removes the conversation and all three dependent tables, leaves the tombstone, and the late
-  upsert is `skipped: tombstoned` both before and after it. Declaring the trigger is repository
-  configuration only — applying it to the Neon project needs the user's go-ahead
-- [x] 9.4 Implement the Postgres-backed rate limiter (per-installation, per-IP, and the global
-  aggregate counter keyed by the all-zeros sentinel installation id) and its hourly expiry sweep;
-  verify an over-limit request is refused without partial effect **Done, verified 2026-12-05**: `services/telemetry/src/rate-limit.ts` — fixed windows in
-  `rate_limit_counters`, one statement bumping every scope at once (the caller's installation, a
-  version-8 UUID derived from its source address, and the all-zeros aggregate sentinel), a daily
-  per-installation quota alongside the per-minute one, `Retry-After` on the refusal, and
-  `sweepRateLimitCounters` run by the hourly `maintenance` function. Applied to `/v1/enroll` and
-  `/v1/ingest`; `/v1/ingest` also refuses a body over 1 MiB with `413` before reading it and caps
-  each array at 500 entries. `tests/ingest.test.ts`'s "a request over its rate limit is refused…"
-  shows the `429` leaving the database exactly as it was
+The service's tasks (9.1–9.4, 9.6) are recorded in its own repository.
+
 - [x] 9.5 Implement the Rust-side drainer: batch by entity type from both `sync_outbox` and
   `pending_deletes`, resolve local content applying the generation-comparison eligibility check
   (§5.5), send, remove local rows only for `operation_id`s present in `applied` or `skipped`; on a
@@ -639,15 +522,6 @@ unless told it is allowed on that machine; each task names what to ask the user 
   the user's explicit look before release**. `time` is a new direct dependency (already in
   `Cargo.lock` transitively, so no new crate enters the build), for the RFC 3339 timestamps the
   service takes
-- [x] 9.6 Verify logging never includes a bearer token, full request bodies, or raw database
-  error detail, across a success, a validation failure, and a rate-limit rejection **Done,
-  verified 2026-12-05**: one request log line per response in `src/app.ts` (method, path, status,
-  installation id — never the token, the body or a field of it), and `onError` now reports the
-  error class plus the SQLSTATE from the existing `src/pg-errors.ts`, never the driver's message
-  or detail. `tests/ingest.test.ts`'s "no log line carries a token, a request body, or a database
-  error's own detail" captures `console.log`/`console.error` across a success, a `422`, a `422`
-  from a foreign-key violation and a `429`, asserts each was logged, and asserts no line contains
-  the bearer token, the conversation title or the message content
 
 ## 10. End-to-end verification
 
@@ -748,28 +622,9 @@ retention, the contract's wording). One task at a time; the user runs every buil
 
 - [x] 11.1 Revise this change's artifacts for the new model: `design.md` §6 and "Neon quota",
   the `usage-data` spec delta, a `developer-mode` spec delta, `design/api-contract.md`,
-  `design/local-schema.sql` (16→17), `design/remote-schema.sql` (`0002`), `proposal.md`, this
+  `design/local-schema.sql` (16→17), the service's `0002` migration, `proposal.md`, this
   section **Done 2026-12-07** through `/openspec-update-change`
-- [x] 11.2 Service, per-conversation sharing: migration `0002_share_content.sql`
-  (`conversations.share_content`; drop `installations.share_metrics`/`share_history`/
-  `consent_rev`); `conversationEntry` gains `share_content`; `upsertConversation` writes it once
-  (`ON CONFLICT` leaves it) and stores `title` only where it is true; after the conversations are
-  upserted, read the flag of every conversation the batch touches (as `tombstones` does) and let
-  `upsertMessage` store `content` only where it is true; remove `currentConsent`, the
-  `consent_metrics_off` reason, `POST /v1/consent` and `installations.ts`'s consent fields;
-  `channel` comes from the authenticated installation. Tests: drop the consent ones; add one that
-  a message carrying `content` for a conversation stored with `share_content = false` is stored
-  with `content` NULL (safety). Verify: `cd services/telemetry && npm run typecheck && npm test`
-  **Done, verified 2026-12-07**: `npm run typecheck` clean; `npm test` (Windows, Docker) — 3 files,
-  24 tests pass, including `text sent for a conversation that does not share it is dropped, and
-  the decision never flips`
-- [x] 11.3 Service, quota: `RETENTION_DAYS` in `env.ts` (positive integer, default 30, validated
-  at start) feeding `RETENTION_WINDOW`; the maintenance trigger daily (`0 3 * * *`); README's
-  "Environment" and "Functions". Verify: `npm run typecheck && npm test`; the service refuses to
-  start with `RETENTION_DAYS=abc` **Done, verified 2026-12-07**: `retentionDays()` is read apart from the
-  URLs so `retention.ts` loads where no database is configured (the tests); loading it with
-  `RETENTION_DAYS=abc` throws `Invalid environment`, with `7` gives `7 days`, unset `30 days`.
-  `npm run typecheck` clean; `npm test` (Windows, Docker) — 24 tests pass
+- The service's tasks (11.2, 11.3) are recorded in its own repository.
 - [x] 11.4 Client, queue and schema: migration 16→17 in `projects/db.rs` from
   `design/local-schema.sql` (`conversations.share_content`; `sync_outbox` rebuilt without the
   stamps, rows carried over), `SCHEMA_VERSION = 17`; `conversations::insert` writes
@@ -808,7 +663,7 @@ retention, the contract's wording). One task at a time; the user runs every buil
 - [x] 11.8 Finish: CHANGELOG line, archive the change (syncing the `usage-data`,
   `trait-execution` and `developer-mode` deltas), pull request into `dev` — asking first **Done 2026-12-08**: CHANGELOG line written; archived with `openspec archive`,
   syncing the three deltas (25 added, 2 added, 2 modified); pull request opened from
-  `feat/usage-data-sharing-consent` into `dev` with the evidence in `evidence/`
+  `feat/usage-data-sharing-consent` into `dev` with the evidence in its description
 - [x] 11.9 End-to-end, against the local service and PostgreSQL, replacing §10.7/10.7b: with the
   switch off create conversation A and send a message → remote `share_content = false`, `title`
   and `content` NULL, `response_metrics` present; with the switch on create conversation B →

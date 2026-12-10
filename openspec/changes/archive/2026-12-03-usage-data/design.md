@@ -1,7 +1,7 @@
 # Design
 
-The complete DDL and API contract are in `design/local-schema.sql`, `design/remote-schema.sql`,
-and `design/api-contract.md`, alongside this file. Both SQL files have been **executed**, not
+The complete DDL and API contract are in `design/local-schema.sql`, the service's migrations (in
+the service's own repository), and `design/api-contract.md`. Both schemas have been **executed**, not
 only described — the local one against an in-process SQLite database (Node's built-in
 `node:sqlite`), the remote one against a disposable Neon branch (`schema-validation-test`,
 `br-lucky-resonance-bef9nwrf`, forked off the real `mini-me-telemetry` project so it starts from
@@ -429,7 +429,7 @@ afterwards reads the conversation's own `share_content` instead.
 
 ## Schema
 
-`design/local-schema.sql` and `design/remote-schema.sql` are the complete, exact, **executed** DDL
+`design/local-schema.sql` and the service's migrations are the complete, exact, **executed** DDL
 — every column, type, nullability, primary key, composite ownership/consistency foreign key,
 `CHECK` constraint, and index, with the comments in place explaining each. The four analytical
 tables from the issue's original design (`conversations`, `messages`, `response_metrics`,
@@ -448,7 +448,7 @@ is deliberately not a public endpoint.
 Unchanged in approach from the prior draft (Postgres-backed fixed-window counters, not Redis or
 an in-process per-isolate counter), with a global aggregate counter added (a fixed sentinel
 `installation_id` of all zeros represents "every installation," per `rate_limit_counters`'
-comment in `remote-schema.sql`) and a scheduled daily expiry sweep (§ "Neon quota"). Restated
+comment in the service's `0001_init.sql`) and a scheduled daily expiry sweep (§ "Neon quota"). Restated
 plainly: anonymous
 tokens and the absence of a signed-binary check do not, by themselves, prove a request comes from
 a genuine Mini-Me Desktop build — they prove continuity of a credential already issued. Device
@@ -534,7 +534,7 @@ by the backfill** — confirming the backfill is purely local numbering, not a c
 
 **PostgreSQL** (a disposable Neon branch, `schema-validation-test` /
 `br-lucky-resonance-bef9nwrf`, forked off the real `mini-me-telemetry` project — `main` was never
-touched): applied the complete `remote-schema.sql` (one correction made and re-validated during
+touched): applied the complete `0001_init.sql` (one correction made and re-validated during
 the first pass: a self-referential composite foreign key must target a `UNIQUE` constraint
 declared inline in the same `CREATE TABLE` statement, not a separate trailing
 `CREATE UNIQUE INDEX` — Postgres rejected the latter form outright). Demonstrated, each as a
@@ -588,7 +588,7 @@ deleted whenever asked.
 
 Carried over, unchanged in substance, from the prior draft: two sources of pending-delete state
 (`sync_outbox` and `pending_deletes`); `sync_rev` as a second ordering concept alongside
-`last_seq`; a shared `Arc<Mutex<Consent>>` as new cross-cutting state; `services/telemetry/` as a
+`last_seq`; a shared `Arc<Mutex<Consent>>` as new cross-cutting state; the ingestion service as a
 new, independently-deployed component; one sharing switch whose effect is per conversation,
 which a user has to be told plainly; a retention window before hard delete.
 Added by this revision: `conversation_identities` is a small but permanent-growth local table,
@@ -608,7 +608,7 @@ carrying its rows over), plus the new `telemetry.sqlite`, plus the `Settings` fi
 admin- and self-revocation flags) — all plain JSON additions, no migration machinery needed;
 fields from the earlier revision left in a `settings.json` are ignored. Protocol:
 additive, **23→24** — `ModelCallStarted`/`ModelCallFinished`, `RunContext.metrics`. Remote:
-`0001_init.sql` (`design/remote-schema.sql`, executed and verified above against a disposable
+`0001_init.sql` (in the service's repository, executed and verified above against a disposable
 branch, including the added `installations.revoked_reason` column), tracked by
 `schema_migrations`, no ORM; then `0002_share_content.sql` (`conversations.share_content`;
 `installations` loses `share_metrics`/`share_history`/`consent_rev`).
