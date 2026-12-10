@@ -67,10 +67,13 @@ class FindPapers(Adapter):
         widget = result.get("widget") or {}
         papers = widget.get("results") or []
         narrative = _summary(str(widget.get("response_text") or ""))
+        count = len(papers)
+        shown = _short_query(query)
+        prefix = f'Searched Ai2 Paper Finder for "{shown}"' if shown else "Searched Ai2 Paper Finder"
+        ctx.logic("action", f"{prefix} ({count:,} {'paper' if count == 1 else 'papers'} found)")
         if not papers:
             ctx.write(papers_reply([]))
             return
-        count = len(papers)
         ctx.write(narrative or f"Found {count} paper{'' if count == 1 else 's'}.")
         preview = papers_data(papers)
         await component_or_text(
@@ -99,6 +102,7 @@ class Theorize(Adapter):
         ctx.progress("Starting the Theorizer (this can take 20 minutes or more)…")
 
         # Naming the skill keeps the request from going to a narrower skill with the same input.
+        query = str(input.get("text", "")).strip()
         envelope = {
             "kind": THEORIZER_SKILL,
             "data": {"theory_query": str(input.get("text", ""))},
@@ -113,7 +117,7 @@ class Theorize(Adapter):
 
         finished = await _poll_theorizer(ctx, client, task)
         if finished is not None:
-            await _finish_theorizer(ctx, finished)
+            await _finish_theorizer(ctx, finished, query)
 
 
 async def _poll_theorizer(
@@ -152,7 +156,7 @@ async def _poll_theorizer(
     return task
 
 
-async def _finish_theorizer(ctx: CallContext, task: dict[str, Any]) -> None:
+async def _finish_theorizer(ctx: CallContext, task: dict[str, Any], query: str = "") -> None:
     state = (task.get("status") or {}).get("state")
     if state != "completed":
         detail = _status_text(task)
@@ -163,6 +167,13 @@ async def _finish_theorizer(ctx: CallContext, task: dict[str, Any]) -> None:
     artifacts = task.get("artifacts") or []
     store, texts = theory_store(artifacts)
     data = theories_data(store)
+    theory_count = len(data["theories"]) if data else 0
+    cited_count = len(data["references"]) if data else 0
+    shown = _short_query(query)
+    prefix = f'Queried Ai2 Theorizer for "{shown}"' if shown else "Queried Ai2 Theorizer"
+    t_word = "theory" if theory_count == 1 else "theories"
+    p_word = "paper" if cited_count == 1 else "papers"
+    ctx.logic("action", f"{prefix} ({theory_count:,} {t_word}, {cited_count:,} {p_word} cited)")
     if data is None:
         ctx.write(_without_theories(texts))
     else:
@@ -174,6 +185,13 @@ async def _finish_theorizer(ctx: CallContext, task: dict[str, Any]) -> None:
             text,
             "asta",
         )
+
+
+def _short_query(query: str, limit: int = 200) -> str:
+    collapsed = " ".join(query.split())
+    if len(collapsed) <= limit:
+        return collapsed
+    return collapsed[: limit - 1].rstrip() + "…"
 
 
 async def _token(ctx: CallContext) -> str:

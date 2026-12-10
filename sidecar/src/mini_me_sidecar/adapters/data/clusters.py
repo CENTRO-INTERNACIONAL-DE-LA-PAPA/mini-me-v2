@@ -35,6 +35,11 @@ class Clusters:
     # The share of the variation, in percent, that `pc1` and `pc2` explain.
     explained: tuple[float, float]
     notes: list[str] = field(default_factory=list)
+    method_fallback: bool = False
+    silhouette: float | None = None
+    k_range: tuple[int, int] | None = None
+    incomplete_rows: int = 0
+    noise_rows: int = 0
 
 
 def cluster(
@@ -47,19 +52,27 @@ def cluster(
         )
     scaled = StandardScaler().fit_transform(complete)
     notes: list[str] = []
+    method_fallback = False
+    silhouette: float | None = None
+    k_range: tuple[int, int] | None = None
+    noise_rows = 0
     if method == "hdbscan" and len(complete) > MAX_HDBSCAN_ROWS:
         notes.append(
             f"HDBSCAN is used on up to {MAX_HDBSCAN_ROWS:,} rows and {len(complete):,} have "
             "every column, so I used k-means."
         )
         method = "kmeans"
+        method_fallback = True
     if method == "hdbscan":
         labels = HDBSCAN(copy=True).fit_predict(scaled)
-        noise = int((labels == -1).sum())
-        if noise:
-            notes.append(f"HDBSCAN left {noise:,} rows in no cluster.")
+        noise_rows = int((labels == -1).sum())
+        if noise_rows:
+            notes.append(f"HDBSCAN left {noise_rows:,} rows in no cluster.")
     else:
-        k = clusters or _best_k(scaled, notes)
+        if clusters is None:
+            k, silhouette, k_range = _best_k(scaled, notes)
+        else:
+            k = clusters
         labels = KMeans(n_clusters=k, random_state=0, n_init=10).fit_predict(scaled)
     components = PCA(n_components=2, random_state=0).fit(scaled)
     points = components.transform(scaled)
@@ -78,10 +91,17 @@ def cluster(
         clustered=int(table["cluster"].notna().sum()),
         explained=(explained[0], explained[1]),
         notes=notes,
+        method_fallback=method_fallback,
+        silhouette=silhouette,
+        k_range=k_range,
+        incomplete_rows=len(frame) - len(complete),
+        noise_rows=noise_rows,
     )
 
 
-def _best_k(scaled: np.ndarray, notes: list[str]) -> int:
+def _best_k(
+    scaled: np.ndarray, notes: list[str]
+) -> tuple[int, float | None, tuple[int, int] | None]:
     scores = {}
     for k in TRIED:
         if k >= len(scaled):
@@ -92,13 +112,15 @@ def _best_k(scaled: np.ndarray, notes: list[str]) -> int:
         sample = min(SILHOUETTE_ROWS, len(scaled))
         scores[k] = silhouette_score(scaled, labels, sample_size=sample, random_state=0)
     if not scores:
-        return 2
+        return 2, None, None
     best = max(scores, key=lambda k: scores[k])
+    low, high = min(scores), max(scores)
+    score = float(scores[best])
     notes.append(
-        f"I tried {min(scores)} to {max(scores)} clusters and kept {best}, which separates the "
-        f"rows best (silhouette score {scores[best]:.2f}, from -1 to 1)."
+        f"I tried {low} to {high} clusters and kept {best}, which separates the "
+        f"rows best (silhouette score {score:.2f}, from -1 to 1)."
     )
-    return best
+    return best, score, (low, high)
 
 
 def _summary(table: pd.DataFrame, columns: list[str]) -> pd.DataFrame:

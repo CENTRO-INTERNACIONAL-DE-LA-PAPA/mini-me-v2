@@ -4,6 +4,7 @@ the size limit."""
 
 import json
 import math
+import re
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -27,8 +28,15 @@ from mini_me_sidecar.adapters.data.charts import (
     scale_columns,
 )
 from mini_me_sidecar.adapters.data.preview import json_value
-from mini_me_sidecar.adapters.data.templates import ChartChoice, choice_text
-from mini_me_sidecar.adapters.data.tables import column_type
+from mini_me_sidecar.adapters.data.tables import column_type, plural
+from mini_me_sidecar.adapters.data.templates import (
+    TEMPLATES,
+    ChartChoice,
+    choice_text,
+    uses_aggregate,
+)
+
+_NAMES_MEAN = re.compile(r"\b(mean|average|avg)\b", re.IGNORECASE)
 
 # Under the core's 2 MiB limit, leaving room for the title and the JSON the core wraps around it.
 MAX_BYTES = 2_000_000
@@ -54,6 +62,9 @@ class ChartResult:
     notes: list[str] = field(default_factory=list)
     ignored: list[tuple[str, str]] = field(default_factory=list)
     fits: bool = True
+    dropped_rows: int = 0
+    sampled: tuple[int, int] | None = None
+    dropped_log_scales: list[str] = field(default_factory=list)
 
 
 def build_chart(frame: pd.DataFrame, chart: ChartDescription) -> ChartResult:
@@ -64,6 +75,7 @@ def build_chart(frame: pd.DataFrame, chart: ChartDescription) -> ChartResult:
         rows, dropped = _dataset_rows(frame, dataset, _used_columns(chart, dataset.name))
         frames[dataset.name] = rows
         if dropped:
+            result.dropped_rows = max(result.dropped_rows, dropped)
             _note(result, _missing_note(dropped))
     frames = {name: _as_categories(rows, chart.categories) for name, rows in frames.items()}
     chart = _drop_log_scales(chart, frames, result)
@@ -244,6 +256,7 @@ def _drop_log_scales(
             for dataset, column in scale_columns(chart, scale.scale)
             if pd.api.types.is_numeric_dtype(frames[dataset][column])
         ):
+            result.dropped_log_scales.append(scale.scale)
             result.ignored.append((f"Log scale for {scale.scale}", "it has values at or below 0"))
             continue
         kept.append(scale)
@@ -306,6 +319,7 @@ def _fit(result: ChartResult, chart: ChartDescription, frames: dict[str, pd.Data
     for name in sampled:
         sample = datasets[name].get("sample")
         if sample:
+            result.sampled = (int(sample["shown"]), int(sample["total"]))
             _note(result, f"a sample of {sample['shown']:,} of {sample['total']:,} points is shown")
             for mark in chart.marks:
                 if mark.dataset == name and mark.mark in STATISTICAL_MARKS:
@@ -330,3 +344,64 @@ def chart_text(data: dict[str, Any], choice: ChartChoice) -> str:
             held += f", a sample of {dataset['sample']['total']:,}"
         lines.append(f'Data "{name}": {held}.')
     return "\n".join(lines)
+
+
+def chart_assumptions(
+    choice: ChartChoice,
+    result: ChartResult,
+    text: str = "",
+    *,
+    include_aggregate: bool = True,
+    include_missing: bool = True,
+) -> list[tuple[str, str]]:
+    """Deterministic assumptions and correction drafts for a built chart."""
+    assumptions: list[tuple[str, str]] = []
+    template = TEMPLATES.get(choice.template)
+    if (
+        include_aggregate
+        and template is not None
+        and uses_aggregate(template)
+        and (
+            choice.aggregate is None
+            or (choice.aggregate == "mean" and not _NAMES_MEAN.search(text))
+        )
+    ):
+        target = choice.value or choice.y
+        if target:
+            assumptions.append(
+                (
+                    f"Used the mean of {target} (no aggregate named)",
+                    f"Use median instead of mean for {target}.",
+                )
+            )
+        else:
+            assumptions.append(
+                (
+                    "Used the mean to aggregate values (no aggregate named)",
+                    "Use median instead of mean to aggregate values.",
+                )
+            )
+    if include_missing and result.dropped_rows:
+        assumptions.append(
+            (
+                f"Left out {plural(result.dropped_rows, 'row')} with missing values",
+                "Fill or clean missing values before plotting.",
+            )
+        )
+    if result.sampled is not None:
+        shown, total = result.sampled
+        assumptions.append(
+            (
+                f"Sampled {shown:,} of {total:,} points so the chart fits the 2 MiB limit",
+                f'Filter or aggregate the table before plotting "{choice.title}" so all points '
+                "fit.",
+            )
+        )
+    for scale in result.dropped_log_scales:
+        assumptions.append(
+            (
+                f"Used a linear {scale} scale instead of log (the column has values at or below 0)",
+                f"Filter out values at or below 0 before using a log {scale} scale.",
+            )
+        )
+    return assumptions

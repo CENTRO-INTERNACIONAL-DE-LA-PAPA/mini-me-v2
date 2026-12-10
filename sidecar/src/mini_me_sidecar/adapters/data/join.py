@@ -1,12 +1,15 @@
 """Join Data: joins two tables on key columns and counts the keys without a match."""
 
-from dataclasses import dataclass
+import re
+from dataclasses import dataclass, field
 
 import pandas as pd
 
 from mini_me_sidecar.adapters.data.catalogue import JoinPlan
-from mini_me_sidecar.adapters.data.tables import as_text
+from mini_me_sidecar.adapters.data.tables import as_text, listed
 from mini_me_sidecar.context import TraitError
+
+_NAMES_LEFT = re.compile(r"\bleft\b", re.IGNORECASE)
 
 
 @dataclass
@@ -17,6 +20,7 @@ class JoinStats:
     # Distinct keys of each table that the other table lacks.
     left_unmatched: int
     right_unmatched: int
+    coerced_keys: list[str] = field(default_factory=list)
 
 
 def shared_key(left: pd.DataFrame, right: pd.DataFrame) -> JoinPlan | None:
@@ -39,9 +43,11 @@ def join(
         raise TraitError("join_keys", f"The tables have no key column {names}.")
     left, right = left.copy(), right.copy()
     # Keys read as numbers from one file and as text from another would never match.
+    coerced: list[str] = []
     for a, b in zip(plan.left_on, plan.right_on):
         if left[a].dtype != right[b].dtype:
             left[a], right[b] = as_text(left[a]), as_text(right[b])
+            coerced.append(a if a == b else f"{a} and {b}")
     left_keys = set(map(tuple, left[plan.left_on].dropna().itertuples(False)))
     right_keys = set(map(tuple, right[plan.right_on].dropna().itertuples(False)))
     result = left.merge(
@@ -57,5 +63,39 @@ def join(
         rows=len(result),
         left_unmatched=len(left_keys - right_keys),
         right_unmatched=len(right_keys - left_keys),
+        coerced_keys=coerced,
     )
     return result, stats
+
+
+def join_assumptions(
+    plan: JoinPlan, stats: JoinStats, text: str = "", *, used_shared_key: bool = False
+) -> list[tuple[str, str]]:
+    """Deterministic assumptions and correction drafts for a join."""
+    assumptions: list[tuple[str, str]] = []
+    if used_shared_key and plan.left_on:
+        key = plan.left_on[0]
+        assumptions.append(
+            (
+                f"Matched on the only shared column {key} (no AI model configured)",
+                f"Join on different columns instead of {key}: ",
+            )
+        )
+    if plan.how == "left" and (used_shared_key or not _NAMES_LEFT.search(text)):
+        assumptions.append(
+            (
+                "Used a left join (no join type named)",
+                "Use an inner join instead of a left join.",
+            )
+        )
+    if stats.coerced_keys:
+        noun = "key column" if len(stats.coerced_keys) == 1 else "key columns"
+        keys = listed(stats.coerced_keys)
+        assumptions.append(
+            (
+                f"Converted {noun} {keys} to text so mismatched types could match",
+                f"Clean the type of {stats.coerced_keys[0]} before joining instead of converting "
+                "it to text.",
+            )
+        )
+    return assumptions

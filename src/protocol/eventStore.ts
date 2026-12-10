@@ -2,6 +2,7 @@ import type {
   Author,
   ErrorInfo,
   KnownEvent,
+  LogicEntry,
   Message,
   Progress,
   ProtocolEvent,
@@ -16,6 +17,7 @@ export interface Reaction {
 export interface MessageView extends Message {
   /** When the message was created: its `message.created` event's `ts`, in milliseconds. */
   created_at: number;
+  logic: LogicEntry[];
   reactions: Reaction[];
   /** The latest progress of a streaming reply; null once it has ended. */
   progress: Progress | null;
@@ -67,6 +69,7 @@ export function applyEvent(state: ConversationState, event: ProtocolEvent): Conv
           {
             ...known.payload.message,
             created_at: known.ts,
+            logic: [],
             reactions: [],
             progress: null,
           },
@@ -183,6 +186,16 @@ export function applyEvent(state: ConversationState, event: ProtocolEvent): Conv
         messages: updateMessage(state, message_id, (m) => ({
           ...m,
           components: [...m.components, component],
+        })),
+      };
+    }
+    case "logic.added": {
+      const { message_id, entry } = known.payload;
+      return {
+        ...next,
+        messages: updateMessage(state, message_id, (m) => ({
+          ...m,
+          logic: [...m.logic, entry],
         })),
       };
     }

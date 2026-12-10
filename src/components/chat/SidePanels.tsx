@@ -1,13 +1,14 @@
 import { ListRow } from "../shell/ListRow";
 import { Empty, EmptyDescription } from "@/components/ui/empty";
 import { cn } from "@/lib/utils";
-import { useState } from "react";
+import { useMemo, useState } from "react";
 import type { MessageView } from "../../protocol/eventStore";
 import type { Outline, OutlineEntry } from "./outline";
 import { Markdown } from "./Markdown";
 import { MiniMeAvatar } from "../minime/MiniMeAvatar";
 import { ToolSheet, ToolSheetGroup } from "../shell/Sheet";
 import { useMiniMes } from "../../hooks/useMiniMes";
+import { ReplyLogicContext } from "../interactive/logic";
 import {
   StepComponents,
   StepMark,
@@ -111,6 +112,10 @@ const REPLY_STATE: Record<string, string> = {
 export function StepsPanel({ message, onClose }: { message: MessageView; onClose: () => void }) {
   const miniMes = useMiniMes();
   const miniMe = miniMes.find((m) => m.id === message.author.id);
+  const replyLogic = useMemo(
+    () => ({ logic: message.logic, miniMe, miniMeName: miniMe?.name ?? "Mini-Me" }),
+    [message.logic, miniMe],
+  );
   const answers = approvalAnswers(message.steps, message.components);
   const asked = approvalComponents(message.steps, message.components);
   const { byStep } = componentPlaces(message.steps, message.components, message.status);
@@ -129,6 +134,7 @@ export function StepsPanel({ message, onClose }: { message: MessageView; onClose
       }
       onClose={onClose}
     >
+      <ReplyLogicContext.Provider value={replyLogic}>
       <ol aria-label="Workflow steps">
         {message.steps.map((step, index) => {
           const state = stepState(step, message.status);
@@ -183,6 +189,7 @@ export function StepsPanel({ message, onClose }: { message: MessageView; onClose
           );
         })}
       </ol>
+      </ReplyLogicContext.Provider>
     </ToolSheet>
   );
 }

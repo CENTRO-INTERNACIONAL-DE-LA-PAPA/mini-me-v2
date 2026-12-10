@@ -22,6 +22,9 @@ class Comparison:
     table: pd.DataFrame
     reference: str
     left_out: list[str] = field(default_factory=list)
+    reference_defaulted: bool = False
+    reference_count: int = 0
+    missing_rows: int = 0
 
 
 def compare(frame: pd.DataFrame, value: str, groups: str, reference: str | None) -> Comparison:
@@ -39,15 +42,23 @@ def compare(frame: pd.DataFrame, value: str, groups: str, reference: str | None)
         raise TraitError(
             "too_few_groups", f"`{groups}` needs at least two groups with two values or more."
         )
-    reference = reference if reference in kept.index else str(kept.idxmax())
+    defaulted = reference is None or reference not in kept.index
+    chosen = str(kept.idxmax()) if defaulted else str(reference)
     values = {g: rows[value][labels == g].to_numpy(dtype=float) for g in kept.index}
-    base = values[reference]
-    found = [_row(reference, base, None)]
+    base = values[chosen]
+    found = [_row(chosen, base, None)]
     found += sorted(
-        (_row(g, values[g], base) for g in kept.index if g != reference),
+        (_row(g, values[g], base) for g in kept.index if g != chosen),
         key=lambda r: -abs(r["Difference"]),
     )
-    return Comparison(pd.DataFrame(found, columns=COLUMNS), reference, left_out)
+    return Comparison(
+        pd.DataFrame(found, columns=COLUMNS),
+        chosen,
+        left_out,
+        reference_defaulted=defaulted,
+        reference_count=int(kept[chosen]),
+        missing_rows=len(frame) - len(rows),
+    )
 
 
 def _row(group: str, values: np.ndarray, base: np.ndarray | None) -> dict[str, object]:
