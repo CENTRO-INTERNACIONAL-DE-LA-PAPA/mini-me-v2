@@ -7,7 +7,6 @@ use std::time::Duration;
 
 use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
-use serde::Deserialize;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use uuid::Uuid;
@@ -98,7 +97,8 @@ impl Service for Http {
 }
 
 /// Who revoked an identity, which decides whether the app may ever enroll again on its own.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum RevokedBy {
     /// The app's own earlier "stop sharing": it already knows, and nothing here is a surprise.
     Itself,
@@ -128,34 +128,6 @@ pub enum SyncError {
     Unrecorded,
     /// An answer this version does not understand.
     Unexpected,
-}
-
-/// What the app does after a failed call.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum NextStep {
-    /// Leave everything queued and try again on the next drain.
-    Wait,
-    /// Register a fresh identity and sync new data under it.
-    EnrollAfresh,
-    /// Share nothing until the user does something about it.
-    Stop,
-}
-
-/// Only a credential that can never be presented again earns a fresh identity. A revocation
-/// never does: the app still holds its credential, the service simply refuses it, and minting a
-/// new identity in answer would undo exactly what the revocation was for. An administrative
-/// revocation the app remembers stops even the lost-credential path, so turning a consent toggle
-/// off and back on cannot quietly route around it.
-pub fn next_step(error: &SyncError, admin_revoked: bool) -> NextStep {
-    match error {
-        _ if admin_revoked => NextStep::Stop,
-        SyncError::CredentialLost | SyncError::AlreadyEnrolled => NextStep::EnrollAfresh,
-        SyncError::Keychain | SyncError::Unreachable | SyncError::Unrecorded => NextStep::Wait,
-        SyncError::NotConfigured
-        | SyncError::Insecure
-        | SyncError::Revoked(_)
-        | SyncError::Unexpected => NextStep::Stop,
-    }
 }
 
 /// Whether the credential in the keychain can prove `active`.
@@ -216,7 +188,7 @@ pub fn ensure_identity(
     let Err(error) = enroll(service, installation_id, channel) else {
         return Ok(Attempt { installation_id, confirmed: Ok(()) });
     };
-    if next_step(&error, admin_revoked) != NextStep::EnrollAfresh {
+    if !matches!(error, SyncError::CredentialLost | SyncError::AlreadyEnrolled) {
         return Ok(Attempt { installation_id, confirmed: Err(error) });
     }
     let installation_id = fresh_start(record_pending)?;
@@ -251,7 +223,7 @@ pub fn held_credential() -> Result<String, SyncError> {
 /// Registers `installation_id`, reusing the credential already stored when there is one -- that
 /// retry is what makes a lost answer harmless -- and generating and storing one first when there
 /// is not, so the credential exists locally before anything is told about it.
-pub fn enroll(
+fn enroll(
     service: &dyn Service,
     installation_id: Uuid,
     channel: &str,
@@ -265,38 +237,43 @@ pub fn enroll(
     let answer = service.post("/v1/enroll", None, &body)?;
     match answer.status {
         200 | 201 => Ok(()),
-        409 => Err(refusal(serde_json::from_value(answer.body).ok())),
+        409 => Err(refusal(&answer.body)),
         429 => Err(SyncError::Unreachable),
         _ => Err(SyncError::Unexpected),
     }
 }
 
-/// How the service names a refusal it can explain.
-#[derive(Deserialize)]
-struct Refusal {
-    error: String,
-    reason: Option<String>,
+fn refusal(body: &Value) -> SyncError {
+    if let Some(by) = revoked_by(body) {
+        return SyncError::Revoked(by);
+    }
+    match body["error"].as_str() {
+        Some("already_enrolled") => SyncError::AlreadyEnrolled,
+        _ => SyncError::Unexpected,
+    }
 }
 
-fn refusal(body: Option<Refusal>) -> SyncError {
-    match body {
-        Some(refusal) if refusal.error == "revoked" => match refusal.reason.as_deref() {
-            Some("admin") => SyncError::Revoked(RevokedBy::Administrator),
-            _ => SyncError::Revoked(RevokedBy::Itself),
-        },
-        Some(refusal) if refusal.error == "already_enrolled" => SyncError::AlreadyEnrolled,
-        _ => SyncError::Unexpected,
+/// Who revoked the identity, when a refusal says the identity is what was refused.
+pub fn revoked_by(body: &Value) -> Option<RevokedBy> {
+    if body["error"].as_str() != Some("revoked") {
+        return None;
+    }
+    match body["reason"].as_str() {
+        Some("admin") => Some(RevokedBy::Administrator),
+        _ => Some(RevokedBy::Itself),
     }
 }
 
 /// The credential in the keychain, or a fresh one stored there first.
 fn credential() -> Result<String, SyncError> {
-    if let Some(held) = KeychainSecrets::find_telemetry_token().map_err(|_| SyncError::Keychain)? {
-        return Ok(held.expose().to_string());
+    match held_credential() {
+        Err(SyncError::CredentialLost) => {
+            let token = new_token().map_err(|_| SyncError::Keychain)?;
+            KeychainSecrets::save_telemetry_token(&token).map_err(|_| SyncError::Keychain)?;
+            Ok(token)
+        }
+        held => held,
     }
-    let token = new_token().map_err(|_| SyncError::Keychain)?;
-    KeychainSecrets::save_telemetry_token(&token).map_err(|_| SyncError::Keychain)?;
-    Ok(token)
 }
 
 fn forget_credential() -> AppResult<()> {
@@ -417,34 +394,6 @@ mod tests {
         }
     }
 
-    #[test]
-    fn only_a_credential_that_can_never_be_proven_again_earns_a_fresh_identity() {
-        let lost = SyncError::CredentialLost;
-        assert_eq!(next_step(&lost, false), NextStep::EnrollAfresh);
-        assert_eq!(
-            next_step(&SyncError::Revoked(RevokedBy::Itself), false),
-            NextStep::Stop,
-            "the app still holds the credential the service refused"
-        );
-        assert_eq!(next_step(&SyncError::Revoked(RevokedBy::Administrator), false), NextStep::Stop);
-        assert_eq!(next_step(&SyncError::Unreachable, false), NextStep::Wait);
-        assert_eq!(
-            next_step(&SyncError::Keychain, false),
-            NextStep::Wait,
-            "not being able to ask the keychain is not the credential being gone"
-        );
-
-        // Remembered administrative revocation: nothing enrolls, not even the one case that
-        // otherwise would, so turning a toggle off and back on cannot work around it.
-        assert_eq!(next_step(&lost, true), NextStep::Stop);
-        assert_eq!(next_step(&SyncError::AlreadyEnrolled, true), NextStep::Stop);
-        let refused = ensure_identity(&Unreached, None, "dev", true, &unrecordable).err();
-        assert!(
-            matches!(refused, Some(SyncError::Revoked(RevokedBy::Administrator))),
-            "{refused:?}"
-        );
-    }
-
     /// Stands in for a `Settings` save that fails, which must stop the registration before it
     /// mints anything.
     fn unrecordable(_: Uuid) -> Result<(), SyncError> {
@@ -457,7 +406,6 @@ mod tests {
         // identity has to be recorded before a credential is minted and offered for it.
         let attempt = ensure_identity(&Unreached, None, "dev", false, &unrecordable);
         assert!(matches!(attempt, Err(SyncError::Unrecorded)), "{:?}", attempt.err());
-        assert_eq!(next_step(&SyncError::Unrecorded, false), NextStep::Wait);
     }
 
     #[test]
@@ -473,15 +421,12 @@ mod tests {
 
     #[test]
     fn the_service_reports_who_revoked_an_identity() {
-        let admin = serde_json::from_str::<Refusal>(r#"{"error":"revoked","reason":"admin"}"#);
-        assert!(matches!(
-            refusal(admin.ok()),
-            SyncError::Revoked(RevokedBy::Administrator)
-        ));
-        let own = serde_json::from_str::<Refusal>(r#"{"error":"revoked","reason":"self"}"#);
-        assert!(matches!(refusal(own.ok()), SyncError::Revoked(RevokedBy::Itself)));
-        let taken = serde_json::from_str::<Refusal>(r#"{"error":"already_enrolled"}"#);
-        assert!(matches!(refusal(taken.ok()), SyncError::AlreadyEnrolled));
+        let admin = json!({ "error": "revoked", "reason": "admin" });
+        assert!(matches!(refusal(&admin), SyncError::Revoked(RevokedBy::Administrator)));
+        let own = json!({ "error": "revoked", "reason": "self" });
+        assert!(matches!(refusal(&own), SyncError::Revoked(RevokedBy::Itself)));
+        let taken = json!({ "error": "already_enrolled" });
+        assert!(matches!(refusal(&taken), SyncError::AlreadyEnrolled));
     }
 
     #[test]

@@ -8,6 +8,7 @@ use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 use crate::accounts::secrets::is_provider;
+use crate::accounts::telemetry_sync::RevokedBy;
 use crate::app::features::{self, FEATURES, Feature};
 use crate::error::{AppError, AppResult};
 use crate::projects::paths::write_atomic;
@@ -57,15 +58,10 @@ pub struct Settings {
     /// The telemetry identity usage data is shared under; none until the app has enrolled.
     #[serde(default)]
     pub telemetry_installation_id: Option<Uuid>,
-    /// The service revoked this installation administratively. While it stands, nothing ever
-    /// enrolls a fresh identity.
+    /// While set, nothing enrolls a fresh identity on its own. An administrative revocation stands
+    /// for good; the app's own is cleared by turning the history switch off and on again.
     #[serde(default)]
-    pub telemetry_admin_revoked: bool,
-    /// The service reported this installation's identity as revoked by the app itself. While it
-    /// stands, nothing enrolls a fresh identity on its own: turning the history switch off and on
-    /// again is the explicit action that clears it.
-    #[serde(default)]
-    pub telemetry_self_revoked: bool,
+    pub telemetry_revoked: Option<RevokedBy>,
     /// An identity minted for an enrollment whose answer never arrived. Registering it again is
     /// idempotent for the credential still in the keychain, so it is kept and retried rather than
     /// replaced -- a second identity would strand whatever the first request did reach.
@@ -226,8 +222,7 @@ impl Settings {
             code_approval: CodeApproval::Ask,
             share_conversation_history: false,
             telemetry_installation_id: None,
-            telemetry_admin_revoked: false,
-            telemetry_self_revoked: false,
+            telemetry_revoked: None,
             telemetry_enrolling: None,
         };
         settings.save(config_dir)?;
@@ -278,8 +273,8 @@ impl Settings {
     /// The off-to-on transition is the explicit action that lets sharing resume after the app's
     /// own revocation.
     pub fn set_share_history(&mut self, on: bool) {
-        if on && !self.share_conversation_history {
-            self.telemetry_self_revoked = false;
+        if on && !self.share_conversation_history && !self.admin_revoked() {
+            self.telemetry_revoked = None;
         }
         self.share_conversation_history = on;
     }
@@ -297,7 +292,11 @@ impl Settings {
     pub fn forget_identity(&mut self) {
         self.telemetry_installation_id = None;
         self.telemetry_enrolling = None;
-        self.telemetry_self_revoked = true;
+        self.telemetry_revoked = Some(RevokedBy::Itself);
+    }
+
+    pub fn admin_revoked(&self) -> bool {
+        self.telemetry_revoked == Some(RevokedBy::Administrator)
     }
 
     pub fn consent(&self) -> Consent {
@@ -352,7 +351,6 @@ mod tests {
             "no Conversation shares its text, and nothing has enrolled, in a file written before \
              the switch existed"
         );
-        assert!(!settings.telemetry_admin_revoked);
 
         let without_custom = r#"{ "installation_id": "0199d0a0-0000-7000-8000-0000000000e1",
                                   "user_id": "0199d0a0-0000-7000-8000-0000000000e2",

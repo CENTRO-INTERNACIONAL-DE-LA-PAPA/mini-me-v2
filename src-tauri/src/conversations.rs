@@ -6,6 +6,8 @@ pub mod history;
 pub mod outbox;
 pub mod usage;
 
+pub const INTERRUPTED: &str = "interrupted";
+
 use rusqlite::{Connection, OptionalExtension, params};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
@@ -293,14 +295,7 @@ pub fn send_message(
         text_components: input.text_components,
         ..Message::new(author, input.content, MessageStatus::Complete, None)
     };
-    let consent = state.consent();
-    let queued = [(Entity::Conversation, conversation_id), (Entity::Message, message.id)];
-    state.persist_all(
-        conversation_id,
-        vec![EventKind::MessageCreated { message: message.clone() }],
-        |tx| outbox::queue(tx, &consent, conversation_id, &queued),
-    )?;
-    Ok(message)
+    create_message(&mut state, conversation_id, message)
 }
 
 /// Stores `kind` as an event of the reply `message_id`, which must still be streaming.
@@ -752,7 +747,8 @@ pub fn answer_approval(
             output: output.clone(),
         },
     ];
-    if answer.resumes() {
+    let ends_the_reply = !answer.resumes();
+    if !ends_the_reply {
         kinds.push(EventKind::MessageResumed { message_id });
     } else {
         let content = match &paused.output {
@@ -764,7 +760,6 @@ pub fn answer_approval(
         };
         kinds.push(EventKind::MessageCompleted { message_id, content });
     }
-    let ends_the_reply = !answer.resumes();
     let consent = state.consent();
     state.persist_all(conversation, kinds, |tx| {
         tx.execute("DELETE FROM paused_runs WHERE message_id = ?1", params![message_id.to_string()])?;
@@ -800,16 +795,11 @@ pub fn message_files(message: &Message) -> Vec<RunFile> {
 }
 
 /// A reply the app writes itself, complete from the start.
-pub fn system_reply(
-    project: &Project,
+fn create_message(
+    state: &mut ProjectState,
     conversation_id: Uuid,
-    reply_to: Uuid,
-    id: &str,
-    content: &str,
+    message: Message,
 ) -> AppResult<Message> {
-    let author = Author { kind: AuthorKind::System, id: id.to_string() };
-    let message = Message::new(author, content.to_string(), MessageStatus::Complete, Some(reply_to));
-    let mut state = project.lock();
     let consent = state.consent();
     let queued = [(Entity::Conversation, conversation_id), (Entity::Message, message.id)];
     state.persist_all(
@@ -820,6 +810,19 @@ pub fn system_reply(
     Ok(message)
 }
 
+pub fn system_reply(
+    project: &Project,
+    conversation_id: Uuid,
+    reply_to: Uuid,
+    id: &str,
+    content: &str,
+) -> AppResult<Message> {
+    let author = Author { kind: AuthorKind::System, id: id.to_string() };
+    let message = Message::new(author, content.to_string(), MessageStatus::Complete, Some(reply_to));
+    let mut state = project.lock();
+    create_message(&mut state, conversation_id, message)
+}
+
 /// Marks replies left streaming by a previous session as failed with code `interrupted`.
 pub fn recover_interrupted(project: &Project) -> AppResult<()> {
     let mut state = project.lock();
@@ -827,7 +830,7 @@ pub fn recover_interrupted(project: &Project) -> AppResult<()> {
         fail_locked(
             &mut state,
             message_id,
-            "interrupted",
+            INTERRUPTED,
             "Mini-Me closed before this reply finished.",
         )?;
     }

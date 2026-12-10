@@ -4,7 +4,8 @@ import asyncio
 import re
 import sys
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -95,6 +96,44 @@ async def stream(
     return streamed
 
 
+@dataclass
+class _Outcome:
+    usage: dict[str, Any] = field(default_factory=dict)
+    first_token_at: float | None = None
+    cancelled: bool = False
+
+
+@contextmanager
+def _reported(ctx: CallContext, model: Model) -> Iterator[_Outcome]:
+    """Reports the block as one model invocation of `ctx`'s call, finished on every exit path."""
+    invocation_id, began = ctx.model_call_started(model)
+    outcome = _Outcome()
+    try:
+        yield outcome
+    except asyncio.CancelledError:
+        ctx.model_call_finished(invocation_id, began, status="cancelled")
+        raise
+    except Exception as error:
+        code = provider_error(error, model).code
+        ctx.model_call_finished(invocation_id, began, status="failed", error_code=code)
+        raise
+    if outcome.cancelled:
+        ctx.model_call_finished(invocation_id, began, status="cancelled")
+        return
+    ctx.model_call_finished(
+        invocation_id,
+        began,
+        status="success",
+        tokens_in=outcome.usage.get("input_tokens"),
+        tokens_out=outcome.usage.get("output_tokens"),
+        ttft_ms=(
+            round((outcome.first_token_at - began) * 1000)
+            if outcome.first_token_at is not None
+            else None
+        ),
+    )
+
+
 async def reported_stream(
     chat: Any,
     messages: list[Any],
@@ -102,42 +141,11 @@ async def reported_stream(
     ctx: CallContext,
     model: Model,
 ) -> Streamed:
-    """`stream()` reported as one model invocation of `ctx`'s call, finished on every exit path.
-    A provider error is reported and raised on as it came, for the caller to turn into a message.
-    An answer the provider completed is a success even when a content filter or an empty answer
-    makes it the call's failure."""
-    invocation_id, began = ctx.model_call_started(model)
-    try:
+    with _reported(ctx, model) as outcome:
         streamed = await stream(chat, messages, write, ctx.cancelled)
-    except TraitError as error:
-        ctx.model_call_finished(invocation_id, began, status="failed", error_code=error.code)
-        raise
-    except asyncio.CancelledError:
-        # Cancelling the task is not an Exception, so this path needs its own report: it is how a
-        # run that outlives the cancellation grace period leaves a provider call.
-        ctx.model_call_finished(invocation_id, began, status="cancelled")
-        raise
-    except Exception as error:
-        ctx.model_call_finished(
-            invocation_id, began, status="failed", error_code=classify_error(error)
-        )
-        raise
-    if streamed.cancelled:
-        ctx.model_call_finished(invocation_id, began, status="cancelled")
-        return streamed
-    usage = streamed.ending.get("usage") or {}
-    ctx.model_call_finished(
-        invocation_id,
-        began,
-        status="success",
-        tokens_in=usage.get("input_tokens"),
-        tokens_out=usage.get("output_tokens"),
-        ttft_ms=(
-            round((streamed.first_token_at - began) * 1000)
-            if streamed.first_token_at is not None
-            else None
-        ),
-    )
+        outcome.usage = streamed.ending.get("usage") or {}
+        outcome.first_token_at = streamed.first_token_at
+        outcome.cancelled = streamed.cancelled
     return streamed
 
 
@@ -191,30 +199,11 @@ def _answered(reply: Any) -> Any:
 async def _invoked(
     runnable: Any, turns: list[Any], ctx: CallContext | None, model: Model | None
 ) -> Any:
-    """The AI message of one `runnable.ainvoke(turns)`, reported as its own model invocation
-    when `ctx` and `model` are both given. `ttft_ms` is left unset: nothing streams here, so
-    there is no first chunk to time."""
     if ctx is None or model is None:
         return _answered(await runnable.ainvoke(turns))
-    invocation_id, began = ctx.model_call_started(model)
-    try:
+    with _reported(ctx, model) as outcome:
         reply = _answered(await runnable.ainvoke(turns))
-    except asyncio.CancelledError:
-        ctx.model_call_finished(invocation_id, began, status="cancelled")
-        raise
-    except Exception as error:
-        ctx.model_call_finished(
-            invocation_id, began, status="failed", error_code=classify_error(error)
-        )
-        raise
-    usage = getattr(reply, "usage_metadata", None) or {}
-    ctx.model_call_finished(
-        invocation_id,
-        began,
-        status="success",
-        tokens_in=usage.get("input_tokens"),
-        tokens_out=usage.get("output_tokens"),
-    )
+        outcome.usage = getattr(reply, "usage_metadata", None) or {}
     return reply
 
 
@@ -282,8 +271,9 @@ def filtered(ending: dict[str, Any]) -> bool:
     return ending.get("finish_reason") in REFUSED or ending.get("stop_reason") in REFUSED
 
 
-def _status_of(error: BaseException) -> int | None:
-    """The HTTP-like status `error` carries, read from the SDK's own field or its text."""
+def provider_error(error: Exception, model: Model) -> TraitError:
+    """An error the user can act on; the provider's text, which may echo the key, is never shown."""
+    name = PROVIDER_NAMES[model.provider]
     # `status_code` on OpenAI and Anthropic errors, `code` on Google ones; integrations that
     # wrap the SDK's error keep the status only in the text.
     status = getattr(error, "status_code", None)
@@ -292,30 +282,6 @@ def _status_of(error: BaseException) -> int | None:
         status = code if isinstance(code, int) else None
     if status is None and (found := HTTP_STATUS.search(str(error))):
         status = int(found.group(1))
-    return status
-
-
-def classify_error(error: BaseException) -> str:
-    """The normalized `error_code` for `error` alone, for a `model_calls`/debug-entry report —
-    never the raw provider text, which may echo a request detail or the key."""
-    status = _status_of(error)
-    if NO_FORCED_TOOL.search(str(error)) or NO_TOOLS.search(str(error)):
-        return "tools_unsupported"
-    if TOO_LONG.search(str(error)):
-        return "provider_context"
-    if status in (401, 403) or (status == 400 and "api key" in str(error).lower()):
-        return "provider_auth"
-    if status == 404:
-        return "provider_model"
-    if status in (402, 429):
-        return "provider_rate_limit"
-    return "provider_unavailable"
-
-
-def provider_error(error: Exception, model: Model) -> TraitError:
-    """An error the user can act on; the provider's text, which may echo the key, is never shown."""
-    name = PROVIDER_NAMES[model.provider]
-    status = _status_of(error)
 
     # The text only picks a message; it is never shown.
     if NO_FORCED_TOOL.search(str(error)):

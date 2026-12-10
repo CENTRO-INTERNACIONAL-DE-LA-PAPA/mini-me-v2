@@ -572,10 +572,13 @@ impl Runs {
             .get(&run_id)
             .map(|run| (Arc::clone(&run.project), run.conversation_id, run.message_id));
         if found.is_none() {
-            self.log
-                .line(&format!("ignoring a frame for run {run_id}, which is not open"));
+            self.ignore_closed(run_id);
         }
         found
+    }
+
+    fn ignore_closed(&self, run_id: Uuid) {
+        self.log.line(&format!("ignoring a frame for run {run_id}, which is not open"));
     }
 
     fn finish(&self, run_id: Uuid) -> Option<Run> {
@@ -639,11 +642,11 @@ impl Runs {
         provider: String,
         model: String,
     ) {
-        let started = {
+        let (project, call) = {
             let inner = self.lock();
             let Some(run) = inner.runs.get(&run_id) else {
                 drop(inner);
-                self.log.line(&format!("ignoring a frame for run {run_id}, which is not open"));
+                self.ignore_closed(run_id);
                 return;
             };
             let step_id = run
@@ -667,7 +670,6 @@ impl Runs {
                 },
             )
         };
-        let (project, call) = started;
         let state = project.lock();
         let _ = usage::call_started(&state.conn, &call);
     }

@@ -9,7 +9,7 @@ use rusqlite::{Connection, OptionalExtension, params};
 use uuid::Uuid;
 
 use crate::accounts::settings::Consent;
-use crate::error::AppResult;
+use crate::error::{AppError, AppResult};
 use crate::projects::store::parse_id;
 use crate::protocol::{new_id, now_ms};
 
@@ -33,13 +33,9 @@ impl Entity {
     }
 
     fn parse(name: &str) -> Option<Self> {
-        match name {
-            "conversation" => Some(Entity::Conversation),
-            "message" => Some(Entity::Message),
-            "response_metric" => Some(Entity::ResponseMetric),
-            "model_call" => Some(Entity::ModelCall),
-            _ => None,
-        }
+        [Entity::Conversation, Entity::Message, Entity::ResponseMetric, Entity::ModelCall]
+            .into_iter()
+            .find(|entity| entity.name() == name)
     }
 }
 
@@ -165,7 +161,7 @@ fn read(row: QueuedRow) -> AppResult<Queued> {
         operation_id: parse_id(&row.id, "queued operation")?,
         telemetry_installation_id: row.telemetry_installation_id,
         entity: Entity::parse(&row.entity_type)
-            .ok_or_else(|| crate::error::AppError::storage("A queued operation is unreadable."))?,
+            .ok_or_else(|| AppError::storage("A queued operation is unreadable."))?,
         entity_id: parse_id(&row.entity_id, "queued operation")?,
         delete: row.op == "delete",
     })
@@ -338,22 +334,14 @@ fn queued_deletes(conn: &Connection) -> AppResult<Vec<OwedDelete>> {
         "SELECT id, telemetry_installation_id, entity_id, queued_at FROM sync_outbox \
          WHERE op = 'delete' ORDER BY queued_at, id",
     )?;
-    let rows = stmt.query_map([], |row| {
-        Ok((
-            row.get::<_, String>(0)?,
-            row.get::<_, String>(1)?,
-            row.get::<_, String>(2)?,
-            row.get::<_, i64>(3)?,
-        ))
-    })?;
+    let mut rows = stmt.query([])?;
     let mut deletes = Vec::new();
-    for row in rows {
-        let (id, identity, conversation_id, queued_at) = row?;
+    while let Some(row) = rows.next()? {
         deletes.push(OwedDelete {
-            operation_id: parse_id(&id, "queued operation")?,
-            telemetry_installation_id: identity,
-            conversation_id: parse_id(&conversation_id, "Conversation")?,
-            queued_at,
+            operation_id: parse_id(&row.get::<_, String>(0)?, "queued operation")?,
+            telemetry_installation_id: row.get(1)?,
+            conversation_id: parse_id(&row.get::<_, String>(2)?, "Conversation")?,
+            queued_at: row.get(3)?,
         });
     }
     Ok(deletes)

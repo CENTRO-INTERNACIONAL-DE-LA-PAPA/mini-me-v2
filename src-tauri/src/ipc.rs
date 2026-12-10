@@ -235,9 +235,9 @@ impl AppState {
     /// Nothing leaves the device until an address is configured and an identity enrolled, and a
     /// pass that reaches nobody simply leaves everything queued for the next one -- that cadence
     /// is the retry backoff.
-    pub fn drain_usage_data(&self) -> Option<Duration> {
+    fn drain_usage_data(&self) -> Option<Duration> {
         let settings = self.settings();
-        if settings.telemetry_admin_revoked {
+        if settings.admin_revoked() {
             return None;
         }
         let Some(identity) = settings.telemetry_installation_id else {
@@ -247,8 +247,8 @@ impl AppState {
             // before its answer arrived. The one exception is an identity the service holds as
             // revoked by the app itself, which the spec has wait for the user's explicit
             // off-and-on of the history switch.
-            if !settings.telemetry_self_revoked {
-                let _ = self.enroll(None);
+            if settings.telemetry_revoked.is_none() {
+                self.enroll(None);
             }
             return None;
         };
@@ -257,7 +257,7 @@ impl AppState {
         // would have the service store this one's data under the other. The registration is
         // finished first, and the pass after it sends under whichever identity it settled on.
         if !telemetry_sync::credential_proves(identity, settings.telemetry_enrolling) {
-            let _ = self.enroll(Some(identity));
+            self.enroll(Some(identity));
             return None;
         }
         let service = telemetry_sync::Http::configured().ok()?;
@@ -266,7 +266,7 @@ impl AppState {
             // Nothing can prove this identity again, so a fresh one is registered here and sends
             // from the next pass on; what is queued under the old one is dropped when it drains.
             Err(SyncError::CredentialLost) => {
-                let _ = self.enroll(Some(identity));
+                self.enroll(Some(identity));
                 return None;
             }
             Err(_) => return None,
@@ -296,7 +296,7 @@ impl AppState {
         {
             let drained =
                 telemetry_drain::send(&sender, batch, &|_| telemetry_drain::Rebuilt::Unchanged);
-            let _ = telemetry_drain::settle_owed(&conn, &drained);
+            let _ = telemetry_db::remove(&conn, &drained.settled);
             if let Some(wait) = self.stop_draining(&drained) {
                 return wait;
             }
@@ -313,7 +313,7 @@ impl AppState {
     fn stop_draining(&self, drained: &telemetry_drain::Drained) -> Option<Option<Duration>> {
         match drained.revoked {
             Some(RevokedBy::Administrator) => {
-                let _ = self.change_consent(|settings| settings.telemetry_admin_revoked = true);
+                let _ = self.change_consent(|settings| settings.telemetry_revoked = Some(RevokedBy::Administrator));
                 Some(None)
             }
             Some(RevokedBy::Itself) => {
@@ -369,21 +369,6 @@ impl AppState {
         self.settings().developer_mode(self.is_canary)
     }
 
-    /// Keeps the remote deletions a Project owes before its `folder` is removed.
-    /// `telemetry.sqlite` sits beside `settings.json`, outside every Project, which is what lets
-    /// these outlive the queue they were read from.
-    fn keep_owed_deletes(&self, folder: &Path, owed: &[outbox::OwedDelete]) -> AppResult<()> {
-        if owed.is_empty() {
-            return Ok(());
-        }
-        telemetry_db::keep(&telemetry_db::open(&self.config_dir)?, folder, owed)
-    }
-
-    /// Drops them again, for a Project whose folder is still there after all.
-    fn forget_owed_deletes(&self, folder: &Path) -> AppResult<()> {
-        telemetry_db::forget(&telemetry_db::open(&self.config_dir)?, folder)
-    }
-
     /// Which build this is, as the usage-data service records it.
     fn channel(&self) -> &'static str {
         match (cfg!(debug_assertions), self.is_canary) {
@@ -398,14 +383,14 @@ impl AppState {
     ///
     /// Only one of these runs at a time, and it starts again from what `Settings` holds under
     /// that lock: a toggle that waited for another one's enrollment has nothing left to do.
-    fn enroll(&self, replacing: Option<Uuid>) -> AppResult<Settings> {
+    fn enroll(&self, replacing: Option<Uuid>) {
         let _one_at_a_time = locked(&self.enrolling);
         let settings = self.settings();
         if settings.telemetry_installation_id != replacing {
-            return Ok(settings);
+            return;
         }
         let channel = self.channel();
-        let admin_revoked = settings.telemetry_admin_revoked;
+        let admin_revoked = settings.admin_revoked();
         let pending = settings.telemetry_enrolling;
         // Saved before a credential is minted for it, so no credential ever exists that
         // `Settings` cannot account for: a drain finding one it did not expect would present it
@@ -422,14 +407,11 @@ impl AppState {
         match attempt {
             Ok(attempt) => {
                 *locked(&self.trouble) = attempt.confirmed.as_ref().err().and_then(Trouble::of);
-                self.record_enrollment(attempt)
+                self.record_enrollment(attempt);
             }
             // Nothing is queued without an identity, and the next attempt costs nothing -- but
             // the reason is kept, or Settings could only ever say "waiting to register".
-            Err(error) => {
-                *locked(&self.trouble) = Trouble::of(&error);
-                Ok(self.settings())
-            }
+            Err(error) => *locked(&self.trouble) = Trouble::of(&error),
         }
     }
 
@@ -437,7 +419,7 @@ impl AppState {
     fn sharing(&self, settings: &Settings) -> UsageSharing {
         UsageSharing {
             share_conversation_history: settings.share_conversation_history,
-            unavailable: settings.telemetry_admin_revoked,
+            unavailable: settings.admin_revoked(),
             identity: settings.telemetry_installation_id,
             // Kept even once an identity exists: a registration that failed in place of a lost
             // credential leaves one saved that nothing can be sent under.
@@ -456,20 +438,20 @@ impl AppState {
     /// remembered for good. An identity whose answer never came is already written down -- that
     /// is what let its credential be minted -- so the next attempt registers that same one again
     /// instead of stranding it behind a second.
-    fn record_enrollment(&self, attempt: telemetry_sync::Attempt) -> AppResult<Settings> {
+    fn record_enrollment(&self, attempt: telemetry_sync::Attempt) {
         let identity = attempt.installation_id;
-        match attempt.confirmed {
+        let _ = match attempt.confirmed {
             Ok(()) => self.change_consent(|settings| settings.enrolled(identity)),
-            Err(SyncError::Revoked(RevokedBy::Administrator)) => {
-                self.change_consent(|settings| settings.telemetry_admin_revoked = true)
+            Err(SyncError::Revoked(by @ RevokedBy::Administrator)) => {
+                self.change_consent(|settings| settings.telemetry_revoked = Some(by))
             }
             // Only an identity the service never answered about is worth registering again; one
             // it holds as revoked would be refused the same way for ever.
             Err(SyncError::Revoked(RevokedBy::Itself)) => {
                 self.change_consent(Settings::forget_identity)
             }
-            Err(_) => Ok(self.settings()),
-        }
+            Err(_) => return,
+        };
     }
 
     /// Runs `call` against the configured service on a thread of its own: `reqwest`'s blocking
@@ -691,14 +673,17 @@ pub async fn delete_project(state: State<'_, AppState>, project_id: Uuid) -> App
     // has; sendable only once it is really gone, because a remote deletion published for a
     // Project that is then kept -- a file Windows holds open is enough -- would tombstone
     // Conversations that still exist, and a tombstone is permanent.
-    state.keep_owed_deletes(&summary.folder, &owed)?;
+    if !owed.is_empty() {
+        telemetry_db::keep(&telemetry_db::open(&state.config_dir)?, &summary.folder, &owed)?;
+    }
     if let Err(not_deleted) = projects::delete(&summary.folder) {
         // A whole Project can be opened again and read these back, so dropping them is tidying
         // up and failing at that changes nothing. One the removal already took the database
         // from cannot: these are then the only record that its Conversations were ever shared,
         // and without them the service keeps them for ever.
         if projects::is_whole(&summary.folder) {
-            let _ = state.forget_owed_deletes(&summary.folder);
+            let _ = telemetry_db::open(&state.config_dir)
+                .and_then(|conn| telemetry_db::forget(&conn, &summary.folder));
         }
         return Err(not_deleted);
     }

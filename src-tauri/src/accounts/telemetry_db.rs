@@ -6,11 +6,12 @@
 use std::path::Path;
 
 use rusqlite::{Connection, params};
+use uuid::Uuid;
 
 use crate::conversations::outbox::OwedDelete;
 use crate::error::AppResult;
 
-pub const FILE_NAME: &str = "telemetry.sqlite";
+const FILE_NAME: &str = "telemetry.sqlite";
 
 /// Opens (creating if needed) the telemetry database in `config_dir`.
 pub fn open(config_dir: &Path) -> AppResult<Connection> {
@@ -61,6 +62,13 @@ pub fn forget(conn: &Connection, folder: &Path) -> AppResult<()> {
         "DELETE FROM pending_deletes WHERE project_folder = ?1",
         params![folder.to_string_lossy()],
     )?;
+    Ok(())
+}
+
+pub fn remove(conn: &Connection, operations: &[Uuid]) -> AppResult<()> {
+    for operation in operations {
+        conn.execute("DELETE FROM pending_deletes WHERE id = ?1", params![operation.to_string()])?;
+    }
     Ok(())
 }
 

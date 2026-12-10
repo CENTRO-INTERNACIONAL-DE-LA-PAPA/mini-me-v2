@@ -5,13 +5,13 @@ use rusqlite::{Connection, params};
 use uuid::Uuid;
 
 use crate::accounts::settings::Consent;
+use crate::conversations::INTERRUPTED;
 use crate::conversations::outbox::{self, Entity};
 use crate::error::AppResult;
 use crate::projects::store::{Project, parse_id};
 use crate::protocol::now_ms;
 use crate::sidecar::link::ModelCallStatus;
 
-const INTERRUPTED: &str = "interrupted";
 
 /// One model invocation as it starts; nothing about how it ended is known yet.
 pub struct Started {

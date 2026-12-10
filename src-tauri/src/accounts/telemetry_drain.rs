@@ -12,9 +12,9 @@ use time::OffsetDateTime;
 use time::format_description::well_known::Rfc3339;
 use uuid::Uuid;
 
-use crate::accounts::telemetry_sync::{RevokedBy, Service};
+use crate::accounts::telemetry_sync::{RevokedBy, Service, revoked_by};
 use crate::conversations::outbox::{self, Entity, Queued};
-use crate::error::AppResult;
+use crate::error::{AppError, AppResult};
 use crate::projects;
 use crate::projects::store::parse_id;
 
@@ -152,14 +152,7 @@ pub fn owed_batch(conn: &Connection, identity: Uuid) -> AppResult<Batch> {
         if owner != identity {
             batch.settled.push(operation_id);
         } else {
-            batch.offer(Ready {
-                operation_id,
-                array: "deletes",
-                entry: json!({
-                    "operation_id": operation_id,
-                    "conversation_id": parse_id(&conversation_id, "Conversation")?,
-                }),
-            });
+            batch.offer(delete_entry(operation_id, parse_id(&conversation_id, "Conversation")?));
         }
     }
     Ok(batch)
@@ -205,10 +198,9 @@ pub fn rebuild(conn: &Connection, project_id: Uuid, identity: Uuid, operation_id
 
 /// Sends a batch, holding no database while it waits.
 pub fn send(sender: &Sender, batch: Batch, rebuild: Rebuild) -> Drained {
-    let delivered = deliver(sender, &batch.ready, rebuild);
-    let mut settled = batch.settled;
-    settled.extend(delivered.settled);
-    Drained { settled, retry_after: delivered.retry_after, revoked: delivered.revoked }
+    let mut drained = deliver(sender, &batch.ready, rebuild);
+    drained.settled.splice(0..0, batch.settled);
+    drained
 }
 
 /// Removes from a Project's queue everything the pass settled.
@@ -216,19 +208,19 @@ pub fn settle(conn: &Connection, drained: &Drained) -> AppResult<()> {
     outbox::remove(conn, &drained.settled)
 }
 
-/// The same for the deletions kept outside every Project.
-pub fn settle_owed(conn: &Connection, drained: &Drained) -> AppResult<()> {
-    for operation in &drained.settled {
-        conn.execute("DELETE FROM pending_deletes WHERE id = ?1", params![operation.to_string()])?;
-    }
-    Ok(())
-}
-
 /// One operation as the service takes it: which array of the batch it belongs in, and its entry.
 pub struct Ready {
     operation_id: Uuid,
     array: &'static str,
     entry: Value,
+}
+
+fn delete_entry(operation_id: Uuid, conversation_id: Uuid) -> Ready {
+    Ready {
+        operation_id,
+        array: "deletes",
+        entry: json!({ "operation_id": operation_id, "conversation_id": conversation_id }),
+    }
 }
 
 /// What a queued operation's own row turned out to be.
@@ -244,11 +236,7 @@ fn resolve(conn: &Connection, project_id: Uuid, queued: &Queued) -> AppResult<Re
     let operation_id = queued.operation_id;
     let id = queued.entity_id;
     if queued.delete {
-        return Ok(Resolved::Ready(Ready {
-            operation_id,
-            array: "deletes",
-            entry: json!({ "operation_id": operation_id, "conversation_id": id }),
-        }));
+        return Ok(Resolved::Ready(delete_entry(operation_id, id)));
     }
     match queued.entity {
         Entity::Conversation => conversation(conn, project_id, operation_id, id),
@@ -519,32 +507,24 @@ fn moment(at: i64) -> AppResult<String> {
     OffsetDateTime::from_unix_timestamp_nanos(i128::from(at) * 1_000_000)
         .ok()
         .and_then(|moment| moment.format(&Rfc3339).ok())
-        .ok_or_else(|| crate::error::AppError::storage("A stored time is not a real moment."))
-}
-
-/// What one request settled, and whether the service asked for a pause.
-#[derive(Default)]
-struct Delivered {
-    settled: Vec<Uuid>,
-    retry_after: Option<Duration>,
-    revoked: Option<RevokedBy>,
+        .ok_or_else(|| AppError::storage("A stored time is not a real moment."))
 }
 
 /// Sends `ready`. A batch the service refuses as malformed is retried an operation at a time, so
 /// one bad entry cannot hold back everything queued behind it.
-fn deliver(sender: &Sender, ready: &[Ready], rebuild: Rebuild) -> Delivered {
+fn deliver(sender: &Sender, ready: &[Ready], rebuild: Rebuild) -> Drained {
     if ready.is_empty() {
-        return Delivered::default();
+        return Drained::default();
     }
     match post(sender, ready) {
-        Sent::Acknowledged(settled) => Delivered { settled, ..Delivered::default() },
+        Sent::Acknowledged(settled) => Drained { settled, ..Drained::default() },
         Sent::Refused => isolate(sender, ready, rebuild),
-        Sent::Revoked(by) => Delivered { revoked: Some(by), ..Delivered::default() },
-        Sent::Later(retry_after) => Delivered { retry_after, ..Delivered::default() },
+        Sent::Revoked(by) => Drained { revoked: Some(by), ..Drained::default() },
+        Sent::Later(retry_after) => Drained { retry_after, ..Drained::default() },
     }
 }
 
-fn isolate(sender: &Sender, ready: &[Ready], rebuild: Rebuild) -> Delivered {
+fn isolate(sender: &Sender, ready: &[Ready], rebuild: Rebuild) -> Drained {
     let mut settled = Vec::new();
     for one in ready {
         let built;
@@ -572,14 +552,14 @@ fn isolate(sender: &Sender, ready: &[Ready], rebuild: Rebuild) -> Delivered {
                 settled.push(one.operation_id);
             }
             Sent::Revoked(by) => {
-                return Delivered { settled, revoked: Some(by), retry_after: None };
+                return Drained { settled, revoked: Some(by), retry_after: None };
             }
             Sent::Later(retry_after) => {
-                return Delivered { settled, retry_after, revoked: None };
+                return Drained { settled, retry_after, revoked: None };
             }
         }
     }
-    Delivered { settled, ..Delivered::default() }
+    Drained { settled, ..Drained::default() }
 }
 
 /// What came back from one request.
@@ -605,24 +585,14 @@ fn post(sender: &Sender, ready: &[Ready]) -> Sent {
         // Both are permanent for these exact bytes: a malformed batch, and one the service
         // rejects unread for its size. Retrying either unchanged can only fail the same way.
         413 | 422 => Sent::Refused,
-        401 => revoked(&answer.body).map_or(Sent::Later(None), Sent::Revoked),
+        // A `401` that names no revocation is a credential the service does not accept, which a
+        // retry may yet fix.
+        401 => revoked_by(&answer.body).map_or(Sent::Later(None), Sent::Revoked),
         429 => Sent::Later(answer.retry_after),
         status => {
             eprintln!("usage data: the service answered {status}; nothing was dequeued");
             Sent::Later(None)
         }
-    }
-}
-
-/// Who revoked the identity, when a refusal says the identity is what was refused. A `401` that
-/// names no revocation is a credential the service does not accept, which a retry may yet fix.
-fn revoked(body: &Value) -> Option<RevokedBy> {
-    if body["error"].as_str() != Some("revoked") {
-        return None;
-    }
-    match body["reason"].as_str() {
-        Some("admin") => Some(RevokedBy::Administrator),
-        _ => Some(RevokedBy::Itself),
     }
 }
 
