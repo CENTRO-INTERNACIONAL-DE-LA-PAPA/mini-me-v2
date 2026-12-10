@@ -16,9 +16,9 @@ use crate::accounts::secrets::KeychainSecrets;
 use crate::error::{AppError, AppResult};
 use crate::protocol::new_id;
 
-/// Where the service runs. There is no default: until an address is configured, nothing is sent
-/// anywhere, whatever the consent toggles say.
-const SERVICE_URL: &str = "MINI_ME_TELEMETRY_URL";
+/// Where the service runs, set when the app is built. A build without it sends nothing anywhere,
+/// whatever the consent toggles say.
+const SERVICE_URL: Option<&str> = option_env!("MINI_ME_TELEMETRY_URL");
 
 /// Enrolling is one small request; a slow network must not hold a Settings toggle open.
 const TIMEOUT: Duration = Duration::from_secs(10);
@@ -316,9 +316,9 @@ fn token_hash(token: &str) -> String {
 }
 
 fn service_url() -> Result<String, SyncError> {
-    match std::env::var(SERVICE_URL) {
-        Ok(url) => checked_url(&url),
-        Err(_) => Err(SyncError::NotConfigured),
+    match SERVICE_URL {
+        Some(url) if !url.trim().is_empty() => checked_url(url),
+        _ => Err(SyncError::NotConfigured),
     }
 }
 
