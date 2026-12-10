@@ -45,14 +45,14 @@ SHALL NOT include their content; the model reads content with the read tools.
 
 ### Requirement: Tools offered to the model
 A prompt-based Trait's model SHALL be offered, on every call, every tool that has a form for
-models: read-a-file, read-a-component, hand-off, save-a-file, show-a-table, write-a-document and
-suggest. The tools offered SHALL NOT depend on the Trait, nor on whether the call answers a
+models: read-a-file, read-a-component, hand-off, save-a-file, show-a-table, show-an-image,
+write-a-document and suggest. The tools offered SHALL NOT depend on the Trait, nor on whether the call answers a
 comment thread.
 
 #### Scenario: Assistant's tools
 - **WHEN** Assistant answers in a Conversation
 - **THEN** its model is offered read-a-file, read-a-component, hand-off, save-a-file,
-  show-a-table, write-a-document and suggest
+  show-a-table, show-an-image, write-a-document and suggest
 
 #### Scenario: Assistant in a comment thread
 - **WHEN** Assistant answers "@Assistant is this clear?" in a comment thread
@@ -115,10 +115,12 @@ no further round or tool once the reply is stopped.
 #### Scenario: Stopped mid-way
 - **WHEN** the user stops the reply while the model is in its second round
 - **THEN** no further tool is called, and no later file is saved
+
 ### Requirement: Likely tools in the request
-When a call's `context.tools` is not empty, a prompt-based Trait's model request SHALL name
-those tools as likely useful, in their order. The model SHALL still be offered every tool, and
-an empty `context.tools` SHALL add nothing to the request.
+When a call's `context.tools` is not empty, a prompt-based or code Trait's model request SHALL
+name those of the tools it is offered as likely useful, in their order. The model SHALL still be
+offered every tool its adapter offers, and an empty `context.tools`, or one naming none of them,
+SHALL add nothing to the request.
 
 #### Scenario: Hint
 - **WHEN** a call's `context.tools` is `["show_table", "save_file"]`
@@ -128,3 +130,7 @@ an empty `context.tools` SHALL add nothing to the request.
 #### Scenario: No hint
 - **WHEN** a call's `context.tools` is empty
 - **THEN** its first request names no likely tools
+
+#### Scenario: A tool Coder does not have
+- **WHEN** Coder's call has `context.tools` `["suggest", "read_file"]`
+- **THEN** its first request names only read_file as likely useful

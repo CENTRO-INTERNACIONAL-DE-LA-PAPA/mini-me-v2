@@ -127,8 +127,8 @@ it drafted, and for a PDF exported from a document, whoever added that document.
 downloaded from CIP Dataverse SHALL show "From Dataverse" in place of who added it, which
 opens its dataset. An Asset
 SHALL count as used in a Conversation when one of its messages attaches it or references it
-with `#`. The Files screen SHALL filter Assets by name and by kind (data, documents, or files a Mini-Me
-saved), import files with Upload, and open an Asset when its row is clicked.
+with `#`. The Files screen SHALL filter Assets by name and by kind (data, documents, images, or files a
+Mini-Me saved), import files with Upload, and open an Asset when its row is clicked.
 
 #### Scenario: A file used in two Conversations
 - **WHEN** the user attaches `field-trial.csv` to a message in one Conversation and
@@ -152,6 +152,11 @@ saved), import files with Upload, and open an Asset when its row is clicked.
 - **WHEN** Researcher's reply saved its papers as a hidden JSON file
 - **THEN** the Files screen does not list that file
 
+#### Scenario: Images
+- **WHEN** the Project holds `field-trial.csv`, an uploaded `field.jpg` and `yield_by_site.png`
+  saved by a code run, and the user chooses the Images tab
+- **THEN** the Files screen lists `field.jpg` and `yield_by_site.png` only
+
 ### Requirement: Attachments in the composer
 Files attached to a message being written SHALL show in a row at the top of the composer,
 above the text, each with a button that removes it from the message. An image the webviews
@@ -173,8 +178,8 @@ Conversation, it SHALL show that dropping them attaches them.
 - **THEN** it is no longer attached, and the message is sent without it
 
 ### Requirement: Reading an image Asset for its thumbnail
-The UI SHALL be able to read the bytes of a PNG, JPEG, GIF or WebP Asset of the open Project
-from the Rust core, to draw its thumbnail. The core SHALL resolve the Asset ID to its file
+The UI SHALL be able to read the bytes of a PNG, JPEG, GIF, WebP or SVG Asset of the open Project
+from the Rust core, to draw its thumbnail or an `image` component. The core SHALL resolve the Asset ID to its file
 through the Project-folder confinement rule and refuse any other media type.
 
 #### Scenario: Reading an image

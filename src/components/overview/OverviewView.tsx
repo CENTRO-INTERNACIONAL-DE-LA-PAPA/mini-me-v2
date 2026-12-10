@@ -9,6 +9,7 @@ import {
   ChartColumnIcon,
   DatabaseIcon,
   FileIcon,
+  ImageIcon,
   LightbulbIcon,
   RefreshCwIcon,
   Table2Icon,
@@ -57,6 +58,7 @@ interface Props {
 const KINDS: Record<string, { label: string; icon: typeof FileIcon }> = {
   chart: { label: "Chart", icon: ChartColumnIcon },
   table: { label: "Table", icon: Table2Icon },
+  image: { label: "Figure", icon: ImageIcon },
   "paper-sources": { label: "Papers", icon: BookOpenIcon },
   theories: { label: "Theories", icon: LightbulbIcon },
   "dataset-results": { label: "Datasets", icon: DatabaseIcon },
