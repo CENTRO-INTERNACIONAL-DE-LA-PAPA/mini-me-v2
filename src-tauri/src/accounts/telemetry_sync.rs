@@ -334,7 +334,7 @@ mod tests {
 
     #[test]
     fn a_token_is_hashed_the_way_the_service_looks_it_up() {
-        // The service looks an installation up by this hash.
+        // The service looks an installation up by this hash (docs/usage-data-api-contract.md).
         assert_eq!(token_hash("token"), "PEaenWxYddN6Q_NT1PiOYfz4EsZu7jRXRlpAsNpBU-A");
     }
 }
