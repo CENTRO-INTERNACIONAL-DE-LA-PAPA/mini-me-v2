@@ -8,7 +8,6 @@ import { segments } from "../../protocol/references";
 import type { AssetRef, MiniMe } from "../../protocol/types";
 import { formatClock, formatSize } from "../../lib/format";
 import { approvalState } from "../interactive/approval";
-import { InteractiveComponent } from "../interactive/InteractiveComponent";
 import { JevDebugBlock } from "./JevDebugBlock";
 import { ReplyDebugBlock } from "./ReplyDebugBlock";
 import { Markdown } from "./Markdown";
@@ -261,16 +260,13 @@ export const MessageItem = memo(function MessageItem({
         )}
         {!selectedStep && shown.length > 0 && (
           <div className="flex min-w-0 flex-col gap-3">
-            {shown.map((component) => (
-              <InteractiveComponent
-                key={component.id}
-                component={component}
-                projectId={projectId}
-                messageId={message.id}
-                replyStatus={message.status}
-                color={authorMiniMe?.colors.solid}
-              />
-            ))}
+            <StepComponents
+              components={shown}
+              projectId={projectId}
+              messageId={message.id}
+              replyStatus={message.status}
+              color={authorMiniMe?.colors.solid}
+            />
           </div>
         )}
         {message.status === "streaming" && message.progress && (

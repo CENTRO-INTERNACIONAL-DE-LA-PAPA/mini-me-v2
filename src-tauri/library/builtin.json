@@ -397,7 +397,7 @@
     {
       "id": "5f0c8a2e-6d1b-4b7e-9a43-2c8e1f0d7b16",
       "name": "Plotter",
-      "description": "Draws charts of a data table",
+      "description": "Draws interactive charts of a data table, from a set of chart types",
       "colors": { "tint": "#EFE6FF", "solid": "#9769DC", "ink": "#623E96" },
       "avatar": { "base": "sweet-potato", "eyes": "grumpy",
  "mouth": "neutral", "accessory": "party-hat" },
@@ -571,7 +571,7 @@
     {
       "id": "5f0c8a2e-6d1b-4b7e-9a43-2c8e1f0d7b20",
       "name": "Coder",
-      "description": "Writes and runs Python on your files to answer a request",
+      "description": "Writes and runs Python on your files to answer a request, from statistics to custom figures",
       "colors": { "tint": "#FFE1E7", "solid": "#CC6781", "ink": "#823B4E" },
       "avatar": { "base": "tot", "eyes": "sly", "mouth": "smirk", "accessory": "headphones" },
       "group": "data",

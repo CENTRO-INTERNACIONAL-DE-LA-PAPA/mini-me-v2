@@ -1,8 +1,7 @@
 import { Hint } from "../shell/Hint";
 import { Button } from "@/components/ui/button";
 import { XIcon } from "lucide-react";
-import { useEffect, useState } from "react";
-import { api } from "../../api";
+import { useImageUrl } from "../../hooks/useImageUrl";
 import type { AssetRef } from "../../protocol/types";
 import { formatSize } from "../../lib/format";
 import { ReferenceChip } from "./ReferenceChip";
@@ -48,24 +47,7 @@ function ImageAttachment({
   asset: AssetRef;
   onRemove: (asset: AssetRef) => void;
 }) {
-  const [url, setUrl] = useState<string | null>(null);
-
-  useEffect(() => {
-    let active = true;
-    let created: string | null = null;
-    api
-      .readImageAsset(projectId, asset.id)
-      .then((bytes) => {
-        if (!active) return;
-        created = URL.createObjectURL(new Blob([bytes], { type: asset.media_type }));
-        setUrl(created);
-      })
-      .catch(() => {});
-    return () => {
-      active = false;
-      if (created) URL.revokeObjectURL(created);
-    };
-  }, [projectId, asset.id, asset.media_type]);
+  const { url } = useImageUrl(projectId, asset.id, asset.media_type);
 
   return (
     <figure className="relative w-20">

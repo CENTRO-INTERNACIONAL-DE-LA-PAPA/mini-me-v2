@@ -5,6 +5,7 @@ the model answers."""
 import json
 import sys
 import traceback
+from collections.abc import Collection
 from typing import Any
 
 from langchain_core.messages import (
@@ -90,7 +91,7 @@ def chat_model_of(ctx: CallContext) -> Model:
 
 
 async def opening_messages(
-    ctx: CallContext, input: dict[str, Any], rule: str = ""
+    ctx: CallContext, input: dict[str, Any], offered: Collection[str], rule: str = ""
 ) -> list[BaseMessage]:
     text = str(input.get("text", ""))
     if len(text) > MAX_MATERIAL_CHARS:
@@ -99,13 +100,13 @@ async def opening_messages(
             f"This is {len(text):,} characters; the limit is {MAX_MATERIAL_CHARS:,}.",
         )
     material = _material(
-        text,
+        f"{_to_answer(ctx)}\n{text}",
         await ctx.results(),
         ctx.document,
         ctx.file,
         _hand_offs(ctx.mini_mes, ctx.recommended_hand_off, ctx.later_traits),
         component=ctx.picked_component,
-        tools=ctx.tools,
+        tools=[name for name in ctx.tools if name in offered],
     )
     earlier = await _earlier_turns(ctx) if ctx.needs_context is not False else []
     instructions = _system_prompt(ctx.mini_me_name, bool(ctx.steps), ctx.trait.instructions)
@@ -359,6 +360,14 @@ async def _earlier_turns(ctx: CallContext) -> list[tuple[str, str]]:
     if history.get("truncated") or (turns and turns[0][0] == "ai"):
         turns.insert(0, ("human", "(earlier messages were left out)"))
     return turns
+
+
+def _to_answer(ctx: CallContext) -> str:
+    author = ctx.message.get("author") or {}
+    if author.get("kind") != "mini_me":
+        return "The user's new message, to answer now:"
+    asker = next((m for m in ctx.mini_mes if str(m.get("id")) == author.get("id")), {})
+    return f"{asker.get('name') or 'Another Mini-Me'}'s request, handed to you, to answer now:"
 
 
 def _system_prompt(mini_me_name: str | None, in_workflow: bool, instructions: str | None) -> str:

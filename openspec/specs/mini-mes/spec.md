@@ -154,7 +154,8 @@ Mini-Me SHALL ship with twenty Mini-Mes:
 - **Curator:** "Cleans a data table and saves the result as a new file"; one Step running
   *Clean Data*.
 - **Linker:** "Joins two data tables on their key columns"; one Step running *Join Data*.
-- **Plotter:** "Draws charts of a data table"; one Step running *Plot*.
+- **Plotter:** "Draws interactive charts of a data table, from a set of chart types"; one Step
+  running *Plot*.
 - **CIP's Archivist:** "Finds datasets in CIP's Dataverse and downloads their files into the
   Project"; one Step running *Search CIP Dataverse*.
 - **Investigator:** "Investigates a research question in several steps: explores it, plans,
@@ -166,8 +167,8 @@ Mini-Me SHALL ship with twenty Mini-Mes:
 - **Diagnostic Analytics:** "Looks into why something happened in a data table: compares
   groups, finds what goes with an outcome and checks for confounders, or follows a trend over
   time"; the Workflow described by the Diagnostic Analytics requirement below.
-- **Coder:** "Writes and runs Python on your files to answer a request"; one Step running
-  *Run Python*, a Trait whose adapter is `code`.
+- **Coder:** "Writes and runs Python on your files to answer a request, from statistics to custom
+  figures"; one Step running *Run Python*, a Trait whose adapter is `code`.
 - **Predictive Analytics:** "Builds predictive models from a data table with leakage-safe
   validation and uses saved models to predict new rows with uncertainty intervals"; the
   Workflow described by the Predictive Analytics requirement below.
@@ -200,6 +201,11 @@ Their colours follow DESIGN.md's Mini-Me colour family, and no two share a colou
 - **WHEN** the user sends "#field-trial.csv plot yield over the season" without a mention,
   and routing picks Plotter
 - **THEN** Plotter answers by running *Plot*
+
+#### Scenario: Coder draws its own figure
+- **WHEN** the user sends "@Coder #field-trial.csv what is the mean yield per variety? Make a plot
+  showing it"
+- **THEN** Coder answers with the means and its own figure, and the request is not handed to Plotter
 
 ### Requirement: A Mini-Me is shown by name, avatar and colour
 The UI SHALL get the list of Mini-Mes (ID, name, description, colours, avatar, group) from the
