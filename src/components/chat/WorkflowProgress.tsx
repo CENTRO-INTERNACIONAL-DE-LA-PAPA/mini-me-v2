@@ -63,8 +63,8 @@ export function approvalAnswers(
 
 /** Where a reply's components go, so text still arriving never pushes one down: each shows
  * with its done Step run, under `byStep` at its index in `steps`. Once the reply ended, those no
- * Step added, those of Step runs that show their results, and a one-Step Workflow's are also
- * the reply's own, below its text, as is an approval while the reply waits on it. */
+ * Step added and a one-Step Workflow's are also the reply's own, below its text, as is an
+ * approval while the reply waits on it. */
 export function componentPlaces(
   steps: MessageStep[],
   components: Component[],
@@ -88,7 +88,7 @@ export function componentPlaces(
     if (index != null && step?.done) {
       byStep.set(index, [...(byStep.get(index) ?? []), component]);
     }
-    if (ended && (index == null || step?.show_results || (oneStep && index === 0))) {
+    if (ended && (index == null || (oneStep && index === 0))) {
       own.push(component);
     }
   }

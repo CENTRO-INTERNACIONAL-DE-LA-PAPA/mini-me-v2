@@ -57,7 +57,6 @@ export interface MessageStep {
   name: string;
   output: string | null;
   done: boolean;
-  show_results: boolean;
 }
 
 export type LogicKind = "action" | "assumption";
@@ -124,7 +123,6 @@ export type KnownEvent = Envelope &
           step_id: string;
           type: MessageStep["type"];
           name: string;
-          show_results: boolean;
         };
       }
     | {
@@ -420,7 +418,7 @@ export type ApprovalAnswer = { approved: boolean } | { text: string } | { skippe
 
 /** A node of a Workflow: a Trait Step or a control Step. */
 export type WorkflowStep = { id: string; label?: string } & (
-  | { type: "trait"; trait: Uuid; show_results?: boolean }
+  | { type: "trait"; trait: Uuid }
   | { type: "approval"; prompt: string; answer?: "text"; questions_by?: "model" }
   | { type: "condition"; question: string; branches: WorkflowBranch[] }
   | { type: "loop"; question: string; max_iterations: number; steps: WorkflowStep[] }
