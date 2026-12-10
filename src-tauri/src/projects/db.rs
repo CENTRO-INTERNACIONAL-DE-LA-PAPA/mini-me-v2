@@ -6,7 +6,7 @@ use rusqlite::{Connection, OpenFlags};
 
 use crate::error::{AppError, AppResult};
 
-pub const SCHEMA_VERSION: i32 = 16;
+pub const SCHEMA_VERSION: i32 = 17;
 
 /// Ordered migrations; entry `i` upgrades the schema from version `i` to `i + 1`.
 const MIGRATIONS: &[&str] = &[r#"
@@ -225,6 +225,18 @@ ALTER TABLE comment_threads DROP COLUMN opened_from;
 "#,
     r#"
 ALTER TABLE message_steps ADD COLUMN show_results INTEGER NOT NULL DEFAULT 0;
+"#,
+    r#"
+CREATE TABLE message_logic (
+    message_id     TEXT NOT NULL REFERENCES messages(id),
+    position       INTEGER NOT NULL,
+    kind           TEXT NOT NULL,
+    text           TEXT NOT NULL,
+    correction     TEXT,
+    component_ids  TEXT NOT NULL,
+    step_index     INTEGER,
+    PRIMARY KEY (message_id, position)
+);
 "#,
     r#"
 -- A conversation's sync revision, bumped on anything usage-data sync cares about. A title
@@ -506,9 +518,47 @@ mod tests {
     }
 
     #[test]
-    fn a_version_15_database_backfills_message_sequence_numbers_in_order() {
+    fn a_version_15_database_upgrades_and_stores_message_logic() {
         let (_dir, path) = at_version(
             15,
+            "INSERT INTO conversations (id, title, created_at, last_activity_at) \
+             VALUES ('c', 'Trial', 1, 1); \
+             INSERT INTO messages (id, conversation_id, author_kind, author_id, content, \
+             status, attachments, text_components, created_at) \
+             VALUES ('m', 'c', 'mini_me', 'profiler', 'done', 'complete', '[]', '[]', 1);",
+        );
+        let conn = open(&path).unwrap();
+        assert_eq!(user_version(&conn).unwrap(), SCHEMA_VERSION);
+        conn.execute(
+            "INSERT INTO message_logic \
+             (message_id, position, kind, text, correction, component_ids, step_index) \
+             VALUES ('m', 0, 'action', 'Read trial.csv', NULL, '[]', 0)",
+            [],
+        )
+        .unwrap();
+        let stored: (String, String, Option<i64>) = conn
+            .query_row(
+                "SELECT kind, text, step_index FROM message_logic WHERE message_id = 'm' \
+                 AND position = 0",
+                [],
+                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+            )
+            .unwrap();
+        assert_eq!(stored, ("action".into(), "Read trial.csv".into(), Some(0)));
+        assert!(conn
+            .execute(
+                "INSERT INTO message_logic \
+                 (message_id, position, kind, text, correction, component_ids, step_index) \
+                 VALUES ('missing', 0, 'action', 'orphan', NULL, '[]', NULL)",
+                [],
+            )
+            .is_err());
+    }
+
+    #[test]
+    fn a_version_16_database_backfills_message_sequence_numbers_in_order() {
+        let (_dir, path) = at_version(
+            16,
             "INSERT INTO conversations (id, title, created_at, last_activity_at) \
              VALUES ('c', 'Trial', 1, 1); \
              INSERT INTO messages (id, conversation_id, author_kind, author_id, content, \

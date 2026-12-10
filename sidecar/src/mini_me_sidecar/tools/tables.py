@@ -91,7 +91,9 @@ async def show_table(
         name = str(asset.get("name", ""))
         if not name.lower().endswith(TABLE_EXTENSIONS):
             raise ToolError("Only CSV, TSV and Excel files can be shown as tables.")
-        table = await read_table(ctx, asset_id, name)
+        table = ctx.reads.get(("table", asset_id))
+        if table is None:
+            table = ctx.reads[("table", asset_id)] = await read_table(ctx, asset_id, name)
         data = table_data(table.frame, title=title or name, source=name, sheet=table.sheet)
         source_id = asset_id
     elif columns is not None and rows is not None:

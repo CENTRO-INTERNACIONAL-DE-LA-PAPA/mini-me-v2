@@ -60,6 +60,20 @@ export interface MessageStep {
   show_results: boolean;
 }
 
+export type LogicKind = "action" | "assumption";
+
+/** One plain-language action or assumption recorded while a Mini-Me produced a reply. */
+export interface LogicEntry {
+  kind: LogicKind;
+  text: string;
+  /** Editable follow-up draft for an assumption, when the Trait supplied one. */
+  correction?: string | null;
+  /** Components of the same reply this entry contributed to, or empty for reply-only logic. */
+  component_ids: Uuid[];
+  /** Index in the reply's `steps` of the Step run that recorded it; absent otherwise. */
+  step_index?: number | null;
+}
+
 export interface Message {
   id: Uuid;
   author: Author;
@@ -123,6 +137,7 @@ export type KnownEvent = Envelope &
       }
     | { type: "attachment.added"; payload: { message_id: Uuid; asset: AssetRef } }
     | { type: "component.added"; payload: { message_id: Uuid; component: Component } }
+    | { type: "logic.added"; payload: { message_id: Uuid; entry: LogicEntry } }
     | { type: "reaction.added"; payload: { message_id: Uuid; emoji: string; by: Author } }
     | { type: "reaction.removed"; payload: { message_id: Uuid; emoji: string; by: Author } }
   );

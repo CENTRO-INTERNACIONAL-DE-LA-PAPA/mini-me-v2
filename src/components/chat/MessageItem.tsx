@@ -1,13 +1,16 @@
 import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { cn } from "@/lib/utils";
-import { memo, useCallback, useState } from "react";
+import { memo, useCallback, useMemo, useState } from "react";
 import { errorMessage } from "../../api";
 import type { MessageView, Reaction } from "../../protocol/eventStore";
 import { segments } from "../../protocol/references";
-import type { AssetRef, MiniMe } from "../../protocol/types";
+import type { AssetRef, LogicEntry, MessageStep, MiniMe } from "../../protocol/types";
 import { formatClock, formatSize } from "../../lib/format";
 import { approvalState } from "../interactive/approval";
+import { ComponentCard } from "../interactive/ComponentCard";
+import { LogicPanel, ReplyLogicContext } from "../interactive/logic";
 import { JevDebugBlock } from "./JevDebugBlock";
 import { ReplyDebugBlock } from "./ReplyDebugBlock";
 import { Markdown } from "./Markdown";
@@ -91,6 +94,17 @@ export const MessageItem = memo(function MessageItem({
   // An approval shows only while it asks; once answered, the progress card shows its answer.
   const shown = own.filter(
     (c) => c.kind !== "approval" || approvalState(c.answer, message.status) === "asking",
+  );
+  const replyLogic = useMemo(
+    () => ({ logic: message.logic, miniMe: authorMiniMe, miniMeName: name }),
+    [message.logic, authorMiniMe, name],
+  );
+  const visibleLogic = useMemo(
+    () =>
+      selectedStep
+        ? message.logic.filter((entry) => entry.step_index === selected)
+        : message.logic,
+    [message.logic, selectedStep, selected],
   );
 
   const openFile = useOpenFile(projectId, { onError: (e) => setError(errorMessage(e)) });
@@ -182,6 +196,7 @@ export const MessageItem = memo(function MessageItem({
 
   return (
     <div className="flex flex-col gap-2">
+      <ReplyLogicContext.Provider value={replyLogic}>
       <MiniMeSurface
         miniMe={authorMiniMe}
         render={<article />}
@@ -271,14 +286,59 @@ export const MessageItem = memo(function MessageItem({
           </p>
         )}
         {attachments}
+        <ReplyLogicSection
+          entries={visibleLogic}
+          steps={selectedStep ? undefined : message.steps}
+          miniMe={authorMiniMe}
+          miniMeName={name}
+        />
         <ReactionPills reactions={message.reactions} miniMe={miniMe} />
         {notes}
       </MiniMeSurface>
+      </ReplyLogicContext.Provider>
       {/* Outside the reply's colours, where it reads as a developer note, not part of the reply. */}
       {debugged && <ReplyDebugBlock projectId={projectId} messageId={message.id} />}
     </div>
   );
 });
+
+function ReplyLogicSection({
+  entries,
+  steps,
+  miniMe,
+  miniMeName,
+}: {
+  entries: LogicEntry[];
+  steps?: MessageStep[];
+  miniMe?: MiniMe;
+  miniMeName: string;
+}) {
+  const [open, setOpen] = useState(false);
+  if (entries.length === 0) return null;
+  return (
+    <div className="flex flex-col items-start gap-2">
+      <Button
+        variant="secondary"
+        size="xs"
+        aria-pressed={open}
+        aria-expanded={open}
+        onClick={() => setOpen((current) => !current)}
+      >
+        {open ? "Hide logic" : "Show logic"}
+      </Button>
+      {open && (
+        <ComponentCard>
+          <LogicPanel
+            entries={entries}
+            steps={steps}
+            miniMe={miniMe}
+            miniMeName={miniMeName}
+          />
+        </ComponentCard>
+      )}
+    </div>
+  );
+}
 
 function ReactionPills({
   reactions,

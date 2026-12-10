@@ -10,6 +10,7 @@ import { ItemMenu, type MenuAction } from "../shell/ItemMenu";
 import type { RendererProps, Renderers } from "./catalogue";
 import { FeatureButton } from "./featuring";
 import { useHeaderNotice } from "./HeaderNotice";
+import { ComponentLogicBand, ComponentLogicToggle } from "./logic";
 
 type Cell = string | number | boolean | null;
 
@@ -90,6 +91,7 @@ function TableView({
   const { columns, rows, title, total_rows, source } = preview as TableData;
   /** What the last action did, or why it failed, shown in the header for a moment. */
   const notice = useHeaderNotice();
+  const [logicOpen, setLogicOpen] = useState(false);
   const [sorting, setSorting] = useState<Sorting | null>(null);
   const sorted = useMemo(
     () => sortRows(rows, columns[sorting?.column ?? 0]?.type === "number", sorting),
@@ -135,6 +137,11 @@ function TableView({
       actions={
         <>
           {notice.shown}
+          <ComponentLogicToggle
+            componentId={componentId}
+            open={logicOpen}
+            onToggle={() => setLogicOpen((open) => !open)}
+          />
           <FeatureButton componentId={componentId} />
           <ItemMenu name={title ?? "this table"} actions={actions} />
         </>
@@ -165,6 +172,7 @@ function TableView({
         )
       }
     >
+      {logicOpen && <ComponentLogicBand componentId={componentId} />}
       {/* Wide tables scroll sideways inside the card instead of widening the reply. */}
       <Table
         containerClassName="max-h-[420px] overflow-auto overscroll-contain"

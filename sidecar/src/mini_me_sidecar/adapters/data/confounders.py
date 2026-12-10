@@ -1,7 +1,7 @@
 """Check Confounders: one driver's coefficient alone, with controls, and within subgroups, from
 the same rows, with statsmodels."""
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 import pandas as pd
 
@@ -21,6 +21,9 @@ class Confounding:
     estimates: pd.DataFrame
     alone: float
     adjusted: float | None
+    rows: int = 0
+    missing_rows: int = 0
+    skipped_subgroups: list[str] = field(default_factory=list)
 
 
 def check(
@@ -37,20 +40,26 @@ def check(
     if controls:
         adjusted = _estimate("With " + ", ".join(controls), rows, outcome, [focus, *controls])
         found.append(adjusted)
+    skipped: list[str] = []
     if subgroups:
-        found += _within(rows, outcome, [focus, *controls], subgroups)
+        within, skipped = _within(rows, outcome, [focus, *controls], subgroups)
+        found += within
     return Confounding(
         pd.DataFrame(found, columns=COLUMNS),
         alone["Coefficient"],
         adjusted["Coefficient"] if adjusted else None,
+        rows=len(rows),
+        missing_rows=len(frame) - len(rows),
+        skipped_subgroups=skipped,
     )
 
 
 def _within(
     rows: pd.DataFrame, outcome: str, drivers: list[str], subgroups: str
-) -> list[dict[str, object]]:
+) -> tuple[list[dict[str, object]], list[str]]:
     labels = as_text(rows[subgroups])
     counts = labels.value_counts()
+    skipped = sorted(counts.index[counts < MIN_SUBGROUP_ROWS])
     counts = counts[counts >= MIN_SUBGROUP_ROWS]
     if len(counts) > MAX_SUBGROUPS:
         raise TraitError(
@@ -66,7 +75,7 @@ def _within(
             )
         except TraitError:
             continue
-    return found
+    return found, skipped
 
 
 def _estimate(

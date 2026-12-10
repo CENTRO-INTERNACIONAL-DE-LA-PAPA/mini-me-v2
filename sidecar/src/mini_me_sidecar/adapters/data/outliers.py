@@ -21,6 +21,8 @@ class Outliers:
     flagged: pd.DataFrame
     unusual_rows: int = 0
     notes: list[str] = field(default_factory=list)
+    forest_ran: bool = False
+    forest_skipped_rows: int = 0
 
 
 def detect(frame: pd.DataFrame, columns: list[str], multiple: float) -> Outliers:
@@ -64,6 +66,7 @@ def _forest(
     rows: pd.DataFrame, columns: list[str], reasons: dict[int, list[str]], result: Outliers
 ) -> None:
     complete = rows[columns].dropna().astype(float)
+    result.forest_skipped_rows = len(rows) - len(complete)
     if len(complete) < MIN_FOREST_ROWS:
         result.notes.append(
             f"Only {len(complete)} rows have every column, too few to find unusual rows across "
@@ -74,3 +77,4 @@ def _forest(
     for i in complete.index[unusual]:
         reasons[i].append("unusual across the columns")
     result.unusual_rows = int(unusual.sum())
+    result.forest_ran = True

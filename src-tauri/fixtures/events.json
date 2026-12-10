@@ -396,5 +396,49 @@
       "user_id": "0199d0a0-0000-7000-8000-0000000000e1"
     },
     "payload": { "message_id": "0199d0a0-0000-7000-8000-000000000106" }
+  },
+  {
+    "id": "0199d0a0-0000-7000-8000-000000000020",
+    "type": "logic.added",
+    "v": 1,
+    "project_id": "0199d0a0-0000-7000-8000-0000000000a1",
+    "conversation_id": "0199d0a0-0000-7000-8000-0000000000c1",
+    "seq": 20,
+    "ts": 1760000002000,
+    "origin": {
+      "installation_id": "0199d0a0-0000-7000-8000-0000000000f1",
+      "user_id": "0199d0a0-0000-7000-8000-0000000000e1"
+    },
+    "payload": {
+      "message_id": "0199d0a0-0000-7000-8000-000000000105",
+      "entry": {
+        "kind": "action",
+        "text": "Read field-trial.csv (240 rows, 12 columns).",
+        "component_ids": ["0199d0a0-0000-7000-8000-000000000301"],
+        "step_index": 0
+      }
+    }
+  },
+  {
+    "id": "0199d0a0-0000-7000-8000-000000000021",
+    "type": "logic.added",
+    "v": 1,
+    "project_id": "0199d0a0-0000-7000-8000-0000000000a1",
+    "conversation_id": "0199d0a0-0000-7000-8000-0000000000c1",
+    "seq": 21,
+    "ts": 1760000002100,
+    "origin": {
+      "installation_id": "0199d0a0-0000-7000-8000-0000000000f1",
+      "user_id": "0199d0a0-0000-7000-8000-0000000000e1"
+    },
+    "payload": {
+      "message_id": "0199d0a0-0000-7000-8000-000000000105",
+      "entry": {
+        "kind": "assumption",
+        "text": "Read the first sheet \"2024\" of harvest.xlsx (other sheets: \"2023\").",
+        "correction": "Use a different sheet of harvest.xlsx instead of \"2024\": ",
+        "component_ids": []
+      }
+    }
   }
 ]

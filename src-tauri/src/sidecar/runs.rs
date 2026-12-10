@@ -12,7 +12,7 @@ use uuid::Uuid;
 
 use crate::accounts::secrets::{SecretSource, is_provider};
 use crate::accounts::settings::CodeApproval;
-use crate::conversations::{self, ConversationStatus, PausedRun, usage};
+use crate::conversations::{self, ConversationStatus, NewLogicEntry, PausedRun, usage};
 use crate::documents::comments;
 use crate::error::{AppError, AppResult};
 use crate::library::user_library::LibraryStore;
@@ -688,6 +688,24 @@ impl Runs {
         }
     }
 
+    fn run_logic(&self, run_id: Uuid, call_id: Option<Uuid>, entry: NewLogicEntry) {
+        let target = {
+            let inner = self.lock();
+            inner.runs.get(&run_id).map(|run| {
+                let step_id = call_id
+                    .and_then(|id| run.calls.get(&id))
+                    .map(|(step_id, _)| step_id.clone());
+                (Arc::clone(&run.project), run.message_id, step_id)
+            })
+        };
+        let Some((project, message_id, step_id)) = target else {
+            self.log
+                .line(&format!("ignoring a frame for run {run_id}, which is not open"));
+            return;
+        };
+        let _ = conversations::append_logic(&project, message_id, step_id.as_deref(), entry);
+    }
+
     fn paused(&self, run_id: Uuid, step_id: String, paused: Paused) {
         let Some(run) = self.take(run_id) else {
             return;
@@ -756,6 +774,22 @@ impl Runs {
                     let state = project.lock();
                     let _ = state.append_debug_record(conversation_id, message_id, "reply", &entry);
                 }
+            }
+            SidecarFrame::RunLogic {
+                run_id,
+                call_id,
+                kind,
+                text,
+                correction,
+                component_ids,
+            } => {
+                let entry = NewLogicEntry {
+                    kind,
+                    text,
+                    correction,
+                    component_ids,
+                };
+                self.run_logic(run_id, call_id, entry);
             }
             SidecarFrame::StepStarted { run_id, step_id, call_id, name } => {
                 self.step_started(run_id, step_id, call_id, name);
@@ -1069,6 +1103,7 @@ pub mod test_support {
                     | EventKind::MessagePaused { message_id }
                     | EventKind::StepStarted { message_id, .. }
                     | EventKind::StepCompleted { message_id, .. }
+                    | EventKind::LogicAdded { message_id, .. }
                     | EventKind::MessageCancelled { message_id } => *message_id == reply,
                     _ => false,
                 })
@@ -1191,7 +1226,7 @@ mod tests {
     use crate::accounts::secrets::test_support::NoSecrets;
     use crate::conversations::{append_delta, complete_reply, stop_reply};
     use crate::projects::assets;
-    use crate::protocol::{EventKind, MessageStatus};
+    use crate::protocol::{EventKind, LogicKind, MessageStatus};
     use crate::sidecar::link::ModelCallStatus;
 
     #[test]
@@ -1282,6 +1317,14 @@ mod tests {
         f.runs.handle(SidecarFrame::RunDone { run_id });
         let before = f.reply_events(reply).len();
         f.runs.handle(SidecarFrame::RunDelta { run_id, text: "late".into() });
+        f.runs.handle(SidecarFrame::RunLogic {
+            run_id,
+            call_id: None,
+            kind: LogicKind::Action,
+            text: "Late entry.".into(),
+            correction: None,
+            component_ids: Vec::new(),
+        });
         f.runs.handle(SidecarFrame::RunError {
             run_id,
             error: ErrorInfo { code: "trait_error".into(), message: String::new() },
@@ -1355,6 +1398,55 @@ mod tests {
             .start(Arc::clone(&f.project), f.conversation, &message, spec("echo", json!({})), None)
             .unwrap_err();
         assert_eq!(err.code, "sidecar_unavailable");
+    }
+
+    #[test]
+    fn run_logic_resolves_step_index_and_bounds_text() {
+        let f = quick();
+        let (run_id, reply) = f.start("echo");
+        let first_call = f.step(run_id, STEP);
+        f.runs.handle(SidecarFrame::RunLogic {
+            run_id,
+            call_id: Some(first_call),
+            kind: LogicKind::Action,
+            text: "  Read trial.csv.  ".into(),
+            correction: None,
+            component_ids: Vec::new(),
+        });
+        f.runs.handle(SidecarFrame::RunLogic {
+            run_id,
+            call_id: Some(first_call),
+            kind: LogicKind::Action,
+            text: "   ".into(),
+            correction: None,
+            component_ids: Vec::new(),
+        });
+        f.runs.handle(SidecarFrame::StepCompleted { run_id, step_id: STEP.into(), output: None });
+
+        let second_call = f.step(run_id, STEP);
+        f.runs.handle(SidecarFrame::RunLogic {
+            run_id,
+            call_id: Some(second_call),
+            kind: LogicKind::Assumption,
+            text: "x".repeat(conversations::MAX_LOGIC_CHARS + 20),
+            correction: Some("Use sheet 2: ".into()),
+            component_ids: Vec::new(),
+        });
+
+        let logic: Vec<_> = f
+            .reply_events(reply)
+            .into_iter()
+            .filter_map(|e| match e {
+                EventKind::LogicAdded { entry, .. } => Some(entry),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(logic.len(), 2);
+        assert_eq!(logic[0].text, "Read trial.csv.");
+        assert_eq!(logic[0].step_index, Some(0));
+        assert_eq!(logic[1].text.chars().count(), conversations::MAX_LOGIC_CHARS);
+        assert_eq!(logic[1].correction.as_deref(), Some("Use sheet 2: "));
+        assert_eq!(logic[1].step_index, Some(1));
     }
 
 }

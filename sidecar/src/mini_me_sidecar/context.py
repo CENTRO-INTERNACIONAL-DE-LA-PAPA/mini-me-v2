@@ -4,8 +4,9 @@ import asyncio
 import base64
 import time
 import uuid
+from collections.abc import Sequence
 from dataclasses import dataclass
-from typing import Any, TypedDict, cast
+from typing import Any, Literal, TypedDict, cast
 
 from mini_me_sidecar.link import REDACTED, Link
 
@@ -236,6 +237,30 @@ class CallContext:
         self._link.send(
             {"type": "run.progress", "run_id": self.run_id, "label": label, "fraction": fraction}
         )
+
+    def logic(
+        self,
+        kind: Literal["action", "assumption"],
+        text: str,
+        *,
+        component_ids: Sequence[str] = (),
+        correction: str | None = None,
+    ) -> None:
+        """Records a plain-language action or assumption for this reply while the call is active."""
+        cleaned = text.strip()
+        if self.ended or not cleaned:
+            return
+        frame: dict[str, Any] = {
+            "type": "run.logic",
+            "run_id": self.run_id,
+            "call_id": self.call_id,
+            "kind": kind,
+            "text": cleaned,
+            "component_ids": list(dict.fromkeys(cid for cid in component_ids if cid)),
+        }
+        if correction:
+            frame["correction"] = correction
+        self._link.send(frame)
 
     async def read_asset(self, asset_id: str) -> bytes:
         """The whole content of an Asset of this call's Project."""

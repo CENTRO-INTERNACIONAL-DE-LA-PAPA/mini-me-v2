@@ -77,6 +77,7 @@ class SearchDataverse(Adapter):
         page = await ctx.search_dataverse(search)
         datasets = page.get("datasets") or []
         total = int(page.get("total") or 0)
+        ctx.logic("action", _search_logic(search, total))
         if not datasets:
             ctx.write("No datasets were found. Try other or fewer keywords.")
             return
@@ -89,3 +90,19 @@ class SearchDataverse(Adapter):
             text,
             "dataverse",
         )
+
+
+def _search_logic(search: dict[str, Any], total: int) -> str:
+    query = str(search.get("query") or "*").strip()
+    subject = "all datasets" if query == "*" else f'"{query}"'
+    from_year, to_year = search.get("from_year"), search.get("to_year")
+    if from_year is not None and to_year is not None:
+        when = f" from {from_year} to {to_year}"
+    elif from_year is not None:
+        when = f" from {from_year}"
+    elif to_year is not None:
+        when = f" up to {to_year}"
+    else:
+        when = ""
+    noun = "dataset" if total == 1 else "datasets"
+    return f"Searched CIP Dataverse for {subject}{when} ({total:,} matching {noun})"

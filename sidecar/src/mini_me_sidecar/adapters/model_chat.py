@@ -5,7 +5,7 @@ the model answers."""
 import json
 import sys
 import traceback
-from collections.abc import Collection
+from collections.abc import Collection, Sequence
 from typing import Any
 
 from langchain_core.messages import (
@@ -25,7 +25,7 @@ from mini_me_sidecar.adapters.providers import (
     provider_error,
     reported_stream,
 )
-from mini_me_sidecar.context import CallContext, Model, Secret, TraitError
+from mini_me_sidecar.context import CallContext, CoreRequestError, Model, Secret, TraitError
 from mini_me_sidecar.routing import mini_me_text
 from mini_me_sidecar.workflow.model import earlier_outputs_text
 
@@ -249,11 +249,15 @@ async def _answer(
 
 async def run_tool(ctx: CallContext, offered: dict[str, Any], call: dict[str, Any]) -> str:
     """Runs one tool call and returns its result, or its failure, as JSON for the model."""
-    tool = offered.get(str(call.get("name")))
+    name = str(call.get("name"))
+    tool = offered.get(name)
     if tool is None:
         return json.dumps({"error": f"There is no tool called {call.get('name')!r}."})
+    args = call.get("args") or {}
+    asset_id = str(args.get("asset_id") or "")
+    was_table_cached = ctx is not None and bool(asset_id) and ("table", asset_id) in ctx.reads
     try:
-        result = await tool.call(ctx, call.get("args") or {})
+        result = await tool.call(ctx, args)
     except TraitError as error:
         # The reply ended: nothing further can be saved or shown.
         if error.code == "call_not_active":
@@ -264,7 +268,223 @@ async def run_tool(ctx: CallContext, offered: dict[str, Any], call: dict[str, An
         print(f"[model] {tool.name} failed:", file=sys.stderr, flush=True)
         traceback.print_exc(file=sys.stderr)
         return json.dumps({"error": f"{tool.name} failed unexpectedly."})
+    if ctx is not None:
+        await _record_tool_logic(ctx, name, args, result, was_table_cached=was_table_cached)
     return json.dumps(result, ensure_ascii=False, default=str)
+
+
+async def _record_tool_logic(
+    ctx: CallContext,
+    name: str,
+    args: dict[str, Any],
+    result: dict[str, Any],
+    *,
+    was_table_cached: bool,
+) -> None:
+    if name == "read_file":
+        _record_read_file(ctx, args, result, was_table_cached=was_table_cached)
+    elif name == "read_component":
+        kind = str(result.get("kind") or "component").replace("-", " ").replace("_", " ")
+        author = await _component_author(ctx, str(args.get("component_id") or ""))
+        ctx.logic("action", f"Read {kind} component from {author}" if author else f"Read {kind} component")
+    elif name == "save_file":
+        saved_name = str(result.get("name") or args.get("name") or "")
+        if saved_name:
+            ctx.logic("action", f"Saved {saved_name}")
+    elif name == "show_table":
+        await _record_show_table(ctx, args, result)
+    elif name == "show_image":
+        image_name = await _asset_name(ctx, str(args.get("asset_id") or ""))
+        ctx.logic("action", f"Showed image {image_name}" if image_name else "Showed an image")
+    elif name == "write_document":
+        title = str(args.get("title") or "").strip()
+        doc_name = str(result.get("name") or "")
+        if title and doc_name:
+            ctx.logic("action", f'Created document "{title}" ({doc_name})')
+        elif title:
+            ctx.logic("action", f'Created document "{title}"')
+        elif doc_name:
+            ctx.logic("action", f"Created document {doc_name}")
+    elif name == "suggest":
+        doc_id = str(args.get("document_id") or "")
+        doc_name = (
+            str(ctx.document.get("name") or "")
+            if ctx.document and str(ctx.document.get("asset_id") or "") == doc_id
+            else ""
+        )
+        if not doc_name:
+            doc_name = await _asset_name(ctx, doc_id)
+        ctx.logic(
+            "action",
+            f"Suggested an edit to {doc_name}" if doc_name else "Suggested an edit to a document",
+        )
+    elif name == "hand_off":
+        target = str(result.get("handed_to") or args.get("mini_me") or "")
+        if target:
+            file_id = str(args.get("file") or "")
+            file_name = await _asset_name(ctx, file_id) if file_id else ""
+            detail = f" with {file_name}" if file_name else ""
+            ctx.logic("action", f"Handed off follow-up to {target}{detail}")
+    elif name == "run_python":
+        await _record_run_python(ctx, args, result)
+
+
+def _record_read_file(
+    ctx: CallContext,
+    args: dict[str, Any],
+    result: dict[str, Any],
+    *,
+    was_table_cached: bool,
+) -> None:
+    file_name = str(result.get("name") or "")
+    if not file_name:
+        return
+    start = int(result.get("start") or 0)
+    if "total_rows" in result:
+        total_rows = int(result["total_rows"])
+        table = ctx.reads.get(("table", str(args.get("asset_id") or "")))
+        cols = table.frame.shape[1] if table is not None else None
+        if start > 0:
+            ctx.logic(
+                "action",
+                f"Read more rows of {file_name} from row {start + 1:,} "
+                f"({_plural(total_rows, 'row')} total)",
+            )
+        else:
+            size = (
+                f"{_plural(total_rows, 'row')}, {_plural(cols, 'column')}"
+                if cols is not None
+                else _plural(total_rows, "row")
+            )
+            if table is not None and table.sheet is not None:
+                ctx.logic("action", f'Read sheet "{table.sheet}" of {file_name} ({size})')
+            else:
+                ctx.logic("action", f"Read {file_name} ({size})")
+        if not was_table_cached and table is not None and table.sheet_defaulted and table.sheet:
+            _record_default_sheet(ctx, table)
+    else:
+        total_chars = int(result.get("total_characters") or 0)
+        if start > 0:
+            ctx.logic(
+                "action",
+                f"Read more of {file_name} from character {start + 1:,} "
+                f"({_plural(total_chars, 'character')} total)",
+            )
+        else:
+            ctx.logic("action", f"Read {file_name} ({_plural(total_chars, 'character')})")
+
+
+async def _record_show_table(
+    ctx: CallContext, args: dict[str, Any], result: dict[str, Any]
+) -> None:
+    cid = str(result.get("component_id") or "")
+    target = [cid] if cid else []
+    total_rows = int(result.get("total_rows") or 0)
+    asset_id = str(args.get("asset_id") or "")
+    if asset_id:
+        table = ctx.reads.get(("table", asset_id))
+        file_name = table.name if table is not None else await _asset_name(ctx, asset_id)
+        if table is not None and table.sheet is not None:
+            ctx.logic(
+                "action",
+                f'Showed sheet "{table.sheet}" of {file_name} as a table '
+                f"({_plural(total_rows, 'row')})",
+                component_ids=target,
+            )
+        else:
+            label = file_name or "a file"
+            ctx.logic(
+                "action",
+                f"Showed {label} as a table ({_plural(total_rows, 'row')})",
+                component_ids=target,
+            )
+        if table is not None and table.sheet_defaulted and table.sheet:
+            _record_default_sheet(ctx, table, component_ids=target)
+        return
+    cols = len(args.get("columns") or [])
+    title = str(args.get("title") or "").strip()
+    size = f"{_plural(total_rows, 'row')}, {_plural(cols, 'column')}"
+    label = f'Showed table "{title}" ({size})' if title else f"Showed table ({size})"
+    ctx.logic("action", label, component_ids=target)
+
+
+async def _record_run_python(
+    ctx: CallContext, args: dict[str, Any], result: dict[str, Any]
+) -> None:
+    if "declined" in result:
+        ctx.logic("action", "Python run was declined")
+        return
+    if isinstance(result.get("error"), str):
+        ctx.logic("action", "Could not run Python")
+        return
+    assets = await _asset_names(ctx)
+    inputs = [assets[str(aid)] for aid in (args.get("inputs") or []) if str(aid) in assets]
+    saved = [
+        str(item["name"])
+        for item in (result.get("saved") or [])
+        if isinstance(item, dict) and item.get("name")
+    ]
+    base = f"Ran Python on {_listed(inputs)}" if inputs else "Ran Python"
+    if isinstance(result.get("error"), dict):
+        if saved:
+            ctx.logic("action", f"{base} (stopped with an error; saved {_listed(saved)})")
+        else:
+            ctx.logic("action", f"{base} (stopped with an error)")
+    elif saved:
+        ctx.logic("action", f"{base} and saved {_listed(saved)}")
+    else:
+        ctx.logic("action", base)
+
+
+def _record_default_sheet(
+    ctx: CallContext, table: Any, *, component_ids: Sequence[str] = ()
+) -> None:
+    # Imported here: tables.py loads pandas, which non-table tool calls never need.
+    from mini_me_sidecar.adapters.data.tables import default_sheet_assumption
+
+    text, correction = default_sheet_assumption(table.name, table.sheet, table.sheets)
+    ctx.logic("assumption", text, component_ids=component_ids, correction=correction)
+
+
+async def _asset_names(ctx: CallContext) -> dict[str, str]:
+    try:
+        found = await ctx.results()
+    except CoreRequestError:
+        return {}
+    return {
+        str(asset["id"]): str(asset["name"])
+        for asset in (found.get("assets") or [])
+        if asset.get("id") and asset.get("name")
+    }
+
+
+async def _asset_name(ctx: CallContext, asset_id: str) -> str:
+    if not asset_id:
+        return ""
+    return (await _asset_names(ctx)).get(asset_id, "")
+
+
+async def _component_author(ctx: CallContext, component_id: str) -> str:
+    if not component_id:
+        return ""
+    try:
+        found = await ctx.results()
+    except CoreRequestError:
+        return ""
+    for component in found.get("components") or []:
+        if str(component.get("id") or "") == component_id:
+            return str(component.get("author") or "")
+    return ""
+
+
+def _plural(count: int, singular: str) -> str:
+    return f"{count:,} {singular if count == 1 else singular + 's'}"
+
+
+def _listed(items: Sequence[str]) -> str:
+    if not items:
+        return ""
+    return ", ".join(items[:-1]) + (" and " if len(items) > 1 else "") + items[-1]
 
 
 def _material(

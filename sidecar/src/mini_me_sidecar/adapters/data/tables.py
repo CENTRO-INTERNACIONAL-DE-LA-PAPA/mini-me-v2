@@ -4,6 +4,7 @@ with pandas."""
 import csv
 import io
 import re
+from collections.abc import Sequence
 from dataclasses import dataclass, field
 from pathlib import PurePosixPath
 from typing import Any
@@ -34,9 +35,10 @@ class Table:
     frame: pd.DataFrame
     # For a CSV or TSV, the delimiter it was read with; written files keep it.
     delimiter: str | None = None
-    # For an Excel file, the sheet read and every sheet it has.
+    # For an Excel file, the sheet read, every sheet it has, and whether the first was defaulted.
     sheet: str | None = None
     sheets: list[str] = field(default_factory=list)
+    sheet_defaulted: bool = False
     # The Asset ID of the file the table was read from, when there is one.
     source_id: str | None = None
 
@@ -55,6 +57,38 @@ class TableSource:
 
     asset_id: str
     name: str
+
+
+@dataclass(frozen=True)
+class FallbackTable:
+    """A table picked without `#` or an attachment, with its reply note and logic assumption."""
+
+    source: TableSource
+    note: str
+    assumption: str
+    correction: str
+
+
+def plural(count: int, singular: str, plural_word: str | None = None) -> str:
+    word = singular if count == 1 else (plural_word or f"{singular}s")
+    return f"{count:,} {word}"
+
+
+def listed(items: Sequence[str]) -> str:
+    """`a`, `a and b`, or `a, b and c`."""
+    if not items:
+        return ""
+    return ", ".join(items[:-1]) + (" and " if len(items) > 1 else "") + items[-1]
+
+
+def default_sheet_assumption(name: str, sheet: str, sheets: Sequence[str]) -> tuple[str, str]:
+    """Assumption text and correction draft when an Excel file defaults to its first sheet."""
+    others = [f'"{s}"' for s in sheets if s != sheet]
+    extra = f" (other sheets: {listed(others)})" if others else ""
+    return (
+        f'Used sheet "{sheet}" of {name} as the first sheet{extra}',
+        f'Use a different sheet of {name} instead of "{sheet}": ',
+    )
 
 
 def table_sources(message: dict[str, Any]) -> list[TableSource]:
@@ -78,18 +112,28 @@ def table_sources(message: dict[str, Any]) -> list[TableSource]:
 
 def fallback_source(
     picked: dict[str, Any] | None, assets: list[dict[str, Any]]
-) -> tuple[TableSource, str] | None:
+) -> FallbackTable | None:
     """For a message naming no table: routing's `picked` file if a table, else the newest table
-    in `assets` the user can see, with a note saying which; None when neither has one."""
+    in `assets` the user can see, with reply and logic notes; None when neither has one."""
     if picked and str(picked.get("name", "")).lower().endswith(TABLE_EXTENSIONS):
         name = str(picked["name"])
         source = TableSource(asset_id=str(picked.get("asset_id")), name=name)
-        return source, f"Used `{name}`, the file your message seems to mean."
+        return FallbackTable(
+            source=source,
+            note=f"Used `{name}`, the file your message seems to mean.",
+            assumption=f"Used {name} (matched from your message without # or an attachment)",
+            correction=f"Use a different table instead of {name}: ",
+        )
     for asset in assets:
         name = str(asset.get("name", ""))
         if name.lower().endswith(TABLE_EXTENSIONS) and not asset.get("hidden"):
             source = TableSource(asset_id=str(asset.get("id")), name=name)
-            return source, f"Used `{name}`, the newest table in this Conversation."
+            return FallbackTable(
+                source=source,
+                note=f"Used `{name}`, the newest table in this Conversation.",
+                assumption=f"Used {name} as the newest table in this Conversation",
+                correction=f"Use a different table instead of {name}: ",
+            )
     return None
 
 
@@ -99,9 +143,16 @@ def parse_table(name: str, data: bytes, text: str = "") -> Table:
         if name.lower().endswith(".xlsx"):
             book = pd.ExcelFile(io.BytesIO(data), engine="openpyxl")
             sheets = [str(s) for s in book.sheet_names]
-            sheet = next((s for s in sheets if s in text), sheets[0])
+            named = next((s for s in sheets if s in text), None)
+            sheet = named if named is not None else sheets[0]
             frame = book.parse(sheet)
-            return Table(name, _typed(frame), sheet=sheet, sheets=sheets)
+            return Table(
+                name,
+                _typed(frame),
+                sheet=sheet,
+                sheets=sheets,
+                sheet_defaulted=named is None and len(sheets) > 1,
+            )
         content = _decode(data)
         delimiter = "\t" if name.lower().endswith(".tsv") else _delimiter(content)
         frame = pd.read_csv(io.StringIO(content), sep=delimiter)

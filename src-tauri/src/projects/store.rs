@@ -20,9 +20,9 @@ use crate::conversations::history::ComponentLabel;
 use crate::error::{AppError, AppResult};
 use crate::projects::paths::ProjectPaths;
 use crate::protocol::{
-    AssetRef, Author, AuthorKind, Component, ENVELOPE_VERSION, Event, EventKind,
-    Message, MessageStatus, MessageStep, MessageView, OpenedConversation, Origin, Progress,
-    Reaction, TextComponent, new_id, now_ms,
+    AssetRef, Author, AuthorKind, Component, ENVELOPE_VERSION, Event, EventKind, LogicEntry,
+    LogicKind, Message, MessageStatus, MessageStep, MessageView, OpenedConversation, Origin,
+    Progress, Reaction, TextComponent, new_id, now_ms,
 };
 use crate::sidecar::routing::ShownComponent;
 use crate::sync::locked;
@@ -405,6 +405,44 @@ impl ProjectState {
         Ok(position.map(|p| p - 1))
     }
 
+    pub fn message_component_ids(&self, message_id: Uuid) -> AppResult<HashSet<Uuid>> {
+        let mut stmt = self
+            .conn
+            .prepare("SELECT id FROM components WHERE message_id = ?1")?;
+        let rows = stmt.query_map(params![message_id.to_string()], |row| {
+            row.get::<_, String>(0)
+        })?;
+        let mut ids = HashSet::new();
+        for row in rows {
+            ids.insert(parse_id(&row?, "component")?);
+        }
+        Ok(ids)
+    }
+
+    fn logic_in(&self, conversation_id: Uuid) -> AppResult<HashMap<Uuid, Vec<LogicEntry>>> {
+        let mut stmt = self.conn.prepare(
+            "SELECT l.message_id, l.kind, l.text, l.correction, l.component_ids, l.step_index \
+             FROM message_logic l JOIN messages m ON m.id = l.message_id \
+             WHERE m.conversation_id = ?1 ORDER BY l.message_id, l.position",
+        )?;
+        let rows = stmt.query_map(params![conversation_id.to_string()], |row| {
+            Ok(LogicRow {
+                message_id: row.get(0)?,
+                kind: row.get(1)?,
+                text: row.get(2)?,
+                correction: row.get(3)?,
+                component_ids: row.get(4)?,
+                step_index: row.get(5)?,
+            })
+        })?;
+        let mut logic: HashMap<Uuid, Vec<LogicEntry>> = HashMap::new();
+        for row in rows {
+            let (message_id, entry) = row?.into_entry()?;
+            logic.entry(message_id).or_default().push(entry);
+        }
+        Ok(logic)
+    }
+
     /// `None` unless a message of the Conversation holds it.
     pub fn conversation_component(
         &self,
@@ -596,14 +634,19 @@ impl ProjectState {
                 Ok((row.get::<_, String>(0)?, row.get::<_, i64>(1)?))
             })?
             .collect::<Result<_, _>>()?;
+        let mut logic = self.logic_in(conversation_id)?;
         let mut views: Vec<MessageView> = messages
             .into_iter()
-            .map(|(_, message)| MessageView {
-                created_at: created.get(&message.id.to_string()).copied().unwrap_or_default(),
-                message,
-                reactions: Vec::new(),
-                progress: None,
-                failure: None,
+            .map(|(_, message)| {
+                let id = message.id;
+                MessageView {
+                    created_at: created.get(&id.to_string()).copied().unwrap_or_default(),
+                    logic: logic.remove(&id).unwrap_or_default(),
+                    message,
+                    reactions: Vec::new(),
+                    progress: None,
+                    failure: None,
+                }
             })
             .collect();
         let index: HashMap<Uuid, usize> =
@@ -785,6 +828,30 @@ impl ComponentRow {
     }
 }
 
+struct LogicRow {
+    message_id: String,
+    kind: String,
+    text: String,
+    correction: Option<String>,
+    component_ids: String,
+    step_index: Option<u32>,
+}
+
+impl LogicRow {
+    fn into_entry(self) -> AppResult<(Uuid, LogicEntry)> {
+        Ok((
+            parse_id(&self.message_id, "logic")?,
+            LogicEntry {
+                kind: LogicKind::parse(&self.kind).ok_or_else(|| unreadable("logic"))?,
+                text: self.text,
+                correction: self.correction,
+                component_ids: serde_json::from_str(&self.component_ids)?,
+                step_index: self.step_index,
+            },
+        ))
+    }
+}
+
 pub(crate) fn unreadable(what: &str) -> AppError {
     AppError::storage(format!("stored {what} is not readable"))
 }
@@ -910,6 +977,22 @@ fn apply_projection(tx: &Transaction<'_>, event: &Event) -> AppResult<()> {
                     component.step_index,
                     event.ts,
                     component.source_asset_id.map(|id| id.to_string())
+                ],
+            )?;
+        }
+        EventKind::LogicAdded { message_id, entry } => {
+            tx.execute(
+                "INSERT INTO message_logic \
+                 (message_id, position, kind, text, correction, component_ids, step_index) \
+                 SELECT ?1, COALESCE(MAX(position) + 1, 0), ?2, ?3, ?4, ?5, ?6 \
+                 FROM message_logic WHERE message_id = ?1",
+                params![
+                    message_id.to_string(),
+                    entry.kind.as_str(),
+                    entry.text,
+                    entry.correction,
+                    serde_json::to_string(&entry.component_ids)?,
+                    entry.step_index
                 ],
             )?;
         }

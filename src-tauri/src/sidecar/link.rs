@@ -9,10 +9,10 @@ use serde_json::Value;
 use uuid::Uuid;
 
 use crate::library::{Library, Workflow};
-use crate::protocol::{ErrorInfo, Message};
+use crate::protocol::{ErrorInfo, LogicKind, Message};
 
 /// The link protocol version. Both sides must report the same number.
-pub const SIDECAR_PROTOCOL: u32 = 24;
+pub const SIDECAR_PROTOCOL: u32 = 26;
 
 pub const REDACTED: &str = "[redacted]";
 
@@ -337,6 +337,17 @@ pub enum SidecarFrame {
         tokens_out: Option<i64>,
         duration_ms: Option<i64>,
         ttft_ms: Option<i64>,
+    },
+    #[serde(rename = "run.logic")]
+    RunLogic {
+        run_id: Uuid,
+        call_id: Option<Uuid>,
+        kind: LogicKind,
+        text: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        correction: Option<String>,
+        #[serde(default)]
+        component_ids: Vec<Uuid>,
     },
     #[serde(rename = "step.started")]
     StepStarted {
