@@ -295,7 +295,9 @@ fn drop_pending_upserts(conn: &Connection, conversation_id: Uuid) -> AppResult<(
     conn.execute(
         "DELETE FROM sync_outbox WHERE op = 'upsert' AND (entity_id = ?1 \
          OR entity_id IN (SELECT id FROM messages WHERE conversation_id = ?1) \
-         OR entity_id IN (SELECT id FROM model_calls WHERE conversation_id = ?1))",
+         OR entity_id IN (SELECT model_calls.id FROM model_calls \
+                          JOIN messages ON messages.id = model_calls.message_id \
+                          WHERE messages.conversation_id = ?1))",
         params![conversation_id.to_string()],
     )?;
     Ok(())
@@ -447,7 +449,6 @@ mod tests {
             &project.lock().conn,
             &Started {
                 id: call,
-                conversation_id: conversation,
                 message_id: reply,
                 call_id: new_id(),
                 run_id: new_id(),
@@ -556,10 +557,9 @@ mod tests {
             .lock()
             .conn
             .execute(
-                "INSERT INTO response_metrics (message_id, conversation_id, latency_ms, \
-                 active_duration_ms, ttft_ms, error_code, completed_at) \
-                 VALUES (?1, ?2, 0, 0, NULL, NULL, 0)",
-                params![reply.reply.to_string(), reply.conversation.to_string()],
+                "INSERT INTO response_metrics (message_id, latency_ms, active_duration_ms, \
+                 ttft_ms, error_code, completed_at) VALUES (?1, 0, 0, NULL, NULL, 0)",
+                params![reply.reply.to_string()],
             )
             .unwrap();
 

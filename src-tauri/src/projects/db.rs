@@ -248,10 +248,6 @@ UPDATE messages SET sequence_number = (
            OR (m2.created_at = messages.created_at AND m2.id <= messages.id))
 ) WHERE sequence_number IS NULL;
 
--- Lets `model_calls`/`response_metrics` declare a composite foreign key through this pair, so
--- their own `conversation_id` can never drift from the message's real one.
-CREATE UNIQUE INDEX messages_id_conversation_id ON messages(id, conversation_id);
-
 -- One row per model invocation, success or failure, captured independent of Developer Mode.
 -- Written twice: 'running' when it starts, every outcome column still null, and again with a
 -- terminal status once it resolves. A row still 'running' after a restart means the sidecar or
@@ -261,7 +257,6 @@ CREATE UNIQUE INDEX messages_id_conversation_id ON messages(id, conversation_id)
 -- `error_code`.
 CREATE TABLE model_calls (
     id              TEXT NOT NULL PRIMARY KEY,
-    conversation_id TEXT NOT NULL,
     message_id      TEXT NOT NULL REFERENCES messages(id),
     call_id         TEXT NOT NULL,
     run_id          TEXT NOT NULL,
@@ -276,40 +271,30 @@ CREATE TABLE model_calls (
     duration_ms     INTEGER CHECK (duration_ms IS NULL OR duration_ms >= 0),
     ttft_ms         INTEGER
         CHECK (ttft_ms IS NULL OR (ttft_ms >= 0 AND duration_ms IS NOT NULL AND ttft_ms <= duration_ms)),
-    cost_usd        NUMERIC CHECK (cost_usd IS NULL OR cost_usd >= 0),
-    cost_source     TEXT CHECK (cost_source IS NULL OR cost_source IN ('reported', 'estimated')),
     started_at      INTEGER NOT NULL,
     completed_at    INTEGER,
     -- A running call has no outcome field set at all yet; a terminal call always has one.
     CHECK (
         (status = 'running' AND completed_at IS NULL AND error_code IS NULL AND tokens_in IS NULL
-            AND tokens_out IS NULL AND duration_ms IS NULL AND ttft_ms IS NULL
-            AND cost_usd IS NULL AND cost_source IS NULL)
+            AND tokens_out IS NULL AND duration_ms IS NULL AND ttft_ms IS NULL)
         OR (status != 'running' AND completed_at IS NOT NULL)
     ),
-    CHECK (completed_at IS NULL OR completed_at >= started_at),
-    CHECK ((cost_usd IS NULL) = (cost_source IS NULL)),
-    FOREIGN KEY (message_id, conversation_id) REFERENCES messages(id, conversation_id)
+    CHECK (completed_at IS NULL OR completed_at >= started_at)
 );
 CREATE INDEX model_calls_by_message ON model_calls(message_id);
-CREATE INDEX model_calls_by_conversation ON model_calls(conversation_id);
-CREATE INDEX model_calls_running ON model_calls(status) WHERE status = 'running';
 
 -- One row per terminal reply. No status, token, cost or call-count column: each would only be
 -- a copy of the message's own status or a SUM/COUNT over `model_calls`, read fresh instead.
 -- `error_code` stays its own fact -- a reply can fail for a reason no single model call carries.
 CREATE TABLE response_metrics (
     message_id         TEXT NOT NULL PRIMARY KEY REFERENCES messages(id),
-    conversation_id    TEXT NOT NULL,
     latency_ms         INTEGER NOT NULL CHECK (latency_ms >= 0),
     active_duration_ms INTEGER NOT NULL
         CHECK (active_duration_ms >= 0 AND active_duration_ms <= latency_ms),
     ttft_ms            INTEGER CHECK (ttft_ms IS NULL OR (ttft_ms >= 0 AND ttft_ms <= latency_ms)),
     error_code         TEXT,
-    completed_at       INTEGER NOT NULL,
-    FOREIGN KEY (message_id, conversation_id) REFERENCES messages(id, conversation_id)
+    completed_at       INTEGER NOT NULL
 );
-CREATE INDEX response_metrics_by_conversation ON response_metrics(conversation_id);
 
 -- The one telemetry identity a conversation ever syncs under, for its whole local life --
 -- recorded before the first thing belonging to it is ever queued, and kept even after every
@@ -336,7 +321,6 @@ CREATE TABLE sync_outbox (
     CHECK (op = 'upsert' OR (op = 'delete' AND entity_type = 'conversation'))
 );
 CREATE INDEX sync_outbox_order ON sync_outbox(queued_at, id);
-CREATE INDEX sync_outbox_by_identity ON sync_outbox(telemetry_installation_id);
 "#,
 ];
 
@@ -541,28 +525,6 @@ mod tests {
             .unwrap()
         };
         assert_eq!((seq("m1"), seq("m3"), seq("m2")), (1, 2, 3));
-    }
-
-    #[test]
-    fn a_version_15_database_rejects_a_model_call_naming_the_wrong_conversation() {
-        let (_dir, path) = at_version(
-            15,
-            "INSERT INTO conversations (id, title, created_at, last_activity_at) \
-             VALUES ('a', 'A', 1, 1), ('b', 'B', 1, 1); \
-             INSERT INTO messages (id, conversation_id, author_kind, author_id, content, \
-             status, attachments, text_components, created_at) \
-             VALUES ('m', 'a', 'user', 'u', 'hi', 'complete', '[]', '[]', 1);",
-        );
-        let conn = open(&path).unwrap();
-        let err = conn
-            .execute_batch(
-                "INSERT INTO model_calls \
-                 (id, conversation_id, message_id, call_id, run_id, provider, model, status, \
-                 started_at, completed_at) \
-                 VALUES ('mc', 'b', 'm', 'call', 'run', 'anthropic', 'x', 'success', 1, 2);",
-            )
-            .unwrap_err();
-        assert!(err.to_string().contains("FOREIGN KEY"));
     }
 
     #[test]

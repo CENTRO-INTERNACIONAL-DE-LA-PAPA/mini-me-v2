@@ -900,13 +900,10 @@ mod tests {
             rows.collect::<Result<_, _>>().unwrap()
         };
         // Parents in the order their dependents are made: a component needs its message.
-        // Only a foreign key pointing at the parent's own `id` ties a row to it: a
-        // composite one naming (message_id, conversation_id) lists its second column here
-        // too, and that column is not what makes the row the parent's.
         for parent in ["conversations", "messages", "components"] {
             let tables = names(
                 "SELECT m.name FROM sqlite_master m, pragma_foreign_key_list(m.name) f \
-                 WHERE m.type = 'table' AND f.\"table\" = ?1 AND f.\"to\" = 'id'",
+                 WHERE m.type = 'table' AND f.\"table\" = ?1",
                 parent,
             );
             let parent_id: String = conn
@@ -915,8 +912,7 @@ mod tests {
             for table in tables {
                 let column: String = conn
                     .query_row(
-                        "SELECT \"from\" FROM pragma_foreign_key_list(?1) \
-                         WHERE \"table\" = ?2 AND \"to\" = 'id'",
+                        "SELECT \"from\" FROM pragma_foreign_key_list(?1) WHERE \"table\" = ?2",
                         params![table, parent],
                         |row| row.get(0),
                     )

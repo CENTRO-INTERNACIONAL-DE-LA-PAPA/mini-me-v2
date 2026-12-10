@@ -389,33 +389,35 @@ fn shareable(shared: bool, text: String, operation_id: Uuid, field: &str) -> Opt
 fn response_metric(conn: &Connection, operation_id: Uuid, message_id: Uuid) -> AppResult<Resolved> {
     let row = conn
         .query_row(
-            "SELECT conversation_id, latency_ms, active_duration_ms, ttft_ms, error_code, \
-             completed_at FROM response_metrics WHERE message_id = ?1",
+            "SELECT messages.conversation_id, latency_ms, active_duration_ms, ttft_ms, \
+             error_code, completed_at FROM response_metrics \
+             JOIN messages ON messages.id = response_metrics.message_id \
+             WHERE message_id = ?1",
             params![message_id.to_string()],
             |row| {
-                Ok((
-                    row.get::<_, String>(0)?,
-                    row.get::<_, i64>(1)?,
-                    row.get::<_, i64>(2)?,
-                    row.get::<_, Option<i64>>(3)?,
-                    row.get::<_, Option<String>>(4)?,
-                    row.get::<_, i64>(5)?,
-                ))
+                Ok(MetricRow {
+                    conversation_id: row.get(0)?,
+                    latency_ms: row.get(1)?,
+                    active_duration_ms: row.get(2)?,
+                    ttft_ms: row.get(3)?,
+                    error_code: row.get(4)?,
+                    completed_at: row.get(5)?,
+                })
             },
         )
         .optional()?;
-    let Some((conversation_id, latency, active, ttft, error_code, completed_at)) = row else {
+    let Some(row) = row else {
         return Ok(Resolved::Gone);
     };
     let entry = json!({
         "operation_id": operation_id,
         "message_id": message_id,
-        "conversation_id": parse_id(&conversation_id, "Conversation")?,
-        "latency_ms": latency,
-        "active_duration_ms": active,
-        "ttft_ms": ttft,
-        "error_code": error_code,
-        "completed_at": moment(completed_at)?,
+        "conversation_id": parse_id(&row.conversation_id, "Conversation")?,
+        "latency_ms": row.latency_ms,
+        "active_duration_ms": row.active_duration_ms,
+        "ttft_ms": row.ttft_ms,
+        "error_code": row.error_code,
+        "completed_at": moment(row.completed_at)?,
     });
     Ok(Resolved::Ready(Ready { operation_id, array: "response_metrics", entry }))
 }
@@ -423,10 +425,11 @@ fn response_metric(conn: &Connection, operation_id: Uuid, message_id: Uuid) -> A
 fn model_call(conn: &Connection, operation_id: Uuid, id: Uuid) -> AppResult<Resolved> {
     let row = conn
         .query_row(
-            "SELECT conversation_id, message_id, call_id, run_id, step_id, trait_id, provider, \
-             model, status, error_code, tokens_in, tokens_out, duration_ms, ttft_ms, \
-             CAST(cost_usd AS TEXT), cost_source, started_at, completed_at \
-             FROM model_calls WHERE id = ?1",
+            "SELECT messages.conversation_id, message_id, call_id, run_id, step_id, trait_id, \
+             provider, model, model_calls.status, error_code, tokens_in, tokens_out, \
+             duration_ms, ttft_ms, started_at, completed_at \
+             FROM model_calls JOIN messages ON messages.id = model_calls.message_id \
+             WHERE model_calls.id = ?1",
             params![id.to_string()],
             |row| {
                 Ok(ModelCallRow {
@@ -444,10 +447,8 @@ fn model_call(conn: &Connection, operation_id: Uuid, id: Uuid) -> AppResult<Reso
                     tokens_out: row.get(11)?,
                     duration_ms: row.get(12)?,
                     ttft_ms: row.get(13)?,
-                    cost_usd: row.get(14)?,
-                    cost_source: row.get(15)?,
-                    started_at: row.get(16)?,
-                    completed_at: row.get(17)?,
+                    started_at: row.get(14)?,
+                    completed_at: row.get(15)?,
                 })
             },
         )
@@ -477,16 +478,23 @@ fn model_call(conn: &Connection, operation_id: Uuid, id: Uuid) -> AppResult<Reso
         "tokens_out": row.tokens_out,
         "duration_ms": row.duration_ms,
         "ttft_ms": row.ttft_ms,
-        "cost_usd": row.cost_usd,
-        "cost_source": row.cost_source,
+        "cost_usd": null,
+        "cost_source": null,
         "started_at": moment(row.started_at)?,
         "completed_at": moment(completed_at)?,
     });
     Ok(Resolved::Ready(Ready { operation_id, array: "model_calls", entry }))
 }
 
-/// One invocation as the service needs it. `cost_usd` crosses the wire as a decimal string: the
-/// remote column is NUMERIC and a JSON number would round it through a double on the way.
+struct MetricRow {
+    conversation_id: String,
+    latency_ms: i64,
+    active_duration_ms: i64,
+    ttft_ms: Option<i64>,
+    error_code: Option<String>,
+    completed_at: i64,
+}
+
 struct ModelCallRow {
     conversation_id: String,
     message_id: String,
@@ -502,8 +510,6 @@ struct ModelCallRow {
     tokens_out: Option<i64>,
     duration_ms: Option<i64>,
     ttft_ms: Option<i64>,
-    cost_usd: Option<String>,
-    cost_source: Option<String>,
     started_at: i64,
     completed_at: Option<i64>,
 }
@@ -750,7 +756,6 @@ mod tests {
             &project.lock().conn,
             &Started {
                 id: new_id(),
-                conversation_id: conversation,
                 message_id: reply,
                 call_id: new_id(),
                 run_id: new_id(),

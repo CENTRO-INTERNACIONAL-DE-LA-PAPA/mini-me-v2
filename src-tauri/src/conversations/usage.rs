@@ -16,7 +16,6 @@ const INTERRUPTED: &str = "interrupted";
 /// One model invocation as it starts; nothing about how it ended is known yet.
 pub struct Started {
     pub id: Uuid,
-    pub conversation_id: Uuid,
     pub message_id: Uuid,
     /// The Trait call, decision or summary this invocation belongs to.
     pub call_id: Uuid,
@@ -60,13 +59,12 @@ fn status_name(status: ModelCallStatus) -> &'static str {
 /// stopped must not leave a row behind that the sweep already past it will never resolve.
 pub fn call_started(conn: &Connection, call: &Started) -> AppResult<()> {
     conn.execute(
-        "INSERT INTO model_calls (id, conversation_id, message_id, call_id, run_id, step_id, \
-         trait_id, provider, model, status, started_at) \
-         SELECT ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, 'running', ?10 \
-         FROM messages WHERE id = ?3 AND status IN ('streaming', 'paused')",
+        "INSERT INTO model_calls (id, message_id, call_id, run_id, step_id, trait_id, provider, \
+         model, status, started_at) \
+         SELECT ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, 'running', ?9 \
+         FROM messages WHERE id = ?2 AND status IN ('streaming', 'paused')",
         params![
             call.id.to_string(),
-            call.conversation_id.to_string(),
             call.message_id.to_string(),
             call.call_id.to_string(),
             call.run_id.to_string(),
@@ -203,12 +201,11 @@ fn record_response_metrics(
     let ttft_ms = span.first_text_at.map(|at| (at - reply.created_at).clamp(0, latency_ms));
     let active_duration_ms = (latency_ms - span.paused_ms).max(0);
     conn.execute(
-        "INSERT INTO response_metrics (message_id, conversation_id, latency_ms, \
-         active_duration_ms, ttft_ms, error_code, completed_at) \
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+        "INSERT INTO response_metrics (message_id, latency_ms, active_duration_ms, ttft_ms, \
+         error_code, completed_at) \
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
         params![
             id,
-            conversation_id,
             latency_ms,
             active_duration_ms,
             ttft_ms,
@@ -295,14 +292,13 @@ mod tests {
         (conversation, reply)
     }
 
-    fn running_call(project: &Project, conversation: Uuid, reply: Uuid) -> Uuid {
+    fn running_call(project: &Project, reply: Uuid) -> Uuid {
         let id = new_id();
         let state = project.lock();
         call_started(
             &state.conn,
             &Started {
                 id,
-                conversation_id: conversation,
                 message_id: reply,
                 call_id: new_id(),
                 run_id: new_id(),
@@ -332,8 +328,8 @@ mod tests {
     fn a_reply_that_ends_leaves_no_model_call_running() {
         for end in ["complete", "fail", "cancel"] {
             let (_dir, project) = temp_project();
-            let (conversation, reply) = streaming_reply(&project);
-            let call = running_call(&project, conversation, reply);
+            let (_, reply) = streaming_reply(&project);
+            let call = running_call(&project, reply);
 
             match end {
                 "complete" => {
@@ -350,8 +346,8 @@ mod tests {
     #[test]
     fn a_call_left_running_by_a_previous_session_is_failed_without_invented_numbers() {
         let (_dir, project) = temp_project();
-        let (conversation, reply) = streaming_reply(&project);
-        let call = running_call(&project, conversation, reply);
+        let (_, reply) = streaming_reply(&project);
+        let call = running_call(&project, reply);
 
         // The order `projects::open` uses: the invocations first, then the replies.
         recover_interrupted_calls(&project).unwrap();
@@ -363,8 +359,7 @@ mod tests {
             .query_row(
                 "SELECT COUNT(*) FROM model_calls WHERE id = ?1 AND status = 'failed' \
                  AND error_code = ?2 AND tokens_in IS NULL AND tokens_out IS NULL \
-                 AND duration_ms IS NULL AND ttft_ms IS NULL AND cost_usd IS NULL \
-                 AND cost_source IS NULL",
+                 AND duration_ms IS NULL AND ttft_ms IS NULL",
                 params![call.to_string(), INTERRUPTED],
                 |row| row.get(0),
             )
@@ -394,8 +389,8 @@ mod tests {
         const AHEAD: i64 = 3_600_000;
         for resolve in ["swept", "recovered"] {
             let (_dir, project) = temp_project();
-            let (conversation, reply) = streaming_reply(&project);
-            let call = running_call(&project, conversation, reply);
+            let (_, reply) = streaming_reply(&project);
+            let call = running_call(&project, reply);
             // The clock ran an hour fast when the invocation started and has since been put
             // right, so the moment it is resolved is already behind its own start.
             project
@@ -433,7 +428,7 @@ mod tests {
         let (conversation, reply) = streaming_reply(&project);
 
         // A first invocation that writes nothing the user sees, however fast it reports itself.
-        let silent = running_call(&project, conversation, reply);
+        let silent = running_call(&project, reply);
         let mut state = project.lock();
         call_finished(
             &state.conn,
@@ -457,7 +452,7 @@ mod tests {
         drop(state);
 
         // The second invocation is the one that writes the text the user finally sees.
-        running_call(&project, conversation, reply);
+        running_call(&project, reply);
         append_delta(&project, reply, "Late blight").unwrap();
         complete_reply(&project, reply).unwrap();
 

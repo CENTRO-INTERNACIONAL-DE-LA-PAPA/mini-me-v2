@@ -23,29 +23,9 @@ pub fn open(config_dir: &Path) -> AppResult<Connection> {
             conversation_id            TEXT NOT NULL,
             queued_at                  INTEGER NOT NULL,
             project_folder             TEXT NOT NULL
-        );
-        CREATE INDEX IF NOT EXISTS pending_deletes_order ON pending_deletes(queued_at, id);
-        CREATE INDEX IF NOT EXISTS pending_deletes_by_identity
-            ON pending_deletes(telemetry_installation_id);",
+        );",
     )?;
-    add_project_folder(&conn)?;
     Ok(conn)
-}
-
-/// Adds `project_folder` to a file that predates the column. Every instruction such a file holds
-/// was written once its Project's folder had already gone, so the empty default names a folder
-/// that does not exist and leaves them sendable, which is what they were.
-fn add_project_folder(conn: &Connection) -> AppResult<()> {
-    let present = conn
-        .prepare("SELECT 1 FROM pragma_table_info('pending_deletes') WHERE name = ?1")?
-        .exists(["project_folder"])?;
-    if !present {
-        conn.execute(
-            "ALTER TABLE pending_deletes ADD COLUMN project_folder TEXT NOT NULL DEFAULT ''",
-            [],
-        )?;
-    }
-    Ok(())
 }
 
 /// Keeps the remote deletions a Project is about to take down with it, each under the identity

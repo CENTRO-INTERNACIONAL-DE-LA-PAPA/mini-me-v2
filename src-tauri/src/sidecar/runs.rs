@@ -658,7 +658,6 @@ impl Runs {
                 Arc::clone(&run.project),
                 usage::Started {
                     id,
-                    conversation_id: run.conversation_id,
                     message_id: run.message_id,
                     call_id,
                     run_id,
