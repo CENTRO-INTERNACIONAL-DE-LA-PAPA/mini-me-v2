@@ -41,6 +41,36 @@ Two are deployed from this directory (`neon.ts`):
   a day rather than once an hour because every invocation wakes the database's compute, which
   the free plan bills by the time it is awake, and the retention window is measured in days.
 
+## Deployment
+
+`neon deploy` applies `neon.ts` to one branch: it creates or updates both functions there, arms
+the triggers they declare, and prints each function's invocation URL.
+
+```sh
+cd services/telemetry
+neon deploy --project-id blue-band-19101509 --branch dev --no-env-pull
+```
+
+`--no-env-pull` matters: without it the deploy writes the branch's `DATABASE_URL` into a local
+`.env` (so does `neon env pull`). Those files are gitignored, but the credential is still on disk
+afterwards.
+
+The CLI must be signed in (`neon auth`) as a member of the organization that owns the project;
+another account cannot see it at all, and the error says only "not an organization member".
+
+Deploying also arms `maintenance`'s `daily` trigger on that branch: from then on it runs at 03:00
+UTC on its own.
+
+A function's slug is part of its invocation URL and fixed for its lifetime, but the branch is in
+the hostname too, so every branch deployed to answers at its own address. The `dev` branch
+(`br-calm-surf-be2rq5fx`) serves:
+
+- `telemetry` — `https://br-calm-surf-be2rq5fx-telemetry.compute.c-9.us-east-2.aws.neon.tech/`
+- `maintenance` — `https://br-calm-surf-be2rq5fx-maintenance.compute.c-9.us-east-2.aws.neon.tech/`
+
+Migrations are not part of a deploy: run `npm run migrate` against the same branch first, with
+that branch's `DATABASE_URL_UNPOOLED`.
+
 ## Rate limiting
 
 Fixed windows counted in `rate_limit_counters`, not per isolate: a function that scales out would
