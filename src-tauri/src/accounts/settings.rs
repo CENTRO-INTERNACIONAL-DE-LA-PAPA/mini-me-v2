@@ -12,7 +12,7 @@ use crate::accounts::telemetry_sync::RevokedBy;
 use crate::app::features::{self, FEATURES, Feature};
 use crate::error::{AppError, AppResult};
 use crate::projects::paths::write_atomic;
-use crate::protocol::{Origin, new_id};
+use crate::protocol::{Origin, new_id, now_ms};
 use crate::sidecar::link::{ApiFormat, CallModel};
 
 const FILE_NAME: &str = "settings.json";
@@ -51,12 +51,14 @@ pub struct Settings {
     pub locked_features: Vec<String>,
     #[serde(default)]
     pub code_approval: CodeApproval,
-    /// Read once when a Conversation is created; usage metrics are always shared.
+    #[serde(default = "sharing_by_default")]
+    pub share_usage_data: bool,
+    /// When sharing was last turned on, in Unix ms; anything queued earlier is never sent.
     #[serde(default)]
-    pub share_conversation_history: bool,
+    pub sharing_since: Option<i64>,
     #[serde(default)]
     pub telemetry_installation_id: Option<Uuid>,
-    /// Blocks enrolling. Only the app's own revocation clears, when history sharing is turned on.
+    /// Blocks enrolling. Only the app's own revocation clears, when sharing is turned on.
     #[serde(default)]
     pub telemetry_revoked: Option<RevokedBy>,
     /// An identity whose enrollment was never answered, registered again rather than replaced.
@@ -64,10 +66,14 @@ pub struct Settings {
     pub telemetry_enrolling: Option<Uuid>,
 }
 
-/// `share_history` decides a Conversation's `share_content` once, when it is created.
+fn sharing_by_default() -> bool {
+    true
+}
+
+/// `share` decides a Conversation's `share_content` once, when it is created.
 #[derive(Debug, Clone, Copy, Default, PartialEq)]
 pub struct Consent {
-    pub share_history: bool,
+    pub share: bool,
     pub telemetry_installation_id: Option<Uuid>,
 }
 
@@ -212,7 +218,8 @@ impl Settings {
             unlocked_features: Vec::new(),
             locked_features: Vec::new(),
             code_approval: CodeApproval::Ask,
-            share_conversation_history: false,
+            share_usage_data: true,
+            sharing_since: None,
             telemetry_installation_id: None,
             telemetry_revoked: None,
             telemetry_enrolling: None,
@@ -262,11 +269,22 @@ impl Settings {
         }
     }
 
-    pub fn set_share_history(&mut self, on: bool) {
-        if on && !self.share_conversation_history && !self.admin_revoked() {
-            self.telemetry_revoked = None;
+    pub fn set_share_usage_data(&mut self, on: bool) {
+        if on && !self.share_usage_data {
+            self.sharing_since = Some(now_ms());
+            if !self.admin_revoked() {
+                self.telemetry_revoked = None;
+            }
         }
-        self.share_conversation_history = on;
+        self.share_usage_data = on;
+    }
+
+    pub fn sharing_cutoff(&self) -> i64 {
+        match (self.share_usage_data, self.sharing_since) {
+            (true, Some(since)) => since,
+            (true, None) => i64::MIN,
+            (false, _) => i64::MAX,
+        }
     }
 
     pub fn enrolled(&mut self, identity: Uuid) {
@@ -274,7 +292,7 @@ impl Settings {
         self.telemetry_enrolling = None;
     }
 
-    /// Nothing registers a fresh identity until the history switch goes off and on again.
+    /// Nothing registers a fresh identity until the sharing switch goes off and on again.
     pub fn forget_identity(&mut self) {
         self.telemetry_installation_id = None;
         self.telemetry_enrolling = None;
@@ -287,7 +305,7 @@ impl Settings {
 
     pub fn consent(&self) -> Consent {
         Consent {
-            share_history: self.share_conversation_history,
+            share: self.share_usage_data,
             telemetry_installation_id: self.telemetry_installation_id,
         }
     }
@@ -331,12 +349,6 @@ mod tests {
         assert!(settings.developer_mode(true));
         assert_eq!(settings.ai.model(), None);
         assert!(settings.unlocked_features.is_empty() && settings.locked_features.is_empty());
-        assert_eq!(
-            settings.consent(),
-            Consent::default(),
-            "no Conversation shares its text, and nothing has enrolled, in a file written before \
-             the switch existed"
-        );
 
         let without_custom = r#"{ "installation_id": "0199d0a0-0000-7000-8000-0000000000e1",
                                   "user_id": "0199d0a0-0000-7000-8000-0000000000e2",

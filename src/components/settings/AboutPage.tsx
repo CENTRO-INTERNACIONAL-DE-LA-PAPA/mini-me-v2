@@ -84,7 +84,7 @@ export function AboutPage({
             Show
           </Button>
         </SettingRow>
-        <UsageSharingRows />
+        <UsageSharingRow />
         <DeveloperModeRow />
       </div>
       <Collaboration />
@@ -92,39 +92,27 @@ export function AboutPage({
   );
 }
 
-function UsageSharingRows() {
+function UsageSharingRow() {
   const sharing = useUsageSharing();
   // A revocation reaches only the core, during a background drain.
   useEffect(reloadUsageSharing, []);
   const status = sharing.unavailable
     ? "CIP has stopped sharing from this computer, so nothing is sent, even with the switch on."
-    : (TROUBLE[sharing.trouble ?? "none"] ??
-      (sharing.identity
-        ? "Connected to CIP. Shared anonymously, never linked to your account."
-        : "Connecting to CIP. Nothing is sent until then."));
-
+    : !sharing.share_usage_data
+      ? "Off. Nothing is sent to CIP, except to delete conversations it already has."
+      : (TROUBLE[sharing.trouble ?? "none"] ??
+        (sharing.identity
+          ? "Connected to CIP. Shared anonymously, never linked to your account."
+          : "Connecting to CIP. Nothing is sent until then."));
   return (
-    <>
-      <SwitchRow
-        id="share-conversation-history"
-        label="Share conversation history"
-        description={
-          <>
-            Send CIP the title and messages of conversations you start while this is on, to help
-            improve Mini-Me. Turning it off doesn't affect conversations that already exist.
-            Mini-Me always shares how replies perform (time, tokens, errors), never what you
-            wrote.
-          </>
-        }
-        checked={sharing.share_conversation_history}
-        onChange={async (checked) =>
-          showUsageSharing(await api.setShareConversationHistory(checked))
-        }
-      />
-      <SettingRow label="Sharing status" description={status}>
-        <span />
-      </SettingRow>
-    </>
+    <SwitchRow
+      id="share-usage-data"
+      label="Share usage data with CIP"
+      description="Send CIP the conversations you start while this is on, to help improve Mini-Me."
+      status={status}
+      checked={sharing.share_usage_data}
+      onChange={async (checked) => showUsageSharing(await api.setShareUsageData(checked))}
+    />
   );
 }
 

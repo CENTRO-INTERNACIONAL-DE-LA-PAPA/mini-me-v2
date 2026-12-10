@@ -3,9 +3,9 @@
 ## Purpose
 
 Lets the team see how Mini-Me is actually used. Usage metrics — call latency, token usage,
-errors — are captured locally in full regardless of Developer Mode and shared with CIP's own
-ingestion service by every installation. Conversation titles and message content are shared only
-for conversations created while the user had that sharing on. Syncing is atomic, durable,
+errors — and conversations are always saved locally in full, regardless of Developer Mode. They
+are shared with CIP's own ingestion service only while the user's "Share usage data with CIP"
+switch is on, which it is by default, and only for conversations created while it was on. Syncing is atomic, durable,
 attributed to the right identity, and paced to spend little on the service.
 
 What the ingestion service itself must do is specified where it is implemented, in the `telemetry`
@@ -17,7 +17,7 @@ The endpoints this app is written against are `docs/usage-data-api-contract.md`.
 ### Requirement: Every model invocation is captured, streaming or not, with a durable lifecycle
 Every model invocation — whether it streams its answer or not — SHALL produce a local record at
 the moment it starts, with its outcome filled in once it finishes, regardless of Developer Mode
-or the sharing toggle in this spec. A record's outcome fields SHALL be filled on success, on
+or the sharing switch in this spec. A record's outcome fields SHALL be filled on success, on
 failure, and on cancellation; a record left without an outcome after an interruption SHALL be
 resolved to a failed outcome, never left to imply the call is still in progress indefinitely.
 
@@ -83,46 +83,41 @@ the time-to-first-token of any single one of them.
 - **THEN** the reply's own duration reflects the wall-clock time the reply took, not the sum of
   both calls' individual durations
 
-### Requirement: Usage metrics are always shared; conversation text is decided per conversation
-Usage metrics (call timings, tokens, errors, and conversation/message identifiers and status —
-never a title or message text) SHALL be shared for every conversation, without a toggle. Settings
-SHALL offer one toggle, "Share conversation history". Whether a conversation's title and message
-text are shared SHALL be decided once, from that toggle's state at the moment the conversation is
-created, and recorded with the conversation. It SHALL NOT change afterward, whatever the toggle
-does later: a conversation created with the toggle off SHALL never share its text, and one
-created with it on SHALL share the text of every message it ever holds. A conversation or message
-record SHALL be created and synced for every conversation as the parent of its metrics, with its
-title/content fields absent when the conversation does not share text.
+### Requirement: Everything is saved locally; only what the sharing switch allows is sent
+Model calls, reply metrics and conversations SHALL be saved in the Project's database every time,
+whatever the switch says. Settings SHALL offer one switch, "Share usage data with CIP", on by
+default. Whether a conversation is shared SHALL be decided once, from the switch's state when the
+conversation is created, and recorded with it. A shared conversation's records — its title, its
+messages' text, its reply metrics and its model calls — SHALL be queued for sending only while
+the switch is on. A conversation created while the switch is off SHALL never be sent, even after
+the switch is turned on.
 
-#### Scenario: Created while the toggle is off
-- **WHEN** a conversation is created while "Share conversation history" is off
-- **THEN** its conversation and message records sync with identifiers, status and metrics, and
-  never with its title or any message's text — even after the toggle is turned on
+#### Scenario: Created while the switch is off
+- **WHEN** a conversation is created while the switch is off, and the switch is later turned on
+- **THEN** nothing of that conversation is ever sent, and all of it stays saved locally
 
-#### Scenario: Created while the toggle is on, then the toggle is turned off
-- **WHEN** a conversation is created while "Share conversation history" is on, the toggle is
-  later turned off, and the user keeps writing in that conversation
-- **THEN** every message of that conversation, including the later ones, still syncs with its
-  text
+#### Scenario: Created while the switch is on
+- **WHEN** a conversation is created while the switch is on and the user keeps writing in it
+- **THEN** its title, every message's text, its reply metrics and its model calls are sent
 
 #### Scenario: A message's text is larger than the service accepts
-- **WHEN** a message of a conversation that shares its text holds more text than one request to
-  the service may carry
+- **WHEN** a message of a shared conversation holds more text than one request to the service may
+  carry
 - **THEN** the message record and its metrics are still sent, with the text left out
 
-### Requirement: Whether a conversation shares its text is fixed when it is created and durable
-The decision SHALL be stored with the conversation in the Project's own database, so that it
-survives an app restart, a closed Project, and any later change of the toggle, and so that the
-sender reads it from the conversation itself — never from the toggle's current state — every time
-it builds a batch. A conversation-delete operation SHALL be sent independent of it.
+### Requirement: Turning the switch off stops everything not yet sent, except deletions
+When the switch is turned off, anything queued and not yet sent SHALL be discarded unsent, and
+SHALL NOT be sent if the switch is turned on again. This SHALL hold for a Project that was closed
+when the switch changed. A conversation-delete operation SHALL still be sent while the switch is
+off. While the switch is off, the app SHALL contact the service for nothing else.
 
-#### Scenario: The toggle changes while the Project is closed
-- **WHEN** "Share conversation history" is turned off or on while a Project is closed, and that
-  Project is reopened and drained later
-- **THEN** each of its conversations syncs exactly as decided when it was created
+#### Scenario: The switch is turned off with data still queued
+- **WHEN** the switch is turned off while replies of shared conversations are still queued, and
+  later turned on again
+- **THEN** none of what was queued before it was turned off is sent
 
 #### Scenario: Deletion is unaffected
-- **WHEN** a conversation that shared its text is deleted after the toggle was turned off
+- **WHEN** a conversation that was shared is deleted while the switch is off
 - **THEN** the delete instruction for that conversation is still sent
 
 ### Requirement: Outbox writes are atomic with the data they describe
@@ -227,14 +222,15 @@ those instructions outside the Project's own files before removing them.
 
 ### Requirement: Automatic, transparent enrollment with a dedicated, self-generated credential
 An installation with no telemetry identity SHALL register one with the ingestion service on its
-own, as soon as a service address is configured and without any toggle being touched — usage
-metrics are always shared — unless it remembers a revocation (below). Registering SHALL need no
+own, as soon as a service address is configured and the sharing switch is on, unless it
+remembers a revocation (below). It SHALL NOT register while the switch is off. Registering SHALL need no
 code, account, password, CAPTCHA, or manual approval step. The credential SHALL be generated and
 stored locally before the registration request is sent, so that a lost response to that request
 never leaves the installation without its own credential.
 
 #### Scenario: A fresh installation
-- **WHEN** the app runs with a service address configured and has never registered
+- **WHEN** the app runs with a service address configured and the switch on, and has never
+  registered
 - **THEN** it generates and stores its credential, then enrolls automatically, without asking
   the user for anything, and retries on its own pace until the service answers
 
@@ -246,13 +242,13 @@ never leaves the installation without its own credential.
 
 ### Requirement: A definitively lost credential self-heals without reclaiming old data
 If the locally stored credential is lost — distinct from a temporary local error, a network
-error, or a credential the service revoked — and at least one consent tier is still on, the app
+error, or a credential the service revoked — and the sharing switch is on, the app
 SHALL automatically register a new telemetry identity and resume syncing under it. The new
 identity SHALL NOT inherit, backfill, or gain the ability to delete or retrieve the previous
 identity's already-synced or still-queued data.
 
 #### Scenario: Keychain wiped
-- **WHEN** the stored telemetry credential is gone and at least one consent tier is still on
+- **WHEN** the stored telemetry credential is gone and the sharing switch is on
 - **THEN** the app registers a fresh telemetry identity and new data syncs under it, without
   altering, reclaiming, or deleting anything synced — or still queued — under the old identity
 
@@ -266,28 +262,28 @@ credential that is still present locally. Sharing SHALL resume only after an exp
 - **WHEN** the app presents a credential that is still stored locally, and the service reports it
   as revoked
 - **THEN** the app does not generate or register a new identity on its own, and sync for that
-  installation stops until the user explicitly turns the conversation-history toggle off and
+  installation stops until the user explicitly turns the sharing switch off and
   back on
 
-### Requirement: Administrative revocation cannot be bypassed by the official client's own consent toggle
+### Requirement: Administrative revocation cannot be bypassed by the official client's own sharing switch
 The service tells the client which of the two a revocation was — the installation's own, or an
 administrative action's (`docs/usage-data-api-contract.md`). The official client SHALL remember, durably, when its own identity was revoked administratively — distinct from
 when it revoked itself — and SHALL NOT mint or register a new telemetry identity in response to
-turning the conversation-history toggle off and back on while that administrative revocation is
+turning the sharing switch off and back on while that administrative revocation is
 remembered. Resuming sharing for that installation after an administrative revocation SHALL
-require something other than the ordinary toggle action.
+require something other than the ordinary switch action.
 
 #### Scenario: The client revokes its own credential
 - **WHEN** the app itself requests revocation of its own credential (a deliberate "stop sharing"
   action)
-- **THEN** turning the conversation-history toggle off and back on afterward registers a fresh
+- **THEN** turning the sharing switch off and back on afterward registers a fresh
   identity and resumes sharing normally, as an ordinary lost-credential recovery would
 
 #### Scenario: An administrative action revokes the credential
 - **WHEN** the installation's credential is revoked by an action the client itself did not
   request, and the client later learns this
 - **THEN** the client does not register a new identity merely from turning the
-  conversation-history toggle off and back on, and this remains true across an app restart
+  sharing switch off and back on, and this remains true across an app restart
 
 ### Requirement: A queued operation leaves the outbox only once it is acknowledged
 The app SHALL remove a queued entry from its local outbox only once the service acknowledges that

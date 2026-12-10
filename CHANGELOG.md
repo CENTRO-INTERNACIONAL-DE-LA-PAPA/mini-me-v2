@@ -3,7 +3,7 @@
 ## New
 
 - Coder, a new Mini-Me, writes and runs Python on your files to answer a request. It shows you the code first and runs it only when you choose Run; in Settings → General you can let code run without asking. Its results show as tables and figures drawn with matplotlib, and the code it ran is folded under "Show code", after the results. Ask it to change a figure it drew, and it reuses that figure's code and data.
-- Mini-Me now shares with CIP how long replies take, which models they used and what went wrong, never a title or anything you wrote, to help improve it. Settings → About has a "Share conversation history" switch, off to start: conversations you create while it is on also send their title and messages, for as long as they exist; conversations created while it is off never do. Turning it off changes nothing for conversations that already exist.
+- Mini-Me can share your conversations with CIP, with how their replies performed (time, tokens, errors), to help improve it. Settings → About has a "Share usage data with CIP" switch, on to start. Only conversations you start while it is on are sent; turning it off stops sending anything new. Everything stays saved on your computer either way.
 - The Developer page has one "Show debug" switch in place of five. It shows what Jev and each AI model did under every message; those records are now kept for every message, so turning it on also shows earlier ones.
 - New documents cite Mini-Me: each comes with a `references.bib` file, and the preview and PDF end with References listing Mini-Me.
 - Mini-Mes can show an image file in their reply. Pin it to the Overview, copy it, or open it from its card, and find every image under the new Images tab in Files.

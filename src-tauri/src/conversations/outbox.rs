@@ -197,6 +197,9 @@ pub fn queue(
     let Some(identity) = consent.telemetry_installation_id else {
         return Ok(());
     };
+    if !consent.share || !shared(conn, conversation_id)? {
+        return Ok(());
+    }
     let identity = identity.to_string();
     if owner(conn, conversation_id)?.is_some_and(|owner| owner != identity) {
         return Ok(());
@@ -235,6 +238,26 @@ pub fn queue_delete(conn: &Connection, conversation_id: Uuid) -> AppResult<()> {
         "INSERT INTO sync_outbox (id, telemetry_installation_id, entity_type, entity_id, op, \
          queued_at) VALUES (?1, ?2, 'conversation', ?3, 'delete', ?4)",
         params![new_id().to_string(), identity, conversation_id.to_string(), now_ms()],
+    )?;
+    Ok(())
+}
+
+fn shared(conn: &Connection, conversation_id: Uuid) -> AppResult<bool> {
+    let shared = conn
+        .query_row(
+            "SELECT share_content FROM conversations WHERE id = ?1",
+            params![conversation_id.to_string()],
+            |row| row.get(0),
+        )
+        .optional()?;
+    Ok(shared.unwrap_or(false))
+}
+
+/// Discards queued upserts from before `cutoff`; deletions stay queued.
+pub fn discard_before(conn: &Connection, cutoff: i64) -> AppResult<()> {
+    conn.execute(
+        "DELETE FROM sync_outbox WHERE op = 'upsert' AND queued_at < ?1",
+        params![cutoff],
     )?;
     Ok(())
 }
@@ -349,7 +372,7 @@ mod tests {
 
     fn sharing(identity: Uuid) -> Consent {
         Consent {
-            share_history: true,
+            share: true,
             telemetry_installation_id: Some(identity),
             ..Consent::default()
         }
@@ -430,7 +453,7 @@ mod tests {
     #[test]
     fn every_path_that_ends_a_reply_queues_its_metrics_and_its_calls() {
         for ending in ["complete", "fail", "cancel", "stop", "approval"] {
-            let consent = Arc::new(Mutex::new(Consent::default()));
+            let consent = Arc::new(Mutex::new(Consent { share: true, ..Consent::default() }));
             let (_dir, project) = temp_project_sharing(Arc::clone(&consent));
             let reply = streaming_reply(&project);
             let component = (ending == "approval").then(|| pause(&project, reply.reply));
@@ -563,7 +586,7 @@ mod tests {
         let shared = create(&project).unwrap().id;
         send_message(&project, shared, text("shared"), new_id()).unwrap();
         project.lock().conn.execute("DELETE FROM sync_outbox", []).unwrap();
-        consent.lock().unwrap().share_history = false;
+        consent.lock().unwrap().share = false;
 
         delete(&project, shared).unwrap();
 
@@ -603,7 +626,7 @@ mod tests {
 
     #[test]
     fn a_reply_queues_the_message_it_answers_even_when_the_identity_came_after_it() {
-        let consent = Arc::new(Mutex::new(Consent::default()));
+        let consent = Arc::new(Mutex::new(Consent { share: true, ..Consent::default() }));
         let (_dir, project) = temp_project_sharing(Arc::clone(&consent));
         let conversation = create(&project).unwrap().id;
         let question = send_message(&project, conversation, text("why"), new_id()).unwrap();

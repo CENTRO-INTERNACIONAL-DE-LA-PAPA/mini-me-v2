@@ -225,23 +225,28 @@ impl AppState {
         if settings.admin_revoked() {
             return None;
         }
+        let sharing = settings.share_usage_data;
         let Some(identity) = settings.telemetry_installation_id else {
-            // One the app revoked itself waits for the history switch to go off and on.
-            if settings.telemetry_revoked.is_none() {
+            // One the app revoked itself waits for the sharing switch to go off and on.
+            if sharing && settings.telemetry_revoked.is_none() {
                 self.enroll(None);
             }
             return None;
         };
         // The keychain's credential proves only the identity being registered.
         if !telemetry_sync::credential_proves(identity, settings.telemetry_enrolling) {
-            self.enroll(Some(identity));
+            if sharing {
+                self.enroll(Some(identity));
+            }
             return None;
         }
         let service = telemetry_sync::Http::configured().ok()?;
         let token = match telemetry_sync::held_credential() {
             Ok(token) => token,
             Err(SyncError::CredentialLost) => {
-                self.enroll(Some(identity));
+                if sharing {
+                    self.enroll(Some(identity));
+                }
                 return None;
             }
             Err(_) => return None,
@@ -250,6 +255,7 @@ impl AppState {
 
         let projects: Vec<Arc<Project>> = locked(&self.open_projects).values().cloned().collect();
         for project in projects {
+            let _ = outbox::discard_before(&project.lock().conn, settings.sharing_cutoff());
             let batch = telemetry_drain::batch(&project.lock().conn, project.id, identity);
             let Ok(batch) = batch else { continue };
             if batch.is_empty() {
@@ -375,7 +381,7 @@ impl AppState {
 
     fn sharing(&self, settings: &Settings) -> UsageSharing {
         UsageSharing {
-            share_conversation_history: settings.share_conversation_history,
+            share_usage_data: settings.share_usage_data,
             unavailable: settings.admin_revoked(),
             identity: settings.telemetry_installation_id,
             // Read here, not remembered, so it still answers after a restart.
@@ -734,7 +740,7 @@ pub async fn set_developer_mode(state: State<'_, AppState>, on: bool) -> AppResu
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct UsageSharing {
-    pub share_conversation_history: bool,
+    pub share_usage_data: bool,
     pub unavailable: bool,
     pub identity: Option<Uuid>,
     pub trouble: Option<Trouble>,
@@ -771,11 +777,11 @@ pub async fn get_usage_sharing(state: State<'_, AppState>) -> AppResult<UsageSha
 }
 
 #[tauri::command(rename_all = "snake_case")]
-pub async fn set_share_conversation_history(
+pub async fn set_share_usage_data(
     state: State<'_, AppState>,
     on: bool,
 ) -> AppResult<UsageSharing> {
-    let settings = state.change_consent(|settings| settings.set_share_history(on))?;
+    let settings = state.change_consent(|settings| settings.set_share_usage_data(on))?;
     Ok(state.sharing(&settings))
 }
 

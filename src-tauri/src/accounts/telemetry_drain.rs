@@ -543,12 +543,12 @@ mod tests {
     use std::sync::{Arc, Mutex};
 
     use super::*;
-    use crate::accounts::settings::Consent;
+    use crate::accounts::settings::{Consent, Settings};
     use crate::accounts::telemetry_db;
     use crate::accounts::telemetry_sync::{Answer, SyncError};
     use crate::conversations::usage::{Started, call_started};
     use crate::conversations::{
-        SendMessageInput, complete_reply, create, send_message, start_reply,
+        SendMessageInput, complete_reply, create, delete, send_message, start_reply,
     };
     use crate::projects::store::Project;
     use crate::projects::test_support::temp_project_sharing;
@@ -613,10 +613,10 @@ mod tests {
         queued_sharing(true)
     }
 
-    fn queued_sharing(share_history: bool) -> (tempfile::TempDir, Project, Uuid) {
+    fn queued_sharing(share: bool) -> (tempfile::TempDir, Project, Uuid) {
         let identity = new_id();
         let consent = Consent {
-            share_history,
+            share,
             telemetry_installation_id: Some(identity),
             ..Consent::default()
         };
@@ -723,28 +723,32 @@ mod tests {
     }
 
     #[test]
-    fn text_goes_only_with_a_conversation_that_shares_it() {
-        for share_history in [false, true] {
-            let (_dir, project, identity) = queued_sharing(share_history);
-            let ready = batch(&project.lock().conn, project.id, identity).unwrap();
-            let payload = payload(&ready.ready);
+    fn only_what_was_queued_while_sharing_was_on_is_sent() {
+        let (_dir, project, identity) = queued_sharing(false);
+        let ready = batch(&project.lock().conn, project.id, identity).unwrap();
+        assert!(ready.is_empty(), "a Conversation created while sharing was off sends nothing");
 
-            let conversation = &payload["conversations"][0];
-            assert_eq!(conversation["share_content"], json!(share_history));
-            assert_eq!(
-                conversation.get("title").is_some(),
-                share_history,
-                "the title goes only with a conversation created while the switch was on"
-            );
-            for message in payload["messages"].as_array().unwrap() {
-                assert_eq!(
-                    message.get("content").is_some(),
-                    share_history,
-                    "so does every message's text, whatever the switch says now: {message}"
-                );
-            }
-            assert_eq!(payload["response_metrics"].as_array().unwrap().len(), 1);
-        }
+        let (_dir, project, identity) = queued_sharing(true);
+        let ready = batch(&project.lock().conn, project.id, identity).unwrap();
+        let shared = payload(&ready.ready);
+        assert_eq!(shared["conversations"][0]["share_content"], json!(true));
+        assert!(shared["conversations"][0].get("title").is_some());
+        assert_eq!(shared["response_metrics"].as_array().unwrap().len(), 1);
+
+        let gone = create(&project).unwrap().id;
+        delete(&project, gone).unwrap();
+        let config = tempfile::tempdir().unwrap();
+        let mut settings = Settings::load_or_create(config.path(), "1").unwrap();
+        settings.set_share_usage_data(true);
+        settings.set_share_usage_data(false);
+        outbox::discard_before(&project.lock().conn, settings.sharing_cutoff()).unwrap();
+        let ready = batch(&project.lock().conn, project.id, identity).unwrap();
+        let left = payload(&ready.ready);
+        assert_eq!(
+            left.as_object().unwrap().keys().collect::<Vec<_>>(),
+            vec!["deletes"],
+            "turning sharing off leaves only deletions queued: {left}"
+        );
     }
 
     #[test]

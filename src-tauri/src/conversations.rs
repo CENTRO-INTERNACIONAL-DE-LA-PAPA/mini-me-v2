@@ -78,7 +78,7 @@ pub fn insert(conn: &Connection, consent: &Consent) -> AppResult<ConversationSum
     conn.execute(
         "INSERT INTO conversations (id, title, created_at, last_activity_at, share_content) \
          VALUES (?1, ?2, ?3, ?4, ?5)",
-        params![summary.id.to_string(), summary.title, now, now, consent.share_history],
+        params![summary.id.to_string(), summary.title, now, now, consent.share],
     )?;
     outbox::queue(conn, consent, summary.id, &[(Entity::Conversation, summary.id)])?;
     Ok(summary)

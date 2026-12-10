@@ -3,7 +3,7 @@ import type { UsageSharing } from "../protocol/types";
 import { sharedValue } from "./sharedValue";
 
 const UNKNOWN: UsageSharing = {
-  share_conversation_history: false,
+  share_usage_data: true,
   unavailable: false,
   identity: null,
   trouble: null,
@@ -16,3 +16,4 @@ export const useUsageSharing = usageSharing.use;
 export const showUsageSharing = usageSharing.show;
 
 export const reloadUsageSharing = usageSharing.reload;
+

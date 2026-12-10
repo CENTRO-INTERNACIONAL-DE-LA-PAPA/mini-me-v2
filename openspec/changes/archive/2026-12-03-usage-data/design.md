@@ -52,7 +52,7 @@ with a direct `conn.execute("UPDATE conversations SET title = ...")`, outside
 ## Goals / Non-Goals
 
 **Goals:** full visible conversation message content (not only titles) is in scope, gated by
-"Share conversation history", subject to legal/privacy review before any of it transmits for
+"Share usage data with CIP", subject to legal/privacy review before any of it transmits for
 real; real, durable per-model-call metrics (every invocation, streaming or not, success or
 failure, with time-to-first-token where meaningful) independent of Developer Mode; a
 per-conversation text-sharing decision, fixed when the conversation is created, that the server
@@ -255,24 +255,28 @@ drain time, plus a per-installation consent record on the server kept in step th
 it (a withdrawal racing a batch already built, and a reply whose parent could not be queued under
 history alone). The 2026-12-07 revision replaces it with a model that needs no comparison at all.
 
-**Usage metrics are always shared.** `response_metrics` and `model_calls` are sent for every
-conversation an installation holds an identity for; there is no toggle. Settings keeps one
-switch, "Share conversation history".
+**One switch, on by default, and everything is saved locally.** Settings has one switch, "Share
+usage data with CIP" (`Settings.share_usage_data`), on by default. Model calls, reply metrics and
+conversations are written to `project.sqlite` whatever it says; the switch decides only what is
+queued and sent.
 
-**Text sharing is decided per conversation, once.** `conversations.share_content` (local,
-migration 16→17) is written by `conversations::insert` from the switch's state at that moment
-and never changed. The drainer reads it from the conversation row when it builds each entry —
-`title` and `content` are included only when it is set — never from the switch. So turning the
-switch off affects only conversations created afterwards; turning it on backfills nothing; a
-Project closed while the switch moved needs no sweep; and there is no window in which a batch
-built under one state is sent under another, which is what the generations, the `/v1/consent`
-reconciliation and the deletions-only rule all existed to handle. All three are removed:
+**Sharing is decided per conversation, once.** `conversations.share_content` (local, migration
+17) is written by `conversations::insert` from the switch's state at that moment and never
+changed. `outbox::queue` queues a conversation's records only when it is set and the switch is on
+right then; a conversation created while the switch was off is never sent, so turning the switch
+on backfills nothing. Turning the switch on records `Settings.sharing_since`; every drain pass
+first discards queued upserts from before that moment, or every queued upsert while the switch is
+off (`outbox::discard_before`). Turning the switch off therefore stops everything not yet sent,
+including in a Project that was closed at the time, while deletions stay queued and are still
+sent. While the switch is off the app registers nothing and contacts the service only to delete.
+This replaces the generations, the `/v1/consent` reconciliation and the deletions-only rule, all
+removed:
 `Settings` loses `share_usage_metrics`, both generations, `telemetry_consent_rev` and
 `telemetry_consent_reported`; `sync_outbox` loses `metrics_gen_at_enqueue`/
 `history_gen_at_enqueue`; `telemetry_sync` loses `report_consent`.
 
 **Parent rows need no special case.** Every conversation and message is queued when it is
-created or ends, since metrics always need the parent row. A reply's `reply_to` chain is still
+created or ends while it is shared, since its metrics need the parent row. A reply's `reply_to` chain is still
 queued before it (`outbox::with_parents`) for the one case where the parent predates the
 identity, and each such row carries its text or not by its conversation's own flag — there is no
 "pointer that must not carry text", because a conversation's messages all share one decision.
@@ -615,10 +619,9 @@ branch, including the added `installations.revoked_reason` column), tracked by
 
 ## Pending institutional policy (not settled by this design)
 
-Two things changed in the 2026-12-07 revision that CIP's privacy office approved in a different
-form and should see again: usage metrics no longer have an opt-out (the earlier approval was "on
-by default, with a switch"), and conversation text is now decided per conversation when it is
-created rather than by the switch's state at send time. Unchanged from the prior revision:
+One thing changed that CIP's privacy office approved in a different form and should see again:
+metrics and conversation text now share one switch, on by default, and whether a conversation is
+shared is decided when it is created rather than by the switch's state at send time. Unchanged from the prior revision:
 whether message content actually ships once built and how users are told about it; the retention
 default (now configurable, 30 days unless set otherwise); the administrative privacy-request
 process's exact procedure; handling of data orphaned under a lost/rotated-away identity.

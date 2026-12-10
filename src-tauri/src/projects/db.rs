@@ -243,8 +243,8 @@ CREATE TABLE message_logic (
 -- change updates the row directly, without an event, so `last_seq` alone would miss it.
 ALTER TABLE conversations ADD COLUMN sync_rev INTEGER NOT NULL DEFAULT 0;
 
--- Whether a conversation shares its title and its messages' text, decided once from the "Share
--- conversation history" switch when the conversation is created and never changed.
+-- Whether a conversation is shared with CIP, decided once from the "Share usage data" switch
+-- when the conversation is created and never changed.
 ALTER TABLE conversations ADD COLUMN share_content INTEGER NOT NULL DEFAULT 0;
 
 -- A message's position within its conversation, independent of the event log's own `seq`

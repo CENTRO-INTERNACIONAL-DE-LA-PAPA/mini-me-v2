@@ -551,7 +551,7 @@ export type Trouble =
   | "unanswerable";
 
 export interface UsageSharing {
-  share_conversation_history: boolean;
+  share_usage_data: boolean;
   /** CIP revoked this installation, so turning the switch on shares nothing. */
   unavailable: boolean;
   identity: Uuid | null;

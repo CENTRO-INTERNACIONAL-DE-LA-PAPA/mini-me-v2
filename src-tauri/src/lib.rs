@@ -134,7 +134,7 @@ pub fn run() {
             ipc::take_whats_new,
             ipc::set_developer_mode,
             ipc::get_usage_sharing,
-            ipc::set_share_conversation_history,
+            ipc::set_share_usage_data,
             ipc::list_feature_flags,
             ipc::unlock_feature_flag,
             ipc::lock_feature_flag,
