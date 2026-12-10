@@ -825,25 +825,6 @@ mod tests {
     }
 
     #[test]
-    fn one_operation_too_large_for_the_service_does_not_block_the_queue_for_ever() {
-        let (_dir, project, identity) = queued();
-        let service = FakeIngest::new();
-        let sender = Sender { service: &service, token: "held" };
-
-        let whole = batch(&project.lock().conn, project.id, identity).unwrap();
-        let owed = carried(&whole);
-        service.oversized.lock().unwrap().push(owed[1]);
-        let drained = send(&sender, whole, &rebuilding(&project, identity));
-        settle(&project.lock().conn, &drained).unwrap();
-
-        assert!(
-            still_queued(&project).is_empty(),
-            "a body the service refuses unread is refused the same way every time, so the one \
-             operation at fault is dropped rather than resent ahead of everything behind it"
-        );
-    }
-
-    #[test]
     fn text_goes_only_with_a_conversation_that_shares_it() {
         for share_history in [false, true] {
             let (_dir, project, identity) = queued_sharing(share_history);

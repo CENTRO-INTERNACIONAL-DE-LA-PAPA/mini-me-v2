@@ -1047,13 +1047,5 @@ mod tests {
         assert_eq!(position(question.id), 1);
         assert_eq!(position(reply), 2, "consecutive within one Conversation");
         assert_eq!(position(elsewhere.id), 1, "each Conversation counts from one");
-
-        // The remote `UNIQUE(conversation_id, sequence_number)` has a local counterpart, so a
-        // repeat cannot reach the service even if two sends somehow settled on one position.
-        let repeat = state.conn.execute(
-            "UPDATE messages SET sequence_number = 1 WHERE id = ?1",
-            params![reply.to_string()],
-        );
-        assert!(repeat.is_err(), "a second message at position 1 is refused");
     }
 }

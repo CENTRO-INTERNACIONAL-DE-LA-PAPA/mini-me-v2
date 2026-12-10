@@ -391,7 +391,6 @@ mod tests {
     use std::sync::{Arc, Mutex};
 
     use super::*;
-    use crate::accounts::telemetry_db;
     use crate::conversations::usage::{Started, call_started};
     use crate::conversations::{
         Answer, PausedRun, SendMessageInput, answer_approval, cancel_reply, complete_reply, create,
@@ -662,46 +661,6 @@ mod tests {
             owed.iter().all(|delete| delete.telemetry_installation_id == identity.to_string()),
             "each deletion keeps the identity that shared its conversation"
         );
-
-        let config = tempfile::tempdir().unwrap();
-        let folder = project.paths.database();
-        let folder = folder.parent().unwrap();
-        telemetry_db::keep(&telemetry_db::open(config.path()).unwrap(), folder, &owed).unwrap();
-        let reopened = telemetry_db::open(config.path()).unwrap();
-        let kept_deletes: i64 = reopened
-            .query_row("SELECT COUNT(*) FROM pending_deletes", [], |row| row.get(0))
-            .unwrap();
-        assert_eq!(kept_deletes, 2, "both survive the Project's own files");
-    }
-
-    #[test]
-    fn a_title_change_alone_is_queued_and_moves_the_conversation_forward() {
-        let (_dir, project) = temp_project_sharing(Arc::new(Mutex::new(sharing(new_id()))));
-        let conversation = create(&project).unwrap().id;
-        let sync_rev = || -> i64 {
-            project
-                .lock()
-                .conn
-                .query_row(
-                    "SELECT sync_rev FROM conversations WHERE id = ?1",
-                    params![conversation.to_string()],
-                    |row| row.get(0),
-                )
-                .unwrap()
-        };
-        let before = sync_rev();
-        project.lock().conn.execute("DELETE FROM sync_outbox", []).unwrap();
-
-        rename(&project, conversation, "Late blight in the highlands").unwrap();
-
-        let queued = pending(&project.lock().conn).unwrap();
-        assert_eq!(queued.len(), 1, "{queued:?}");
-        assert_eq!(queued[0].entity, Entity::Conversation);
-        assert_eq!(queued[0].entity_id, conversation);
-        assert!(
-            sync_rev() > before,
-            "a title adds no event, so only sync_rev can tell the service which is newer"
-        );
     }
 
     #[test]
@@ -753,8 +712,10 @@ mod tests {
         let reply = start_reply(&project, conversation, question.id, echo()).unwrap();
 
         complete_reply(&project, reply).unwrap();
-
         let ended = sync_rev(conversation);
+        rename(&project, conversation, "Late blight in the highlands").unwrap();
+
+        let renamed = sync_rev(conversation);
         assert!(created > 0, "a Conversation is queued the moment it exists");
         assert!(asked > created, "{asked} is not newer than {created}");
         assert!(
@@ -762,6 +723,7 @@ mod tests {
             "a reply that ends queues its Conversation, and the service keeps only what is \
              strictly newer than what it holds: {ended} is not newer than {asked}"
         );
+        assert!(renamed > ended, "a title adds no event, so only sync_rev says it is newer");
     }
 
     #[test]

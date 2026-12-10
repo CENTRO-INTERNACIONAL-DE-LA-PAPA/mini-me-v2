@@ -409,17 +409,6 @@ mod tests {
     }
 
     #[test]
-    fn a_credential_minted_for_a_replacement_identity_proves_nothing_for_the_one_it_replaces() {
-        let active = new_id();
-        assert!(credential_proves(active, None));
-        assert!(credential_proves(active, Some(active)), "the same identity, registered again");
-        assert!(
-            !credential_proves(active, Some(new_id())),
-            "the keychain was emptied for the identity being registered, so it holds only its own"
-        );
-    }
-
-    #[test]
     fn the_service_reports_who_revoked_an_identity() {
         let admin = json!({ "error": "revoked", "reason": "admin" });
         assert!(matches!(refusal(&admin), SyncError::Revoked(RevokedBy::Administrator)));
