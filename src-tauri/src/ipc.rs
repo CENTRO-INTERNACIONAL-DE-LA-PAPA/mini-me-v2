@@ -66,16 +66,10 @@ const MODEL_TEST_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(6
 /// How long a draft may go without new text before it is stopped.
 const DRAFT_IDLE: std::time::Duration = std::time::Duration::from_secs(90);
 
-/// How often the usage-data queues are offered to the service. A pass that fails leaves
-/// everything queued for the next one, so this cadence is also the retry backoff. Every request
-/// wakes the service's database, which its free plan bills by the time it is awake, so a pass
-/// gathers five minutes of activity into one request rather than sending message by message.
+/// Also the retry backoff. Each request wakes the service's database, billed by the time awake.
 const DRAIN_EVERY: Duration = Duration::from_secs(5 * 60);
 
-/// The longest a `Retry-After` can hold the next pass back, so an outlandish value cannot stop
-/// sharing for good. It matches the longest window the service counts against -- a daily quota --
-/// because shortening a wait that quota asked for only spends the next day's allowance on
-/// requests it will refuse.
+/// Caps a `Retry-After`; a day matches the service's longest quota window.
 const DRAIN_BACKOFF: Duration = Duration::from_secs(24 * 60 * 60);
 
 /// Extra time for a Custom provider, often a local server that loads the model into its GPU on
@@ -96,14 +90,10 @@ pub struct AppState {
     app_version: String,
     data_root: PathBuf,
     settings: Mutex<Settings>,
-    /// The consent half of `settings`, shared with every open Project so a toggle reaches one
-    /// without it being reopened.
+    /// Shared with every open Project so a toggle reaches it without reopening.
     consent: Arc<Mutex<Consent>>,
-    /// Held while an identity is registered and saved, so two registrations cannot each mint one
-    /// and leave the keychain holding a credential the saved identity never presented -- which
-    /// would send one identity's queue authenticated as another.
+    /// Two concurrent registrations could leave a credential the saved identity never presented.
     enrolling: Mutex<()>,
-    /// Why registering last failed, until one succeeds.
     trouble: Mutex<Option<Trouble>>,
     /// The last Quarto lookup, shared with the check that gates a running Mini-Me's document tools.
     quarto: Arc<quarto::Known>,
@@ -229,33 +219,20 @@ impl AppState {
         })
     }
 
-    /// One pass over every open Project's queue and over the deletions their Projects left
-    /// behind, returning how long the service asked to be left alone for.
-    ///
-    /// Nothing leaves the device until an address is configured and an identity enrolled, and a
-    /// pass that reaches nobody simply leaves everything queued for the next one -- that cadence
-    /// is the retry backoff.
+    /// Returns how long the service asked to be left alone for.
     fn drain_usage_data(&self) -> Option<Duration> {
         let settings = self.settings();
         if settings.admin_revoked() {
             return None;
         }
         let Some(identity) = settings.telemetry_installation_id else {
-            // Usage metrics are shared by every installation, so an identity is registered here,
-            // on the app's own pace, rather than by anything the user does: a fresh install, an
-            // address configured later, a service that was down, a registration written down
-            // before its answer arrived. The one exception is an identity the service holds as
-            // revoked by the app itself, which the spec has wait for the user's explicit
-            // off-and-on of the history switch.
+            // One the app revoked itself waits for the history switch to go off and on.
             if settings.telemetry_revoked.is_none() {
                 self.enroll(None);
             }
             return None;
         };
-        // A registration started in place of this identity holds the keychain, and the credential
-        // there proves only the identity it was minted for: sending this one's queue with it
-        // would have the service store this one's data under the other. The registration is
-        // finished first, and the pass after it sends under whichever identity it settled on.
+        // The keychain's credential proves only the identity being registered.
         if !telemetry_sync::credential_proves(identity, settings.telemetry_enrolling) {
             self.enroll(Some(identity));
             return None;
@@ -263,8 +240,6 @@ impl AppState {
         let service = telemetry_sync::Http::configured().ok()?;
         let token = match telemetry_sync::held_credential() {
             Ok(token) => token,
-            // Nothing can prove this identity again, so a fresh one is registered here and sends
-            // from the next pass on; what is queued under the old one is dropped when it drains.
             Err(SyncError::CredentialLost) => {
                 self.enroll(Some(identity));
                 return None;
@@ -304,12 +279,6 @@ impl AppState {
         None
     }
 
-    /// Whether this pass must send nothing further, and how long to leave the service alone.
-    ///
-    /// A `Retry-After` is the identity's own pace, not one Project's: the next batch and the
-    /// deletions kept outside every Project are counted against the same quota. A refusal of the
-    /// identity itself is remembered -- administratively for good, the app's own so that turning
-    /// a toggle off and on again registers a fresh identity.
     fn stop_draining(&self, drained: &telemetry_drain::Drained) -> Option<Option<Duration>> {
         match drained.revoked {
             Some(RevokedBy::Administrator) => {
@@ -324,8 +293,7 @@ impl AppState {
         }
     }
 
-    /// Offers the queues to the service for as long as the app runs, waiting first: the state it
-    /// needs is only managed once `init` has returned.
+    /// Waits first: the state it needs is only managed once `init` has returned.
     fn drain_periodically(app: &AppHandle) {
         loop {
             std::thread::sleep(DRAIN_EVERY);
@@ -369,7 +337,6 @@ impl AppState {
         self.settings().developer_mode(self.is_canary)
     }
 
-    /// Which build this is, as the usage-data service records it.
     fn channel(&self) -> &'static str {
         match (cfg!(debug_assertions), self.is_canary) {
             (true, _) => "dev",
@@ -378,11 +345,7 @@ impl AppState {
         }
     }
 
-    /// Registers the telemetry identity sharing runs under, in place of `replacing` -- `None`
-    /// when nothing has enrolled yet, the saved identity when its credential is gone for good.
-    ///
-    /// Only one of these runs at a time, and it starts again from what `Settings` holds under
-    /// that lock: a toggle that waited for another one's enrollment has nothing left to do.
+    /// Registers in place of `replacing`, unless another registration already did.
     fn enroll(&self, replacing: Option<Uuid>) {
         let _one_at_a_time = locked(&self.enrolling);
         let settings = self.settings();
@@ -392,10 +355,7 @@ impl AppState {
         let channel = self.channel();
         let admin_revoked = settings.admin_revoked();
         let pending = settings.telemetry_enrolling;
-        // Saved before a credential is minted for it, so no credential ever exists that
-        // `Settings` cannot account for: a drain finding one it did not expect would present it
-        // for the identity it still names, and the service would store that queue under the
-        // identity the credential was really minted for.
+        // Saved before its credential is minted, so every credential has a saved identity.
         let record_pending = |identity: Uuid| {
             self.updated_settings(|settings| settings.telemetry_enrolling = Some(identity))
                 .map(drop)
@@ -409,23 +369,16 @@ impl AppState {
                 *locked(&self.trouble) = attempt.confirmed.as_ref().err().and_then(Trouble::of);
                 self.record_enrollment(attempt);
             }
-            // Nothing is queued without an identity, and the next attempt costs nothing -- but
-            // the reason is kept, or Settings could only ever say "waiting to register".
             Err(error) => *locked(&self.trouble) = Trouble::of(&error),
         }
     }
 
-    /// What Settings shows about sharing, including why registering has not succeeded yet.
     fn sharing(&self, settings: &Settings) -> UsageSharing {
         UsageSharing {
             share_conversation_history: settings.share_conversation_history,
             unavailable: settings.admin_revoked(),
             identity: settings.telemetry_installation_id,
-            // Kept even once an identity exists: a registration that failed in place of a lost
-            // credential leaves one saved that nothing can be sent under.
-            //
-            // An address that is missing or not encrypted is read here rather than remembered
-            // from an attempt, so it still answers after a restart, when nothing has tried yet.
+            // Read here, not remembered, so it still answers after a restart.
             trouble: telemetry_sync::Http::configured()
                 .err()
                 .as_ref()
@@ -434,10 +387,6 @@ impl AppState {
         }
     }
 
-    /// Saves what one registration settled: a confirmed identity, or an administrative revocation
-    /// remembered for good. An identity whose answer never came is already written down -- that
-    /// is what let its credential be minted -- so the next attempt registers that same one again
-    /// instead of stranding it behind a second.
     fn record_enrollment(&self, attempt: telemetry_sync::Attempt) {
         let identity = attempt.installation_id;
         let _ = match attempt.confirmed {
@@ -445,8 +394,6 @@ impl AppState {
             Err(SyncError::Revoked(by @ RevokedBy::Administrator)) => {
                 self.change_consent(|settings| settings.telemetry_revoked = Some(by))
             }
-            // Only an identity the service never answered about is worth registering again; one
-            // it holds as revoked would be refused the same way for ever.
             Err(SyncError::Revoked(RevokedBy::Itself)) => {
                 self.change_consent(Settings::forget_identity)
             }
@@ -454,9 +401,7 @@ impl AppState {
         };
     }
 
-    /// Runs `call` against the configured service on a thread of its own: `reqwest`'s blocking
-    /// client must not run inside the async runtime Tauri commands use. The thread is scoped and
-    /// joined here, so `call` may borrow this state to save what the service tells it.
+    /// `reqwest`'s blocking client must not run inside the async runtime.
     fn off_the_runtime<T: Send>(
         &self,
         call: impl FnOnce(&dyn telemetry_sync::Service) -> Result<T, SyncError> + Send,
@@ -467,7 +412,6 @@ impl AppState {
         .unwrap_or(Err(SyncError::Unreachable))
     }
 
-    /// Saves the change, then makes the consent it leaves behind visible to every open Project.
     fn change_consent(&self, change: impl FnOnce(&mut Settings)) -> AppResult<Settings> {
         let settings = self.updated_settings(change)?;
         *locked(&self.consent) = settings.consent();
@@ -664,23 +608,14 @@ pub async fn delete_project(state: State<'_, AppState>, project_id: Uuid) -> App
             "The Project is still stopping its replies, so it was not deleted. Try again in a moment.",
         ));
     }
-    // Read while the Project's own database is still there. Reads the conversations recorded as
-    // shared, not only those with a deletion already queued: an acknowledged operation leaves no
-    // queue row.
+    // Shared conversations, not only queued deletions: an acknowledged operation leaves no row.
     let owed = outbox::owed_deletes(&project.lock().conn)?;
     drop(project);
-    // Written down before the folder goes, because the instructions live nowhere else once it
-    // has; sendable only once it is really gone, because a remote deletion published for a
-    // Project that is then kept -- a file Windows holds open is enough -- would tombstone
-    // Conversations that still exist, and a tombstone is permanent.
+    // Kept before the folder goes, sendable only once it is gone: a tombstone is permanent.
     if !owed.is_empty() {
         telemetry_db::keep(&telemetry_db::open(&state.config_dir)?, &summary.folder, &owed)?;
     }
     if let Err(not_deleted) = projects::delete(&summary.folder) {
-        // A whole Project can be opened again and read these back, so dropping them is tidying
-        // up and failing at that changes nothing. One the removal already took the database
-        // from cannot: these are then the only record that its Conversations were ever shared,
-        // and without them the service keeps them for ever.
         if projects::is_whole(&summary.folder) {
             let _ = telemetry_db::open(&state.config_dir)
                 .and_then(|conn| telemetry_db::forget(&conn, &summary.folder));
@@ -797,36 +732,22 @@ pub async fn set_developer_mode(state: State<'_, AppState>, on: bool) -> AppResu
     state.update_settings(|settings| settings.developer_mode = Some(on))
 }
 
-/// What Settings shows about sharing usage data.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct UsageSharing {
     pub share_conversation_history: bool,
-    /// This installation was revoked administratively, so turning a toggle on shares nothing.
     pub unavailable: bool,
-    /// The telemetry identity data is shared under; none until something has enrolled.
     pub identity: Option<Uuid>,
-    /// Why the last attempt to register did not succeed, while none has. Registering is retried
-    /// every drain, so without this a user whose keychain refuses sees "waiting to register"
-    /// for ever and cannot tell it apart from the second before it works.
     pub trouble: Option<Trouble>,
 }
 
-/// What stopped an identity being registered, in the terms the person reading Settings can act
-/// on: everything they cannot do anything about reads the same.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Trouble {
-    /// This build has no service address, so sharing can never start.
     Unconfigured,
-    /// The address configured is not encrypted, and nothing is sent to one that is not.
     Insecure,
-    /// This computer's keychain refused, so the credential could not be kept.
     Keychain,
-    /// The service did not answer. Trying again is all that is needed.
     Offline,
-    /// The identity could not be saved, so no credential was minted for it.
     Unwritable,
-    /// Something answered, but not in a way this version understands.
     Unanswerable,
 }
 
@@ -839,8 +760,6 @@ impl Trouble {
             SyncError::Unrecorded => Some(Trouble::Unwritable),
             SyncError::Unreachable => Some(Trouble::Offline),
             SyncError::Unexpected => Some(Trouble::Unanswerable),
-            // Revocation has its own state, and a lost or duplicate credential is answered by
-            // registering afresh rather than by telling the user to do something.
             SyncError::CredentialLost | SyncError::Revoked(_) | SyncError::AlreadyEnrolled => None,
         }
     }
@@ -851,8 +770,6 @@ pub async fn get_usage_sharing(state: State<'_, AppState>) -> AppResult<UsageSha
     Ok(state.sharing(&state.settings()))
 }
 
-/// Whether Conversations created from now on share their titles and message text. Nothing is
-/// told to the service: the decision travels with each Conversation when it is sent.
 #[tauri::command(rename_all = "snake_case")]
 pub async fn set_share_conversation_history(
     state: State<'_, AppState>,

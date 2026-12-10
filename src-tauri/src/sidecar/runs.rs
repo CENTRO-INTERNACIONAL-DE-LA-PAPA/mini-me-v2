@@ -632,8 +632,6 @@ impl Runs {
         );
     }
 
-    /// The invocation's Trait is its call's Step's Trait, resolved the way `step_started` does.
-    /// A summary's call has no Step, and a condition's or loop's decision no Trait.
     fn model_call_started(
         &self,
         run_id: Uuid,
@@ -1267,7 +1265,6 @@ mod tests {
         );
     }
 
-    /// The columns `a_model_invocation_takes_its_steps_trait_and_ignores_a_late_finish` reads.
     #[derive(Debug, PartialEq)]
     struct StoredCall {
         message_id: String,

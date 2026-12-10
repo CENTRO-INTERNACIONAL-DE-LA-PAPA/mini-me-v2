@@ -1,7 +1,4 @@
-//! The local sync queue: which operations are owed to the telemetry service, and under which
-//! identity. It holds pointers only -- the row each one names is read from its own table at send
-//! time, never copied here -- and nothing about consent: whether a conversation shares its text
-//! is the conversation's own `share_content`, read when the entry is built.
+//! The local sync queue. It holds pointers only: each row is read from its own table at send time.
 
 use std::collections::HashSet;
 
@@ -13,7 +10,6 @@ use crate::error::{AppError, AppResult};
 use crate::projects::store::parse_id;
 use crate::protocol::{new_id, now_ms};
 
-/// What kind of row a queued operation points at.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Entity {
     Conversation,
@@ -39,30 +35,20 @@ impl Entity {
     }
 }
 
-/// One queued operation, without the row it points at.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Queued {
     pub operation_id: Uuid,
-    /// The identity that queued it, carried as stored: the drainer presents it, never reads it.
     pub telemetry_installation_id: String,
     pub entity: Entity,
     pub entity_id: Uuid,
-    /// A conversation's remote deletion.
     pub delete: bool,
 }
 
-/// The queue with each conversation's upserts coalesced, in the order it has to drain in.
 pub fn next_batch(conn: &Connection) -> AppResult<Vec<Queued>> {
     coalesce_conversations(conn, pending(conn)?, Coalescing::Every)
 }
 
-/// One queued operation, with its own conversation's later upserts merged into it and no other
-/// conversation touched; `None` once an earlier retry in the same pass has settled it.
-///
-/// A refused batch is offered again an operation at a time, so only this one is about to be sent.
-/// Coalescing the rest here would delete a rename belonging to a conversation whose own request
-/// is already in flight, and that request's acknowledgement would then settle it on the title it
-/// was built with -- leaving the service the older title and the rename nowhere.
+/// Coalesces only this operation's conversation: another's rename may already be in flight.
 pub fn one(conn: &Connection, operation_id: Uuid) -> AppResult<Option<Queued>> {
     let queued = pending(conn)?;
     let Some(found) = queued.iter().find(|queued| queued.operation_id == operation_id) else {
@@ -77,26 +63,13 @@ pub fn one(conn: &Connection, operation_id: Uuid) -> AppResult<Option<Queued>> {
     Ok(merged.into_iter().find(|queued| queued.operation_id == operation_id))
 }
 
-/// Which conversations a pass may merge and remove queued upserts for.
 enum Coalescing {
-    /// Every one of them: a whole batch is about to be built from what is left.
     Every,
-    /// Only this one, the conversation of the single operation about to be retried.
     Just(Uuid),
-    /// None at all: the operation about to be retried is not a conversation's.
     None,
 }
 
-/// Leaves one queued upsert of each conversation -- the earliest -- and removes the rest, in the
-/// queue itself.
-///
-/// Every upsert reads its conversation's row at send time, so two of them carry the same
-/// `sync_rev` -- and the service keeps the first and skips the second as stale, silently losing
-/// whatever the later one was queued for. A renamed title arriving behind an earlier upsert is
-/// exactly that loss. The one kept is the earliest because a conversation's row has to reach
-/// the service no later than the messages that name it: a request carries a bounded number of
-/// operations, so an upsert moved behind a hundred queued messages would leave that first request
-/// naming a conversation the service does not have.
+/// Keeps the earliest upsert per conversation: the service skips a second with the same `sync_rev`.
 fn coalesce_conversations(
     conn: &Connection,
     queued: Vec<Queued>,
@@ -127,9 +100,6 @@ fn coalesce_conversations(
     Ok(merged)
 }
 
-/// The queue in the order it was written, which is also the order it has to drain in: a reply
-/// queued together with the message it answers must not reach the service in an earlier batch
-/// than that message.
 pub fn pending(conn: &Connection) -> AppResult<Vec<Queued>> {
     let mut stmt = conn.prepare(
         "SELECT id, telemetry_installation_id, entity_type, entity_id, op FROM sync_outbox \
@@ -147,7 +117,6 @@ pub fn pending(conn: &Connection) -> AppResult<Vec<Queued>> {
     rows.collect::<Result<Vec<_>, _>>()?.into_iter().map(read).collect()
 }
 
-/// `sync_outbox` as it is stored.
 struct QueuedRow {
     id: String,
     telemetry_installation_id: String,
@@ -167,7 +136,6 @@ fn read(row: QueuedRow) -> AppResult<Queued> {
     })
 }
 
-/// Removes operations by id -- acknowledged by the service, or discarded unsent.
 pub fn remove(conn: &Connection, operations: &[Uuid]) -> AppResult<()> {
     for operation in operations {
         conn.execute("DELETE FROM sync_outbox WHERE id = ?1", params![operation.to_string()])?;
@@ -175,12 +143,7 @@ pub fn remove(conn: &Connection, operations: &[Uuid]) -> AppResult<()> {
     Ok(())
 }
 
-/// `entities` with the message every queued reply answers, and so on up the chain, each placed
-/// before the message naming it.
-///
-/// The service refuses a batch whose `reply_to` names a message it has never received, which is
-/// what a reply to a message older than the identity would otherwise do. Queuing the parent again
-/// when it was already sent costs one idempotent upsert; leaving it out costs the whole batch.
+/// Adds each reply's parents first: the service refuses a `reply_to` it has never received.
 fn with_parents(conn: &Connection, entities: &[(Entity, Uuid)]) -> AppResult<Vec<(Entity, Uuid)>> {
     let mut queued = Vec::with_capacity(entities.len());
     let mut seen: HashSet<Uuid> = HashSet::new();
@@ -215,9 +178,7 @@ fn replied_to(conn: &Connection, message_id: Uuid) -> AppResult<Option<Uuid>> {
     parent.map(|id| parse_id(&id, "Message")).transpose()
 }
 
-/// The only thing that ever moves `sync_rev`. It orders one conversation's upserts for the
-/// service, which keeps the newest and skips anything not strictly newer, so every queued upsert
-/// has to carry a number no earlier one carried. It means nothing locally.
+/// The service keeps only upserts strictly newer than what it holds; meaningless locally.
 fn advance(conn: &Connection, conversation_id: Uuid) -> AppResult<()> {
     conn.execute(
         "UPDATE conversations SET sync_rev = sync_rev + 1 WHERE id = ?1",
@@ -226,12 +187,7 @@ fn advance(conn: &Connection, conversation_id: Uuid) -> AppResult<()> {
     Ok(())
 }
 
-/// Queues `entities` for one conversation, in the caller's transaction.
-///
-/// Nothing is queued -- and no owning identity recorded -- when nothing has enrolled, or when
-/// this conversation is already owned by an identity other than the current one. That last case
-/// only follows a permanently lost credential, and a conversation is never split across two
-/// identities: its sync simply stops.
+/// Queues nothing without an identity, or when another identity already owns the conversation.
 pub fn queue(
     conn: &Connection,
     consent: &Consent,
@@ -270,10 +226,6 @@ pub fn queue(
     Ok(())
 }
 
-/// Queues the remote deletion a conversation leaves behind, under the identity that shared it,
-/// and drops whatever is still queued for it: an upsert for a conversation about to stop
-/// existing locally has nothing left to read. A conversation nothing was ever queued for owes no
-/// deletion, so none is queued and nothing is ever sent for it.
 pub fn queue_delete(conn: &Connection, conversation_id: Uuid) -> AppResult<()> {
     drop_pending_upserts(conn, conversation_id)?;
     let Some(identity) = owner(conn, conversation_id)? else {
@@ -299,7 +251,6 @@ fn drop_pending_upserts(conn: &Connection, conversation_id: Uuid) -> AppResult<(
     Ok(())
 }
 
-/// A remote deletion that outlives the Project holding it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct OwedDelete {
     pub operation_id: Uuid,
@@ -308,9 +259,7 @@ pub struct OwedDelete {
     pub queued_at: i64,
 }
 
-/// Every remote deletion a Project still owes: the ones already queued, keeping their own
-/// operation id and identity, and one more for every conversation still recorded as shared --
-/// evidence that outlives the outbox row it came from, which is removed as soon as it drains.
+/// Includes every conversation recorded as shared: an acknowledged deletion leaves no outbox row.
 pub fn owed_deletes(conn: &Connection) -> AppResult<Vec<OwedDelete>> {
     let mut owed = queued_deletes(conn)?;
     let already: HashSet<Uuid> = owed.iter().map(|delete| delete.conversation_id).collect();
@@ -360,7 +309,6 @@ fn owners(conn: &Connection) -> AppResult<Vec<(Uuid, String)>> {
     Ok(owners)
 }
 
-/// The one telemetry identity this conversation syncs under, if anything was ever queued for it.
 fn owner(conn: &Connection, conversation_id: Uuid) -> AppResult<Option<String>> {
     Ok(conn
         .query_row(
@@ -371,7 +319,6 @@ fn owner(conn: &Connection, conversation_id: Uuid) -> AppResult<Option<String>> 
         .optional()?)
 }
 
-/// Kept once set: a conversation's owning identity is fixed for its whole local life.
 fn record_owner(
     conn: &Connection,
     conversation_id: Uuid,
@@ -420,7 +367,6 @@ mod tests {
         }
     }
 
-    /// A Conversation with a question, a reply still streaming, and one invocation under way.
     struct Streaming {
         conversation: Uuid,
         reply: Uuid,
@@ -467,7 +413,6 @@ mod tests {
             .unwrap() as usize
     }
 
-    /// Pauses the reply at an approval, so answering it with a refusal ends the reply.
     fn pause(project: &Project, reply: Uuid) -> Uuid {
         let component_id = new_id();
         let paused = PausedRun {
@@ -485,8 +430,6 @@ mod tests {
     #[test]
     fn every_path_that_ends_a_reply_queues_its_metrics_and_its_calls() {
         for ending in ["complete", "fail", "cancel", "stop", "approval"] {
-            // No identity while the Conversation is built, so what the queue holds afterward
-            // can only have come from the reply ending.
             let consent = Arc::new(Mutex::new(Consent::default()));
             let (_dir, project) = temp_project_sharing(Arc::clone(&consent));
             let reply = streaming_reply(&project);
@@ -538,8 +481,6 @@ mod tests {
         let (_dir, project) = temp_project_sharing(Arc::clone(&consent));
         let reply = streaming_reply(&project);
         *consent.lock().unwrap() = sharing(new_id());
-        // The metrics row this reply is about to write is already there, so writing it fails
-        // halfway through the closure that also sweeps the call and queues everything.
         project
             .lock()
             .conn
@@ -621,9 +562,7 @@ mod tests {
         *consent.lock().unwrap() = sharing(identity);
         let shared = create(&project).unwrap().id;
         send_message(&project, shared, text("shared"), new_id()).unwrap();
-        // Everything queued for it has been acknowledged, as it is the moment it drains.
         project.lock().conn.execute("DELETE FROM sync_outbox", []).unwrap();
-        // The switch is off by the time it is deleted; a deletion owes nothing to the switch.
         consent.lock().unwrap().share_history = false;
 
         delete(&project, shared).unwrap();
@@ -645,7 +584,6 @@ mod tests {
         let kept = create(&project).unwrap().id;
         send_message(&project, kept, text("still here"), new_id()).unwrap();
         delete(&project, deleted).unwrap();
-        // The deletion is the only thing left queued; everything else has been acknowledged.
         project.lock().conn.execute("DELETE FROM sync_outbox WHERE op = 'upsert'", []).unwrap();
 
         let owed = owed_deletes(&project.lock().conn).unwrap();
@@ -749,9 +687,6 @@ mod tests {
              messages leaves them naming a Conversation the service does not have"
         );
 
-        // The batch above may never reach the service -- it can fill, time out or be refused
-        // before this conversation -- and the rename has left the queue either way, so the one
-        // upsert left behind is what carries the title the user can see.
         let left = next_batch(&project.lock().conn).unwrap();
         let upserts = left.iter().filter(|queued| queued.entity == Entity::Conversation).count();
         assert_eq!(upserts, 1, "{left:?}");
@@ -762,8 +697,6 @@ mod tests {
         let (_dir, project) = temp_project_sharing(Arc::new(Mutex::new(sharing(new_id()))));
         let renamed = create(&project).unwrap().id;
         let other = create(&project).unwrap().id;
-        // Queued after `other`'s own upsert, as a rename arriving while that upsert's request is
-        // already in flight would be.
         rename(&project, renamed, "Late blight in the highlands").unwrap();
 
         let upsert_of = |conversation: Uuid| -> Vec<Uuid> {
@@ -779,8 +712,6 @@ mod tests {
         let before = upsert_of(renamed);
         assert_eq!(before.len(), 2, "the conversation's own upsert and its rename: {before:?}");
 
-        // Both kinds an individual retry can name: another conversation's own upsert, and an
-        // operation that is not a conversation's at all.
         send_message(&project, other, text("why"), new_id()).unwrap();
         let message = pending(&project.lock().conn)
             .unwrap()

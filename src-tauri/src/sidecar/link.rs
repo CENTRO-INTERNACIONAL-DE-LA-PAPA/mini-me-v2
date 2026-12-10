@@ -216,7 +216,6 @@ pub enum SummaryKind {
     Test,
 }
 
-/// How one model invocation ended, reported by `SidecarFrame::ModelCallFinished`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum ModelCallStatus {
@@ -318,8 +317,7 @@ pub enum SidecarFrame {
     /// One model call or tool call of the run, stored as the reply's next `reply` debug record.
     #[serde(rename = "run.debug")]
     RunDebug { run_id: Uuid, entry: Value },
-    /// One model invocation starts. `id` is the invocation's own id, independent of `call_id`
-    /// (the Trait/decision/summary call it belongs to) -- never carries the model's messages.
+    /// Never carries the model's messages.
     #[serde(rename = "model_call.started")]
     ModelCallStarted {
         run_id: Uuid,
@@ -328,8 +326,7 @@ pub enum SidecarFrame {
         provider: String,
         model: String,
     },
-    /// `id` matches an earlier `ModelCallStarted`; a finish for an id already resolved is a
-    /// no-op. Never carries the model's messages.
+    /// A finish for an id already resolved is a no-op.
     #[serde(rename = "model_call.finished")]
     ModelCallFinished {
         run_id: Uuid,

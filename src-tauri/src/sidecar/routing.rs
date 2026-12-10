@@ -479,8 +479,7 @@ fn component_options(shown: Vec<ShownComponent>) -> Vec<RouteComponentOption> {
         .collect()
 }
 
-/// `{ asked, answers, error }`, stored for every message; the Developer switches only decide
-/// which parts are shown.
+/// `{ asked, answers, error }`, stored for every message.
 fn jev_record(routed: &AppResult<RouteAnswers>, asked: Value) -> Value {
     let (answers, error) = match routed {
         Ok(answers) => (json!(answers), None),

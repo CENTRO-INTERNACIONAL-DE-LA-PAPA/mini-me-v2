@@ -105,7 +105,6 @@ class _Outcome:
 
 @contextmanager
 def _reported(ctx: CallContext, model: Model) -> Iterator[_Outcome]:
-    """Reports the block as one model invocation of `ctx`'s call, finished on every exit path."""
     invocation_id, began = ctx.model_call_started(model)
     outcome = _Outcome()
     try:
@@ -191,8 +190,7 @@ def anthropic_chat(model: Model, key: str, base_url: str | None, callbacks: Any)
 
 
 def _answered(reply: Any) -> Any:
-    """The AI message an `ainvoke` answered with: `with_structured_output(include_raw=True)`
-    wraps it in a dict under `raw`, every other runnable returns it as it is."""
+    """`with_structured_output(include_raw=True)` wraps the AI message in a dict under `raw`."""
     return reply["raw"] if isinstance(reply, dict) else reply
 
 

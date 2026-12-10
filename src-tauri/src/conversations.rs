@@ -56,16 +56,13 @@ pub struct SendMessageInput {
 
 pub fn create(project: &Project) -> AppResult<ConversationSummary> {
     let state = project.lock();
-    // One transaction, so a Conversation is never left created with nothing queued for it and
-    // no owning identity recorded -- or recorded as owned while the command reports a failure.
     let tx = state.conn.unchecked_transaction()?;
     let summary = insert(&tx, &state.consent())?;
     tx.commit()?;
     Ok(summary)
 }
 
-/// `conn` may be inside a transaction. Whether the Conversation shares its title and its
-/// messages' text is decided here, once, from the switch as it stands now.
+/// Decides the Conversation's `share_content` once, from the switch as it stands now.
 pub fn insert(conn: &Connection, consent: &Consent) -> AppResult<ConversationSummary> {
     let now = now_ms();
     let summary = ConversationSummary {
@@ -101,8 +98,7 @@ pub fn rename(project: &Project, conversation_id: Uuid, title: &str) -> AppResul
     }
     let state = project.lock();
     state.require_conversation(conversation_id)?;
-    // A title change adds no event, so `last_seq` leaves the new title indistinguishable from a
-    // stale retry of the old one; queuing the upsert is what moves `sync_rev` and tells them apart.
+    // A title adds no event, so only queuing the upsert moves `sync_rev`.
     let tx = state.conn.unchecked_transaction()?;
     tx.execute(
         "UPDATE conversations SET title = ?1 WHERE id = ?2",
@@ -129,8 +125,7 @@ pub fn delete_rows(state: &ProjectState, conversation_id: Uuid) -> AppResult<()>
     let id = conversation_id.to_string();
     let messages = "SELECT id FROM messages WHERE conversation_id = ?1";
     let tx = state.conn.unchecked_transaction()?;
-    // Before the rows themselves: the deletion reads the identity that shared the Conversation,
-    // and drops the queued operations that would otherwise point at content about to go.
+    // Before the rows: the deletion reads the identity that shared the Conversation.
     outbox::queue_delete(&tx, conversation_id)?;
     let statements = [
         format!(
@@ -927,10 +922,7 @@ mod tests {
                         .unwrap();
                     continue;
                 }
-                // A filler each column accepts: nothing where the column may be empty, 0
-                // where it may not, and the one status a model call carrying no outcome has.
-                // A key column counts as one that may not: SQLite leaves a TEXT primary key
-                // nullable unless it says otherwise, and a row keyed on nothing is no row.
+                // A filler each column accepts; a TEXT primary key counts as not nullable.
                 let columns = {
                     let mut info = conn
                         .prepare("SELECT name, \"notnull\", pk FROM pragma_table_info(?1)")

@@ -76,7 +76,6 @@ pub struct ProjectState {
     pub conn: Connection,
     project_id: Uuid,
     origin: Origin,
-    /// Shared with `AppState`, so a consent toggle reaches an already-open Project.
     consent: Arc<Mutex<Consent>>,
     subscribers: HashMap<Uuid, Vec<Subscription>>,
 }
@@ -145,7 +144,6 @@ impl Project {
 }
 
 impl ProjectState {
-    /// What sharing allows as of now, which a toggle can have changed since the Project opened.
     pub fn consent(&self) -> Consent {
         *locked(&self.consent)
     }
@@ -798,10 +796,7 @@ pub(crate) fn parse_id(value: &str, what: &str) -> AppResult<Uuid> {
 fn apply_projection(tx: &Transaction<'_>, event: &Event) -> AppResult<()> {
     match &event.kind {
         EventKind::MessageCreated { message } => {
-            // `sequence_number` is read and written in this one statement, so two messages
-            // reaching the same conversation can never settle on the same position: SQLite
-            // admits one writer at a time, and `messages_conversation_sequence` refuses a
-            // repeat even if one somehow did.
+            // Read and written in one statement, so two messages never share a position.
             tx.execute(
                 "INSERT INTO messages (id, conversation_id, author_kind, author_id, content, \
                  status, reply_to, attachments, text_components, created_at, sequence_number) \

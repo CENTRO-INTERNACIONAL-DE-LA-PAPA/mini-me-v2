@@ -1,5 +1,4 @@
-//! A reply's usage data: every model invocation it made, and the reply's own timing once it
-//! ends. Holds no prompt, no tool argument and no raw provider error, only normalized codes.
+//! A reply's usage data. Holds no prompt, tool argument or raw provider error, only normalized codes.
 
 use rusqlite::{Connection, params};
 use uuid::Uuid;
@@ -13,11 +12,9 @@ use crate::protocol::now_ms;
 use crate::sidecar::link::ModelCallStatus;
 
 
-/// One model invocation as it starts; nothing about how it ended is known yet.
 pub struct Started {
     pub id: Uuid,
     pub message_id: Uuid,
-    /// The Trait call, decision or summary this invocation belongs to.
     pub call_id: Uuid,
     pub run_id: Uuid,
     pub step_id: Option<String>,
@@ -26,7 +23,6 @@ pub struct Started {
     pub model: String,
 }
 
-/// What one model invocation reported when it ended.
 pub struct Finished {
     pub id: Uuid,
     pub status: ModelCallStatus,
@@ -38,7 +34,6 @@ pub struct Finished {
 }
 
 impl Finished {
-    /// A first-chunk time only means something next to the length it is part of.
     fn ttft_within_duration(&self) -> Option<i64> {
         match (self.ttft_ms, self.duration_ms) {
             (Some(ttft), Some(duration)) if (0..=duration).contains(&ttft) => Some(ttft),
@@ -55,8 +50,7 @@ fn status_name(status: ModelCallStatus) -> &'static str {
     }
 }
 
-/// Stores nothing once the reply has ended: a frame that was in flight while the reply was
-/// stopped must not leave a row behind that the sweep already past it will never resolve.
+/// Stores nothing once the reply has ended, or the row would never be resolved.
 pub fn call_started(conn: &Connection, call: &Started) -> AppResult<()> {
     conn.execute(
         "INSERT INTO model_calls (id, message_id, call_id, run_id, step_id, trait_id, provider, \
@@ -78,8 +72,7 @@ pub fn call_started(conn: &Connection, call: &Started) -> AppResult<()> {
     Ok(())
 }
 
-/// An invocation already resolved -- swept when its reply ended, or recovered after a restart --
-/// keeps the outcome it has: a finish that arrives late never rewrites what may already be synced.
+/// A late finish never rewrites an invocation already resolved.
 pub fn call_finished(conn: &Connection, call: &Finished) -> AppResult<()> {
     conn.execute(
         "UPDATE model_calls SET status = ?2, error_code = ?3, tokens_in = ?4, tokens_out = ?5, \
@@ -99,11 +92,7 @@ pub fn call_finished(conn: &Connection, call: &Finished) -> AppResult<()> {
     Ok(())
 }
 
-/// Ends a reply's usage data, in the caller's transaction: its invocations that are still
-/// running become `cancelled`, so its metrics are computed once nothing of it is still in
-/// flight, and everything the reply produced is queued for sync alongside. `error_code` is the
-/// reply's own. All of it commits with the event that made the reply terminal, or none of it
-/// does.
+/// Cancels running invocations, records the metrics and queues it all, in the caller's transaction.
 pub fn end_of_reply(
     conn: &Connection,
     consent: &Consent,
@@ -116,7 +105,6 @@ pub fn end_of_reply(
     queue_for_sync(conn, consent, &reply)
 }
 
-/// The reply, its metrics and every invocation it made, as one conversation's worth of work.
 fn queue_for_sync(conn: &Connection, consent: &Consent, reply: &Reply) -> AppResult<()> {
     let mut queued = vec![
         (Entity::Conversation, reply.conversation_id),
@@ -133,7 +121,6 @@ fn queue_for_sync(conn: &Connection, consent: &Consent, reply: &Reply) -> AppRes
     outbox::queue(conn, consent, reply.conversation_id, &queued)
 }
 
-/// Where a reply sits and when it began, read once for everything that ends it.
 struct Reply {
     message_id: Uuid,
     conversation_id: Uuid,
@@ -153,10 +140,7 @@ fn reply_row(conn: &Connection, message_id: Uuid) -> AppResult<Reply> {
     })
 }
 
-/// A reply can end while a parallel branch's invocation is still going; that invocation never
-/// reports again, and no number is invented for it. An invocation ended no earlier than it
-/// began, so a clock put back between the two is held to that rather than writing an end before
-/// the start -- which the row's own constraint refuses.
+/// An end before its start is held to the start, for a clock put back in between.
 fn cancel_running_calls(conn: &Connection, message_id: Uuid) -> AppResult<()> {
     conn.execute(
         "UPDATE model_calls SET status = 'cancelled', completed_at = MAX(started_at, ?2) \
@@ -166,11 +150,7 @@ fn cancel_running_calls(conn: &Connection, message_id: Uuid) -> AppResult<()> {
     Ok(())
 }
 
-/// Resolves invocations left running by a previous session, which only a stopped sidecar or a
-/// stopped app can leave behind. Runs before `conversations::recover_interrupted`, so the replies
-/// it fails already have their invocations resolved when their metrics are computed. It runs as
-/// a Project opens, so it must never be able to refuse a row: an invocation whose start is in
-/// the future of a corrected clock ends at its own start, not before it.
+/// Runs before `conversations::recover_interrupted`, and must never refuse a row.
 pub fn recover_interrupted_calls(project: &Project) -> AppResult<()> {
     project.lock().conn.execute(
         "UPDATE model_calls SET status = 'failed', error_code = ?1, \
@@ -181,10 +161,7 @@ pub fn recover_interrupted_calls(project: &Project) -> AppResult<()> {
     Ok(())
 }
 
-/// The reply's own timing, read from its events: `latency_ms` is the whole span from the reply's
-/// creation to now, `active_duration_ms` that span without the time it waited at an approval, and
-/// `ttft_ms` the wait for the first text the user could see. None of the three comes from the
-/// reply's model calls, which overlap, nest and need not produce any visible text.
+/// Read from the reply's events, not its model calls, which overlap and need not write visible text.
 fn record_response_metrics(
     conn: &Connection,
     reply: &Reply,
@@ -193,9 +170,6 @@ fn record_response_metrics(
     let id = reply.message_id.to_string();
     let conversation_id = reply.conversation_id.to_string();
     let span = reply_span(conn, &conversation_id, &id)?;
-    // The reply ended when its own terminal event says it did. Sampling the clock here instead
-    // would charge it for whatever happened between that event and this write -- a machine
-    // suspended in between, for one.
     let completed_at = span.ended_at.unwrap_or_else(now_ms);
     let latency_ms = (completed_at - reply.created_at).max(0);
     let ttft_ms = span.first_text_at.map(|at| (at - reply.created_at).clamp(0, latency_ms));
@@ -216,14 +190,10 @@ fn record_response_metrics(
     Ok(())
 }
 
-/// What a reply's own events say about how it ran.
 #[derive(Default)]
 struct ReplySpan {
-    /// When the first text the user could see arrived; `None` when the reply wrote none.
     first_text_at: Option<i64>,
-    /// How long it waited at its approvals altogether.
     paused_ms: i64,
-    /// When the reply's own terminal event says it ended.
     ended_at: Option<i64>,
 }
 
@@ -257,7 +227,6 @@ fn reply_span(conn: &Connection, conversation_id: &str, message_id: &str) -> App
             _ => span.ended_at = Some(ts),
         }
     }
-    // A reply stopped while it waited was waiting right up to its last moment.
     if let Some(since) = paused_since {
         span.paused_ms += (span.ended_at.unwrap_or(since) - since).max(0);
     }
@@ -279,7 +248,6 @@ mod tests {
         Author { kind: AuthorKind::System, id: "echo".to_string() }
     }
 
-    /// A Conversation with a streaming reply, and the reply's ID.
     fn streaming_reply(project: &Project) -> (Uuid, Uuid) {
         let conversation = create(project).unwrap().id;
         let input = SendMessageInput {
@@ -349,7 +317,6 @@ mod tests {
         let (_, reply) = streaming_reply(&project);
         let call = running_call(&project, reply);
 
-        // The order `projects::open` uses: the invocations first, then the replies.
         recover_interrupted_calls(&project).unwrap();
         recover_interrupted(&project).unwrap();
 
@@ -391,8 +358,6 @@ mod tests {
             let (_dir, project) = temp_project();
             let (_, reply) = streaming_reply(&project);
             let call = running_call(&project, reply);
-            // The clock ran an hour fast when the invocation started and has since been put
-            // right, so the moment it is resolved is already behind its own start.
             project
                 .lock()
                 .conn
@@ -427,7 +392,6 @@ mod tests {
         let (_dir, project) = temp_project();
         let (conversation, reply) = streaming_reply(&project);
 
-        // A first invocation that writes nothing the user sees, however fast it reports itself.
         let silent = running_call(&project, reply);
         let mut state = project.lock();
         call_finished(
@@ -451,7 +415,6 @@ mod tests {
         state.persist(conversation, EventKind::MessageResumed { message_id: reply }).unwrap();
         drop(state);
 
-        // The second invocation is the one that writes the text the user finally sees.
         running_call(&project, reply);
         append_delta(&project, reply, "Late blight").unwrap();
         complete_reply(&project, reply).unwrap();
@@ -483,7 +446,6 @@ mod tests {
         );
     }
 
-    /// The columns `a_replys_metrics_come_from_its_own_events_not_from_its_model_calls` reads.
     #[derive(Debug)]
     struct StoredMetrics {
         latency_ms: i64,

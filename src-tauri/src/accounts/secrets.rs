@@ -141,7 +141,7 @@ impl KeychainSecrets {
         delete(Self::entry(provider)?)
     }
 
-    /// `Ok(None)` is the token being gone for good; an error is the keychain not being usable.
+    /// `Ok(None)` is the token gone for good; an error is the keychain being unusable.
     pub fn find_telemetry_token() -> AppResult<Option<Secret>> {
         match Self::account(TELEMETRY_TOKEN)?.get_password() {
             Ok(token) => Ok(Some(Secret::new(token))),

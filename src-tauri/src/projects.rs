@@ -117,9 +117,7 @@ pub fn delete(folder: &Path) -> AppResult<()> {
     Ok(std::fs::remove_dir_all(folder)?)
 }
 
-/// Whether `folder` is still a Project rather than what a part-finished removal left: removing a
-/// folder is not one step, and a failure after the database has gone leaves something `list`
-/// passes over and nothing can open again.
+/// False for what a part-finished removal left behind.
 pub fn is_whole(folder: &Path) -> bool {
     folder.join("project.sqlite").is_file()
 }
@@ -196,7 +194,6 @@ pub fn open(
     let paths = ProjectPaths::new(&summary.folder)?;
     let conn = db::open(&paths.database())?;
     let project = Project::new(summary.id, paths, conn, origin, consent);
-    // Before the replies: a reply swept here has its own model calls already resolved.
     conversations::usage::recover_interrupted_calls(&project)?;
     conversations::recover_interrupted(&project)?;
     quarto::remove_stale_renders(&project);
@@ -219,14 +216,10 @@ pub mod test_support {
         crate::protocol::Author { kind: crate::protocol::AuthorKind::User, id: "u".into() }
     }
 
-    /// A freshly created and opened Project inside a temporary Mini-Me Data folder, sharing
-    /// nothing.
     pub fn temp_project() -> (tempfile::TempDir, Project) {
         temp_project_sharing(Arc::new(Mutex::new(Consent::default())))
     }
 
-    /// The same, holding `consent` -- which the caller keeps, so changing it reaches the Project
-    /// exactly as a consent toggle does.
     pub fn temp_project_sharing(consent: Arc<Mutex<Consent>>) -> (tempfile::TempDir, Project) {
         let dir = tempfile::tempdir().unwrap();
         let root = ensure_data_root(dir.path(), DATA_FOLDER_NAME).unwrap();

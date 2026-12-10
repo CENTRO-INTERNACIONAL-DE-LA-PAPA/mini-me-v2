@@ -1,7 +1,4 @@
-//! `telemetry.sqlite`: durable remote-delete instructions for conversations whose Project was
-//! deleted before they could sync. Lives in the OS app-config directory next to `settings.json`
-//! -- outside every Project folder -- so deleting a Project can never take a pending delete down
-//! with it (openspec/changes/2026-12-03-usage-data design.md, "Deletion durability").
+//! `telemetry.sqlite`: remote deletions owed by deleted Projects, kept outside every Project.
 
 use std::path::Path;
 
@@ -13,7 +10,6 @@ use crate::error::AppResult;
 
 const FILE_NAME: &str = "telemetry.sqlite";
 
-/// Opens (creating if needed) the telemetry database in `config_dir`.
 pub fn open(config_dir: &Path) -> AppResult<Connection> {
     let conn = Connection::open(config_dir.join(FILE_NAME))?;
     conn.query_row("PRAGMA journal_mode = WAL", [], |_| Ok(()))?;
@@ -29,15 +25,7 @@ pub fn open(config_dir: &Path) -> AppResult<Connection> {
     Ok(conn)
 }
 
-/// Keeps the remote deletions a Project is about to take down with it, each under the identity
-/// that shared the conversation, naming the folder whose removal they wait on. An instruction
-/// already stored is left alone, so recording the same Project twice never asks the service to
-/// delete the same conversation twice.
-///
-/// Called **before** the folder is removed, and the folder being gone is what makes an
-/// instruction sendable (`telemetry_drain::owed_batch`). Both halves matter: a removal the app
-/// does not survive must not lose the instructions, and a removal that fails must not have
-/// tombstoned conversations that still exist.
+/// Called before the folder is removed; an instruction already stored is left alone.
 pub fn keep(conn: &Connection, folder: &Path, deletes: &[OwedDelete]) -> AppResult<()> {
     for delete in deletes {
         conn.execute(
@@ -55,8 +43,6 @@ pub fn keep(conn: &Connection, folder: &Path, deletes: &[OwedDelete]) -> AppResu
     Ok(())
 }
 
-/// Drops what was kept for a folder that is still there: its Project was not deleted after all,
-/// and its own queue still owes whatever it owes.
 pub fn forget(conn: &Connection, folder: &Path) -> AppResult<()> {
     conn.execute(
         "DELETE FROM pending_deletes WHERE project_folder = ?1",

@@ -51,28 +51,20 @@ pub struct Settings {
     pub locked_features: Vec<String>,
     #[serde(default)]
     pub code_approval: CodeApproval,
-    /// Whether a Conversation created from now on shares its title and message text. Usage
-    /// metrics are always shared; a Conversation keeps the value this had when it was created.
+    /// Read once when a Conversation is created; usage metrics are always shared.
     #[serde(default)]
     pub share_conversation_history: bool,
-    /// The telemetry identity usage data is shared under; none until the app has enrolled.
     #[serde(default)]
     pub telemetry_installation_id: Option<Uuid>,
-    /// While set, nothing enrolls a fresh identity on its own. An administrative revocation stands
-    /// for good; the app's own is cleared by turning the history switch off and on again.
+    /// Blocks enrolling. Only the app's own revocation clears, when history sharing is turned on.
     #[serde(default)]
     pub telemetry_revoked: Option<RevokedBy>,
-    /// An identity minted for an enrollment whose answer never arrived. Registering it again is
-    /// idempotent for the credential still in the keychain, so it is kept and retried rather than
-    /// replaced -- a second identity would strand whatever the first request did reach.
+    /// An identity whose enrollment was never answered, registered again rather than replaced.
     #[serde(default)]
     pub telemetry_enrolling: Option<Uuid>,
 }
 
-/// What an open Project needs to know about sharing, kept in step with `Settings` by the consent
-/// IPC handlers. `share_history` is read once per Conversation, when it is created, and decides
-/// that Conversation's `share_content` for good; the identity is read wherever a sync operation
-/// is queued.
+/// `share_history` decides a Conversation's `share_content` once, when it is created.
 #[derive(Debug, Clone, Copy, Default, PartialEq)]
 pub struct Consent {
     pub share_history: bool,
@@ -270,8 +262,6 @@ impl Settings {
         }
     }
 
-    /// The off-to-on transition is the explicit action that lets sharing resume after the app's
-    /// own revocation.
     pub fn set_share_history(&mut self, on: bool) {
         if on && !self.share_conversation_history && !self.admin_revoked() {
             self.telemetry_revoked = None;
@@ -279,16 +269,12 @@ impl Settings {
         self.share_conversation_history = on;
     }
 
-    /// Records the identity sharing now runs under.
     pub fn enrolled(&mut self, identity: Uuid) {
         self.telemetry_installation_id = Some(identity);
         self.telemetry_enrolling = None;
     }
 
-    /// Drops an identity the service holds as revoked by the app itself, and remembers that it
-    /// did: nothing registers a fresh one until the user turns the history switch off and on
-    /// again. Everything queued under the dropped identity stays stamped with it and is never
-    /// re-sent.
+    /// Nothing registers a fresh identity until the history switch goes off and on again.
     pub fn forget_identity(&mut self) {
         self.telemetry_installation_id = None;
         self.telemetry_enrolling = None;

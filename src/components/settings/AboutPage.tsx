@@ -21,11 +21,6 @@ import { SettingRow, SwitchRow } from "./SettingRows";
 
 const REPOSITORY_URL = "https://github.com/CENTRO-INTERNACIONAL-DE-LA-PAPA/mini-me-v2";
 
-/**
- * Why registering has not succeeded. Mini-Me keeps trying, so these say what the person can do
- * about it rather than reporting an error: without them "waiting to register" is all they ever
- * see, and a keychain that refuses looks exactly like a registration about to succeed.
- */
 const TROUBLE: Record<string, string | undefined> = {
   keychain:
     "Mini-Me can't use this computer's keychain, so it can't connect to CIP. Nothing is sent.",
@@ -97,11 +92,9 @@ export function AboutPage({
   );
 }
 
-/** The sharing switch and, under it, what sharing is currently doing. */
 function UsageSharingRows() {
   const sharing = useUsageSharing();
-  // Sharing can stop without anyone touching the switch: the service reports a revocation to a
-  // drain running in the background, and only the core hears it.
+  // A revocation reaches only the core, during a background drain.
   useEffect(reloadUsageSharing, []);
   const status = sharing.unavailable
     ? "CIP has stopped sharing from this computer, so nothing is sent, even with the switch on."

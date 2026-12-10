@@ -527,8 +527,6 @@ export interface HomeSettings {
   show_mini_mes: boolean;
 }
 
-/** What Settings shows about sharing usage data with CIP. */
-/** What stopped an identity being registered, in terms the person reading Settings can act on. */
 export type Trouble =
   | "unconfigured"
   | "insecure"
@@ -538,16 +536,10 @@ export type Trouble =
   | "unanswerable";
 
 export interface UsageSharing {
-  /** Whether Conversations created from now on share their titles and message text. */
   share_conversation_history: boolean;
-  /** This installation was stopped from sharing, so turning the switch on shares nothing. */
+  /** CIP revoked this installation, so turning the switch on shares nothing. */
   unavailable: boolean;
-  /** The identity data is shared under; null until something has enrolled. */
   identity: Uuid | null;
-  /**
-   * Why registering has not succeeded, while it has not. Registering is retried every drain, so
-   * without this "waiting to register" never stops being the answer.
-   */
   trouble: Trouble | null;
 }
 

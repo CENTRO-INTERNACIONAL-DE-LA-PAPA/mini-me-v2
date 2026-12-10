@@ -1,7 +1,4 @@
-//! The usage-data service client: enrolling this installation, and telling apart the reasons a
-//! call can fail -- which the app answers very differently. Only a credential that can never be
-//! proven again leads to a fresh identity; a credential the service refuses while it is still
-//! held locally does not.
+//! The usage-data service client. Only a lost credential leads to a fresh identity.
 
 use std::time::Duration;
 
@@ -15,54 +12,36 @@ use crate::accounts::secrets::KeychainSecrets;
 use crate::error::{AppError, AppResult};
 use crate::protocol::new_id;
 
-/// Where the service runs, set when the app is built. A build without it sends nothing anywhere,
-/// whatever the consent toggles say.
+/// Unset in a build means nothing is ever sent.
 const SERVICE_URL: Option<&str> = option_env!("MINI_ME_TELEMETRY_URL");
 
-/// Enrolling is one small request; a slow network must not hold a Settings toggle open.
 const TIMEOUT: Duration = Duration::from_secs(10);
 
-/// 256 bits, as the API contract asks of the token.
 const TOKEN_BYTES: usize = 32;
 
-/// One call to the service. Everything that talks to it goes through this, so a test can answer
-/// without a service running anywhere.
 pub trait Service {
-    /// POSTs `body` to `path`, presenting `token` as the bearer when the endpoint is
-    /// authenticated.
     fn post(&self, path: &str, token: Option<&str>, body: &Value) -> Result<Answer, SyncError>;
 }
 
-/// What the service answered.
 pub struct Answer {
     pub status: u16,
     pub body: Value,
-    /// How long `Retry-After` asked the caller to wait before trying again, when it said.
     pub retry_after: Option<Duration>,
 }
 
-/// The addresses that never leave the machine, which is what makes plain HTTP acceptable for a
-/// service a developer runs beside the app.
 const LOOPBACK: [&str; 3] = ["localhost", "127.0.0.1", "[::1]"];
 
-/// The service over HTTPS, at the address the environment names.
 pub struct Http {
     base: String,
 }
 
 impl Http {
-    /// Fails while no address is configured, which is what keeps the app from sending anything
-    /// anywhere until one is.
     pub fn configured() -> Result<Self, SyncError> {
         Ok(Self { base: service_url()? })
     }
 }
 
-/// A client that follows no redirect at all. The one configured address is the only place the
-/// usage-data service answers from, so it has no reason to send a call elsewhere; following one
-/// would resend the body -- an ingest batch's titles and message text -- to whatever host the
-/// `Location` names, which stripping the bearer token does nothing to prevent. A `3xx` is
-/// therefore read as the unexpected answer it is.
+/// Follows no redirect: one would resend the body, message text included, to another host.
 fn client() -> Result<reqwest::blocking::Client, SyncError> {
     reqwest::blocking::Client::builder()
         .redirect(reqwest::redirect::Policy::none())
@@ -96,73 +75,40 @@ impl Service for Http {
     }
 }
 
-/// Who revoked an identity, which decides whether the app may ever enroll again on its own.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum RevokedBy {
-    /// The app's own earlier "stop sharing": it already knows, and nothing here is a surprise.
     Itself,
-    /// An administrative action the app did not ask for, which it must not work around.
     Administrator,
 }
 
-/// Why a call to the service did not go through.
 #[derive(Debug)]
 pub enum SyncError {
-    /// No service address is configured, so nothing is sent at all.
     NotConfigured,
-    /// The configured address is not encrypted, so nothing is sent to it either.
     Insecure,
-    /// The keychain could not be used this time; whatever it holds may well still be there.
     Keychain,
-    /// The service could not be reached, did not answer in time, or asked for a slower pace.
     Unreachable,
-    /// The keychain holds nothing for this installation: its identity can never be proven again.
     CredentialLost,
-    /// The service holds this identity as revoked.
     Revoked(RevokedBy),
-    /// The service already holds a different credential for this identity.
     AlreadyEnrolled,
-    /// The identity about to be registered could not be written down first, so no credential was
-    /// minted for it.
     Unrecorded,
-    /// An answer this version does not understand.
     Unexpected,
 }
 
-/// Whether the credential in the keychain can prove `active`.
-///
-/// A registration started in place of `active` -- the only thing `enrolling` ever holds for a
-/// different identity -- emptied the keychain and minted a credential for the identity it is
-/// registering. That credential proves only that one, so a row queued under `active` presented
-/// with it would be stored by the service under the other identity: the attribution this whole
-/// design exists to keep straight. Nothing is sent or reported as `active` until the registration
-/// settles and `active` is whichever identity it left behind.
+/// False while another identity's registration holds the keychain: its credential proves only it.
 pub fn credential_proves(active: Uuid, enrolling: Option<Uuid>) -> bool {
     enrolling.is_none_or(|registering| registering == active)
 }
 
-/// One registration attempt: the identity it used, and whether the service confirmed it.
-///
-/// The identity comes back whether or not the attempt was confirmed, and the caller is expected
-/// to keep an unconfirmed one: `/v1/enroll` is idempotent for the credential already in the
-/// keychain, so the same identity can be registered again until an answer arrives. Minting
-/// another one instead would strand whatever the first request did reach the service with.
+/// An unconfirmed identity is kept and registered again: `/v1/enroll` is idempotent per credential.
 pub struct Attempt {
     pub installation_id: Uuid,
     pub confirmed: Result<(), SyncError>,
 }
 
-/// Writes down the identity a registration is about to mint a credential for, durably enough to
-/// survive the app stopping, before that credential exists anywhere.
 pub type RecordPending<'a> = &'a dyn Fn(Uuid) -> Result<(), SyncError>;
 
-/// Registers the identity this installation shares under. `pending` is an identity minted for an
-/// earlier attempt that was never confirmed, to be registered again; a different identity comes
-/// back only when the credential `pending` was minted with can never be used again, and that
-/// one's data is then left behind rather than claimed.
-///
-/// Nothing at all is enrolled while `admin_revoked` stands, however the consent toggles move.
+/// Enrolls nothing while `admin_revoked` stands.
 pub fn ensure_identity(
     service: &dyn Service,
     pending: Option<Uuid>,
@@ -174,10 +120,7 @@ pub fn ensure_identity(
         return Err(SyncError::Revoked(RevokedBy::Administrator));
     }
     let installation_id = match pending {
-        // Registering it again needs the credential it was registered with. Nothing in the
-        // keychain means that one can never be proven again, so it is left behind -- with
-        // anything already synced under it -- rather than patched up with a token the service
-        // never issued it.
+        // No credential left means `id` can never be proven again, so it is left behind.
         Some(id) => match held_credential() {
             Ok(_) => id,
             Err(SyncError::CredentialLost) => fresh_start(record_pending)?,
@@ -196,14 +139,7 @@ pub fn ensure_identity(
     Ok(Attempt { installation_id, confirmed })
 }
 
-/// Names a new identity, writes it down, and only then drops whatever credential is held;
-/// nothing of the old one is carried over.
-///
-/// The order is the point. A credential the keychain holds proves whichever identity it was
-/// minted for, and the drainer presents it for whatever identity `Settings` names: between
-/// minting one and recording the identity it belongs to there must be no instant at all, or an
-/// app that stops in it comes back presenting the new identity's credential for the old
-/// identity's queue -- storing one tenant's conversations under another's.
+/// Records the new identity before dropping the old credential, never the other way round.
 fn fresh_start(record_pending: RecordPending) -> Result<Uuid, SyncError> {
     let installation_id = new_id();
     record_pending(installation_id)?;
@@ -211,8 +147,6 @@ fn fresh_start(record_pending: RecordPending) -> Result<Uuid, SyncError> {
     Ok(installation_id)
 }
 
-/// The credential an authenticated call presents. Nothing in the keychain is told apart from
-/// not being able to ask: only the first can ever lead to a new identity.
 pub fn held_credential() -> Result<String, SyncError> {
     match KeychainSecrets::find_telemetry_token().map_err(|_| SyncError::Keychain)? {
         Some(held) => Ok(held.expose().to_string()),
@@ -220,9 +154,6 @@ pub fn held_credential() -> Result<String, SyncError> {
     }
 }
 
-/// Registers `installation_id`, reusing the credential already stored when there is one -- that
-/// retry is what makes a lost answer harmless -- and generating and storing one first when there
-/// is not, so the credential exists locally before anything is told about it.
 fn enroll(
     service: &dyn Service,
     installation_id: Uuid,
@@ -253,7 +184,6 @@ fn refusal(body: &Value) -> SyncError {
     }
 }
 
-/// Who revoked the identity, when a refusal says the identity is what was refused.
 pub fn revoked_by(body: &Value) -> Option<RevokedBy> {
     if body["error"].as_str() != Some("revoked") {
         return None;
@@ -264,7 +194,6 @@ pub fn revoked_by(body: &Value) -> Option<RevokedBy> {
     }
 }
 
-/// The credential in the keychain, or a fresh one stored there first.
 fn credential() -> Result<String, SyncError> {
     match held_credential() {
         Err(SyncError::CredentialLost) => {
@@ -287,7 +216,6 @@ fn new_token() -> AppResult<String> {
     Ok(URL_SAFE_NO_PAD.encode(bytes))
 }
 
-/// What the service stores and looks an installation up by; the token itself never leaves here.
 fn token_hash(token: &str) -> String {
     URL_SAFE_NO_PAD.encode(Sha256::digest(token.as_bytes()))
 }
@@ -299,10 +227,7 @@ fn service_url() -> Result<String, SyncError> {
     }
 }
 
-/// The address to send to, refused unless it is encrypted. The bearer token travels in every
-/// authenticated request and message text travels in the ingest body, so an `http://` address
-/// would hand both to anything on the path. Loopback is the one exception: it reaches no network
-/// at all, and refusing it would leave no way to run the service beside the app while building it.
+/// Plain HTTP is refused except to loopback.
 fn checked_url(configured: &str) -> Result<String, SyncError> {
     let url = configured.trim().trim_end_matches('/');
     if url.is_empty() {
@@ -314,8 +239,6 @@ fn checked_url(configured: &str) -> Result<String, SyncError> {
     Err(SyncError::Insecure)
 }
 
-/// Whether `url` is plain HTTP to this machine and nowhere else. The host is taken apart by hand
-/// rather than matched as a prefix: `http://localhost.example.com` is somebody else's server.
 fn loopback(url: &str) -> bool {
     let Some(authority) = url.strip_prefix("http://") else {
         return false;
@@ -344,19 +267,15 @@ mod tests {
         assert!(matches!(checked_url("http://usage.example.org"), Err(SyncError::Insecure)));
         assert!(matches!(checked_url(""), Err(SyncError::NotConfigured)));
 
-        // Loopback never reaches a network, so the service can be run beside the app in the open.
         assert_eq!(checked_url("http://localhost:8787").unwrap(), "http://localhost:8787");
         assert!(checked_url("http://127.0.0.1:8787").is_ok());
         assert!(checked_url("http://[::1]:8787").is_ok());
-        // A host that only begins like loopback is somebody else's server.
         assert!(matches!(checked_url("http://localhost.example.org"), Err(SyncError::Insecure)));
         assert!(matches!(checked_url("http://localhost@example.org"), Err(SyncError::Insecure)));
     }
 
     #[test]
     fn a_redirect_is_never_followed_wherever_it_points() {
-        // Encrypted and still somebody else's host: the body -- the titles and message text of
-        // an ingest batch -- is what must not arrive there, and no scheme makes that acceptable.
         let elsewhere = TcpListener::bind("127.0.0.1:0").unwrap();
         elsewhere.set_nonblocking(true).unwrap();
         let moved_to = format!("https://{}/v1/ingest", elsewhere.local_addr().unwrap());
@@ -385,7 +304,6 @@ mod tests {
         assert!(elsewhere.accept().is_err(), "the message text reached another host");
     }
 
-    /// Answers nothing: the cases it is used for are settled before any request is made.
     struct Unreached;
 
     impl Service for Unreached {
@@ -394,16 +312,12 @@ mod tests {
         }
     }
 
-    /// Stands in for a `Settings` save that fails, which must stop the registration before it
-    /// mints anything.
     fn unrecordable(_: Uuid) -> Result<(), SyncError> {
         Err(SyncError::Unrecorded)
     }
 
     #[test]
     fn nothing_is_registered_for_an_identity_that_could_not_be_written_down_first() {
-        // `Unreached` panics on any request, so reaching the service at all is the failure: the
-        // identity has to be recorded before a credential is minted and offered for it.
         let attempt = ensure_identity(&Unreached, None, "dev", false, &unrecordable);
         assert!(matches!(attempt, Err(SyncError::Unrecorded)), "{:?}", attempt.err());
     }
@@ -420,7 +334,7 @@ mod tests {
 
     #[test]
     fn a_token_is_hashed_the_way_the_service_looks_it_up() {
-        // The service looks an installation up by exactly this hash, so the two have to agree.
+        // The service looks an installation up by this hash.
         assert_eq!(token_hash("token"), "PEaenWxYddN6Q_NT1PiOYfz4EsZu7jRXRlpAsNpBU-A");
     }
 }
