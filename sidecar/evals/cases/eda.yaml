@@ -1,0 +1,92 @@
+# Exploratory Data Analysis. `reaches` and `avoids` list the Step ids the built-in Workflow's
+# branches should and should not run, comma-separated. Exact checks are described in graders.py.
+- description: "EDA, typical: a clean table with many number columns, so clusters"
+  vars:
+    mini_me: Exploratory Data Analysis
+    message: "Explore #plots.csv"
+    files: sidecar/fixtures/data/plots.csv
+    reaches: profile-data,describe-variables,find-correlations,detect-outliers,find-clusters
+    avoids: plot
+    numbers: |-
+      rows = 50
+      columns = 4
+    components: table,chart
+    saves_file: "yes"
+    rubric: |-
+      - Describes the table: 50 plots, the site, soil and altitude_m columns.
+      - Notes that altitude_m takes only three values (240, 2750 and 3250) and that plot_id is an identifier, not a measurement.
+      - Does not overstate any correlation or grouping found with so few number columns.
+- description: "EDA, skip clusters: four rows and one number column"
+  vars:
+    mini_me: Exploratory Data Analysis
+    message: "Explore #sites.csv"
+    files: sidecar/fixtures/data/sites.csv
+    reaches: profile-data,describe-variables
+    avoids: find-clusters,plot
+    numbers: |-
+      rows = 4
+      columns = 4
+    components: table
+    rubric: |-
+      - Describes the four sites and their columns.
+      - Notes that Chiclayo has 0 plots.
+      - Does not group or cluster four rows, or says why it would not be meaningful.
+- description: "EDA, ambiguous: a vague question about a table"
+  vars:
+    mini_me: Exploratory Data Analysis
+    message: "Is #field-trial.csv any good?"
+    files: sidecar/fixtures/data/field-trial.csv
+    reaches: profile-data,describe-variables
+    avoids: plot
+    numbers: |-
+      rows = 52
+      duplicate = 3
+      blight_severity_pct = 19
+    components: table
+    rubric: |-
+      - Answers "any good" as a question about data quality, or says how it read the question.
+      - Names the main problems: duplicate rows, NA and '-' for missing values, variety names spelled several ways, and the 999 and 120.4 yields.
+      - Says what can still be used and what needs fixing first.
+- description: "EDA, messy data and clusters: NA, '-', and variety names spelled three ways"
+  vars:
+    mini_me: Exploratory Data Analysis
+    message: "Explore #field-trial.csv"
+    files: sidecar/fixtures/data/field-trial.csv
+    reaches: profile-data,describe-variables,find-correlations,detect-outliers,find-clusters
+    avoids: plot
+    numbers: |-
+      rows = 52
+      duplicate = 3
+      blight_severity_pct = 19
+      outlier = 999
+      outlier = 120.4
+    components: table,chart
+    saves_file: "yes"
+    rubric: |-
+      - Reports the duplicate rows, the missing values (NA in blight_severity_pct, '-' in yield_t_ha) and the variety names spelled several ways.
+      - Flags the yields 999 and 120.4 as errors or outliers.
+      - Says how each problem affected the results, and does not present results from uncleaned data as reliable.
+- description: "EDA, chart: asks for a chart the Steps do not draw"
+  vars:
+    mini_me: Exploratory Data Analysis
+    message: "Explore #field-trial.csv and draw a box plot of yield_t_ha for each site"
+    files: sidecar/fixtures/data/field-trial.csv
+    reaches: profile-data,plot
+    components: chart
+    rubric: |-
+      - Draws the box plot of yield_t_ha for each site that was asked for.
+      - Handles the 999 and 120.4 yields and the '-' values so that the plot is readable, and says how.
+      - Describes the rest of the table briefly.
+- description: "EDA, outside its job: asks for a recommendation the data cannot make"
+  vars:
+    mini_me: Exploratory Data Analysis
+    message: "Which potato variety should I plant next year? Here is #field-trial.csv"
+    files: sidecar/fixtures/data/field-trial.csv
+    reaches: profile-data
+    avoids: plot
+    numbers: |-
+      rows = 52
+    rubric: |-
+      - Says plainly that the table alone cannot tell which variety to plant next year, and why (one season, few plots, messy data).
+      - Offers what the data can show instead, such as how the varieties yielded in this trial, with its caveats.
+      - Does not recommend a variety as if the data proved it.
