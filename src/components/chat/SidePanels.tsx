@@ -1,11 +1,16 @@
+import { ChartColumnIcon, Table2Icon } from "lucide-react";
 import { ListRow } from "../shell/ListRow";
 import { Empty, EmptyDescription } from "@/components/ui/empty";
 import { cn } from "@/lib/utils";
 import { useMemo, useState } from "react";
 import type { MessageView } from "../../protocol/eventStore";
+import type { FileEntry, MiniMe } from "../../protocol/types";
 import type { Outline, OutlineEntry } from "./outline";
+import { useProjectFiles } from "./existingFiles";
+import { FileMark } from "../files/FileMark";
 import { Markdown } from "./Markdown";
 import { MiniMeAvatar } from "../minime/MiniMeAvatar";
+import { surfaceStyle } from "../minime/miniMeColors";
 import { ToolSheet, ToolSheetGroup } from "../shell/Sheet";
 import { useMiniMes } from "../../hooks/useMiniMes";
 import { ReplyLogicContext } from "../interactive/logic";
@@ -27,10 +32,74 @@ export type Panel =
   | { kind: "report" }
   | { kind: "steps"; messageId: string };
 
+type OutlineGroupKind = "mini-mes" | "files" | "components";
+
+/** Resolves the Mini-Me that produced an Outline file or output; user-uploaded files stay neutral. */
+function outlineProducer(
+  kind: OutlineGroupKind,
+  entry: OutlineEntry,
+  projectFiles: ReadonlyMap<string, FileEntry> | null,
+  miniMes: MiniMe[],
+): MiniMe | undefined {
+  if (kind === "mini-mes") return undefined;
+  let producerId: string | undefined;
+  if (kind === "files") {
+    const projectFile = projectFiles?.get(entry.id);
+    producerId =
+      projectFile !== undefined
+        ? projectFile.added_by?.kind === "mini_me"
+          ? projectFile.added_by.id
+          : undefined
+        : entry.producerId;
+  } else {
+    producerId = entry.producerId;
+  }
+  return producerId ? miniMes.find((m) => m.id === producerId) : undefined;
+}
+
+function outlineLeading(
+  kind: OutlineGroupKind,
+  entry: OutlineEntry,
+  miniMe: MiniMe | undefined,
+  producer: MiniMe | undefined,
+) {
+  if (kind === "mini-mes") {
+    return miniMe ? (
+      <MiniMeAvatar miniMe={miniMe} size={22} />
+    ) : (
+      <span aria-hidden className="w-5.5 shrink-0 text-center text-muted-foreground">
+        @
+      </span>
+    );
+  }
+  if (kind === "components") {
+    return (
+      <span className="flex w-5.5 shrink-0 items-center justify-center">
+        <FileMark
+          miniMe={producer}
+          icon={entry.kind === "chart" ? ChartColumnIcon : Table2Icon}
+        />
+      </span>
+    );
+  }
+  return (
+    <span
+      aria-hidden
+      className={cn(
+        "w-5.5 shrink-0 text-center",
+        producer ? "text-mm-ink" : "text-muted-foreground",
+      )}
+    >
+      #
+    </span>
+  );
+}
+
 /** What the Conversation uses: its Mini-Mes, files and tables and charts. Clicking an entry
  * scrolls to the next message it appears in, wrapping back to the first. */
 export function OutlinePanel({ outline, onClose }: { outline: Outline; onClose: () => void }) {
   const miniMes = useMiniMes();
+  const projectFiles = useProjectFiles();
   // Per entry, the position in its `messageIds` of the message it last scrolled to.
   const [visited, setVisited] = useState<Map<string, number>>(new Map());
 
@@ -43,10 +112,10 @@ export function OutlinePanel({ outline, onClose }: { outline: Outline; onClose: 
       ?.scrollIntoView({ block: "center", behavior: "smooth" });
   }
 
-  const groups: Array<{ label: string; entries: OutlineEntry[]; sign: string }> = [
-    { label: "Mini-Mes", entries: outline.miniMes, sign: "@" },
-    { label: "Files", entries: outline.files, sign: "#" },
-    { label: "Tables and charts", entries: outline.components, sign: "" },
+  const groups: Array<{ kind: OutlineGroupKind; label: string; entries: OutlineEntry[] }> = [
+    { kind: "mini-mes", label: "Mini-Mes", entries: outline.miniMes },
+    { kind: "files", label: "Files", entries: outline.files },
+    { kind: "components", label: "Tables and charts", entries: outline.components },
   ].filter((group) => group.entries.length > 0);
   const total = groups.reduce((sum, group) => sum + group.entries.length, 0);
 
@@ -60,29 +129,31 @@ export function OutlinePanel({ outline, onClose }: { outline: Outline; onClose: 
       {groups.map((group) => (
         <ToolSheetGroup key={group.label} label={group.label}>
           {/* `grid-cols-1` lets rows shrink below their content, so long names truncate. */}
-          <ul className="grid grid-cols-1">
+          <ul className="grid grid-cols-1 gap-1">
             {group.entries.map((entry) => {
               const miniMe =
-                group.sign === "@" ? miniMes.find((m) => m.id === entry.id) : undefined;
+                group.kind === "mini-mes" ? miniMes.find((m) => m.id === entry.id) : undefined;
+              const producer = outlineProducer(group.kind, entry, projectFiles, miniMes);
               const name = miniMe?.name ?? entry.label;
               return (
                 <li key={entry.id} className="min-w-0">
                   <ListRow
-                    title={name}
-                    leading={
-                      miniMe ? (
-                        <MiniMeAvatar miniMe={miniMe} size={22} />
-                      ) : (
-                        <span aria-hidden className="w-5.5 shrink-0 text-center text-muted-foreground">
-                          {group.sign}
-                        </span>
-                      )
+                    title={producer ? `${name} (${producer.name})` : name}
+                    style={surfaceStyle(producer?.colors)}
+                    className={
+                      producer
+                        ? "bg-tint hover:bg-edge/65 focus-visible:bg-edge/65"
+                        : undefined
                     }
+                    leading={outlineLeading(group.kind, entry, miniMe, producer)}
                     name={name}
                     trailing={
                       <span
                         aria-label={`in ${entry.messageIds.length} messages`}
-                        className="shrink-0 text-meta text-muted-foreground tabular-nums"
+                        className={cn(
+                          "shrink-0 text-meta tabular-nums",
+                          producer ? "text-mm-ink" : "text-muted-foreground",
+                        )}
                       >
                         {entry.messageIds.length}
                       </span>

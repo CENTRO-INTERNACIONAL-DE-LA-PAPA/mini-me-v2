@@ -50,3 +50,8 @@ export function useProjectFile(
   const file = context.files.get(id);
   return file ? { exists: true, file } : { exists: false, relink: () => context.relink(id) };
 }
+
+/** The open Project's files keyed by Asset ID, or null while loading. */
+export function useProjectFiles(): ReadonlyMap<string, FileEntry> | null {
+  return useContext(ExistingFiles)?.files ?? null;
+}

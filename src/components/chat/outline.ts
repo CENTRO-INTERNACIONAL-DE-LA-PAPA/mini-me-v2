@@ -7,6 +7,9 @@ export interface OutlineEntry {
    * author, whose name comes from the Mini-Me list. */
   label: string;
   messageIds: string[];
+  kind?: "table" | "chart";
+  /** Mini-Me that produced this file or component, when known from these messages. */
+  producerId?: string;
 }
 
 export interface Outline {
@@ -19,13 +22,20 @@ export interface Outline {
 class Group {
   private entries = new Map<string, OutlineEntry>();
 
-  add(id: string, label: string, messageId: string) {
+  add(
+    id: string,
+    label: string,
+    messageId: string,
+    meta?: { kind?: "table" | "chart"; producerId?: string },
+  ) {
     const entry = this.entries.get(id);
     if (!entry) {
-      this.entries.set(id, { id, label, messageIds: [messageId] });
+      this.entries.set(id, { id, label, messageIds: [messageId], ...meta });
       return;
     }
     if (!entry.label) entry.label = label;
+    if (!entry.kind && meta?.kind) entry.kind = meta.kind;
+    if (!entry.producerId && meta?.producerId) entry.producerId = meta.producerId;
     if (entry.messageIds[entry.messageIds.length - 1] !== messageId) {
       entry.messageIds.push(messageId);
     }
@@ -53,15 +63,26 @@ export function outline(messages: MessageView[]): Outline {
   const files = new Group();
   const components = new Group();
   for (const message of messages) {
-    if (message.author.kind === "mini_me") miniMes.add(message.author.id, "", message.id);
+    const replyMiniMeId = message.author.kind === "mini_me" ? message.author.id : undefined;
+    if (replyMiniMeId) miniMes.add(replyMiniMeId, "", message.id);
     for (const reference of message.text_components) {
       const group = reference.kind === "mini_me" ? miniMes : files;
       group.add(reference.id, unsigned(reference.label), message.id);
     }
-    for (const asset of message.attachments) files.add(asset.id, asset.name, message.id);
+    for (const asset of message.attachments) {
+      files.add(
+        asset.id,
+        asset.name,
+        message.id,
+        replyMiniMeId ? { producerId: replyMiniMeId } : undefined,
+      );
+    }
     for (const component of message.components) {
       if (component.kind === "table" || component.kind === "chart") {
-        components.add(component.id, componentLabel(component), message.id);
+        components.add(component.id, componentLabel(component), message.id, {
+          kind: component.kind,
+          producerId: replyMiniMeId,
+        });
       }
     }
   }
