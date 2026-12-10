@@ -5,11 +5,12 @@
 mod replay;
 
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
 use serde::Deserialize;
 use serde_json::Value;
 
+use crate::accounts::settings::Consent;
 use crate::conversations;
 use crate::error::{AppError, AppResult};
 use crate::projects::{self, ProjectSummary};
@@ -112,7 +113,8 @@ fn canary_origin(identifier: &str) -> Origin {
 fn load(eval_file: &Path, data_root: &Path, origin: Origin) -> AppResult<Loaded> {
     let evaluation = Evaluation::read(eval_file)?;
     let summary = projects::create(data_root, &evaluation.project_name(eval_file))?;
-    let project = Arc::new(projects::open(&summary, origin)?);
+    let consent = Arc::new(Mutex::new(Consent::default()));
+    let project = Arc::new(projects::open(&summary, origin, consent)?);
     let replayer = Replayer::new()?;
     let mut loaded = Loaded { project: summary, conversations: 0, notes: Vec::new() };
     for answer in &evaluation.answers {
