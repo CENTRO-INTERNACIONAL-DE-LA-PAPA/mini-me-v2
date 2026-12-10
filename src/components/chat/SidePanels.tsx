@@ -112,11 +112,12 @@ export function OutlinePanel({ outline, onClose }: { outline: Outline; onClose: 
       ?.scrollIntoView({ block: "center", behavior: "smooth" });
   }
 
-  const groups: Array<{ kind: OutlineGroupKind; label: string; entries: OutlineEntry[] }> = [
+  const allGroups: Array<{ kind: OutlineGroupKind; label: string; entries: OutlineEntry[] }> = [
     { kind: "mini-mes", label: "Mini-Mes", entries: outline.miniMes },
     { kind: "files", label: "Files", entries: outline.files },
     { kind: "components", label: "Tables and charts", entries: outline.components },
-  ].filter((group) => group.entries.length > 0);
+  ];
+  const groups = allGroups.filter((group) => group.entries.length > 0);
   const total = groups.reduce((sum, group) => sum + group.entries.length, 0);
 
   return (
