@@ -18,6 +18,7 @@
 ## Fixed
 
 - Back from a Trait you opened in a Mini-Me returns to that Mini-Me, even after duplicating the Trait, and keeps the Mini-Me's unsaved changes.
+- Copying a message and pasting it into the composer keeps its @ and # references as pills instead of plain text.
 - When other Mini-Mes have replied since a Mini-Me last answered, it now answers your newest message instead of picking up an earlier request.
 - On macOS, AI models running on your local network can now be reached once Mini-Me is allowed Local Network access.
 - Anthropic models with built-in reasoning now have a higher output token limit so longer replies and Python code runs no longer stop early with an empty answer.
