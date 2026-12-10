@@ -83,6 +83,76 @@ cd src-tauri && cargo test                        # Rust core
 CI ([`ci.yml`](../.github/workflows/ci.yml)) runs the frontend, sidecar and Rust tests on
 every pull request into `dev` or `main`.
 
+## Evaluating the data Mini-Mes
+
+[`sidecar/evals/`](../sidecar/evals) compares four variants of Exploratory Data Analysis and
+Diagnostic Analytics (fixed, code, persona and harness files) on the cases in
+[`sidecar/evals/cases/`](../sidecar/evals/cases), with [promptfoo](https://www.promptfoo.dev)
+pinned to 0.127.0. It calls real Anthropic models, so it is run by hand, never in CI or with the
+tests. Runs use Claude Sonnet 5.5 and the grader uses Claude Opus 5.5.
+
+Each variant is the one before it plus one thing:
+
+1. **fixed:** the built-in Mini-Mes as `builtin.json` defines them; each Trait runs one fixed
+   analysis.
+2. **code:** the data Traits write and run Python for each request.
+3. **persona:** code, with the Statistician and Data Visualization Engineer personas from
+   [agency-agents](https://github.com/msitarzewski/agency-agents) (MIT) leading the Traits
+   ([`texts/`](../sidecar/evals/texts)).
+4. **files:** persona, with fixed `IDENTITY.md`, `SOUL.md`, `USER.md` and `MEMORY.md` texts
+   written for the evaluation, as AI harnesses use them
+   ([`texts/harness/`](../sidecar/evals/texts/harness)).
+
+So a variant's score against the one before it shows what its addition is worth.
+
+From the repository root, in PowerShell, after running `uv sync` in `sidecar/` once:
+
+```powershell
+$env:ANTHROPIC_API_KEY = "<your key>"         # or set it once as a user environment variable
+$env:PROMPTFOO_PYTHON = "$PWD\sidecar\.venv\Scripts\python.exe"
+$env:PROMPTFOO_DISABLE_TELEMETRY = "1"
+npx.cmd promptfoo@0.127.0 eval -c sidecar/evals/promptfooconfig.yaml --no-cache -o sidecar/evals/results/<name>.json
+sidecar\.venv\Scripts\python.exe sidecar/evals/report.py sidecar/evals/results/<name>.json
+```
+
+On Windows use `npx.cmd`, not `npx`: PowerShell's execution policy blocks `npx.ps1`. On macOS
+and Linux, use `export` for the variables, `npx`, and `sidecar/.venv/bin/python`.
+
+- **One variant:** add `--filter-providers "^code$"` (`fixed`, `code`, `persona` or `files`).
+- **One Mini-Me or case:** add `--filter-pattern "Diagnostic"`, or part of a case's description.
+- **Compare with an earlier run:** pass its output as a second file to `report.py`.
+
+Before the first case it prints how many runs and graded answers it will bill, and it stops if
+the key is missing or the sidecar's protocol version is not the one the stand-in speaks. Each
+run's files, code and `result.json` are kept in `sidecar/evals/results/runs/`; the report is
+`results/<name>.html`. `results/` is ignored by git.
+
+**Cost:** about $0.01–0.05 per answer for the fixed variant, $0.10–0.40 for the code, persona and
+harness-files variants, and about $0.01 per graded answer, so roughly $5–10 for a full run of
+every case and variant.
+
+Results stay on your computer. Do not use `promptfoo share` or upload results anywhere: the
+answers can contain CIP data.
+
+### Seeing an evaluation in Mini-Me Canary
+
+Each run also keeps `frames.json`, everything the sidecar and the stand-in sent each other
+(without the API key). From `src-tauri/`, this loads an evaluation into Mini-Me Canary as a new
+Project, "Eval · <name> · <date>", with one Conversation per answer, titled with its case,
+variant and score:
+
+```powershell
+cargo run --features eval-loader --bin load_eval -- ..\sidecar\evals\results\<name>.json
+```
+
+The recorded frames go through the core's own run handling, so charts, tables, code runs and
+questions show as they would have in the app; no model is called. The command only creates a new
+Project in `<Documents>/Mini-Me Data (Canary)`. It never opens another Project, and it refuses
+any data folder with another name (pass `--data-folder <path>` to use a Canary folder elsewhere).
+The Project appears when Canary next lists Projects. A loaded reply that stopped at a question is
+a record: answering it in Canary fails, as no run is waiting for it. Runs recorded before
+`frames.json` existed are skipped with a note.
+
 ## Driving the app
 
 On Windows, [`scripts/app-driver/drive.mjs`](../scripts/app-driver/drive.mjs) opens the debug
