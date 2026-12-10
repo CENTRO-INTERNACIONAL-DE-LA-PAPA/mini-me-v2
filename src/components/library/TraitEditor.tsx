@@ -9,7 +9,7 @@ import { api } from "../../api";
 import type { MiniMe, TraitDraft, TraitSummary } from "../../protocol/types";
 import { traitIcon } from "../../lib/traitIcons";
 import { NIL_ID } from "./library";
-import { EDITOR_BODY, EditorHeader, EditorPage } from "./LibraryParts";
+import { EDITOR_BODY, EditorHeader, EditorPage, SaveButton } from "./LibraryParts";
 import { MiniMeAvatar } from "../minime/MiniMeAvatar";
 import { MiniMeSurface } from "../minime/MiniMeSurface";
 import { SheetSection } from "../shell/Sheet";
@@ -35,12 +35,14 @@ export function TraitEditor({
   id,
   from,
   back,
+  savedAt,
   onOpen,
   onBack,
 }: {
   id?: string;
   from?: string;
   back?: MiniMeView;
+  savedAt?: number;
   onOpen: (view: View) => void;
   onBack: () => void;
 }) {
@@ -60,7 +62,7 @@ export function TraitEditor({
     empty: EMPTY,
     save: api.saveTrait,
     remove: api.deleteTrait,
-    onSaved: (id) => onOpen({ kind: "trait", id, back }),
+    onSaved: (id) => onOpen({ kind: "trait", id, back, savedAt: Date.now() }),
     onRemoved: onBack,
   });
 
@@ -99,9 +101,7 @@ export function TraitEditor({
                     Delete
                   </ConfirmButton>
       )}
-      <Button disabled={readOnly} onClick={save}>
-        Save
-      </Button>
+      <SaveButton saved="Saved Trait" savedAt={savedAt} disabled={readOnly} onSave={save} />
     </>
   );
 

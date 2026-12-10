@@ -19,7 +19,7 @@ export type View =
   | { kind: "components" }
   | { kind: "library"; tab?: LibraryTab }
   | MiniMeView
-  | { kind: "trait"; id?: string; from?: string; back?: MiniMeView };
+  | { kind: "trait"; id?: string; from?: string; back?: MiniMeView; savedAt?: number };
 
 export type MiniMeView = {
   kind: "mini-me";
@@ -27,6 +27,7 @@ export type MiniMeView = {
   from?: string;
   draft?: MiniMeDefinition;
   tab?: string;
+  savedAt?: number;
 };
 
 export type LibraryTab = "mini-mes" | "traits";

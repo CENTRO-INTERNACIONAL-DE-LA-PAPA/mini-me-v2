@@ -11,6 +11,7 @@
 
 ## Improved
 
+- Saving a Trait or a Mini-Me shows a short "Saved" confirmation under the Save button.
 - Replies from Mini-Mes that run several Steps now show just their summary. Each Step's tables and charts appear when you select that Step, and the Workflow editor no longer has a "Show its results in the reply" switch.
 - Each file in a Project has its own name. Adding a file whose name is taken asks whether to replace it or keep both, and copies get a number, like `data-1.csv`. A missing file shows "(Missing)" wherever it was used; click it to choose a new file.
 - Tables saved to Files get tidy names, like `yield_by_variety.csv`.
