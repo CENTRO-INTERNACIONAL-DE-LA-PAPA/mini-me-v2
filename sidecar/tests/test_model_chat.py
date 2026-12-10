@@ -17,6 +17,7 @@ class Chunk:
     def __init__(self, text: str = "", tool_calls: list[dict[str, Any]] | None = None) -> None:
         self.text = text
         self.tool_calls = tool_calls or []
+        self.tool_call_chunks = self.tool_calls
         self.invalid_tool_calls: list[dict[str, Any]] = []
         self.response_metadata = {"stop_reason": "end_turn"}
         self.usage_metadata = {"input_tokens": 10, "output_tokens": 3}

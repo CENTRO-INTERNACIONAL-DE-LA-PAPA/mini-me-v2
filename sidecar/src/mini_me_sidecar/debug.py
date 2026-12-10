@@ -61,9 +61,6 @@ class Recorder:
         model: Model,
         duration_ms: int,
         answer: BaseMessage | None,
-        *,
-        status: str = "success",
-        error_code: str | None = None,
     ) -> None:
         call_id = str(uuid.uuid4())
         self._last_call = call_id
@@ -79,8 +76,6 @@ class Recorder:
             "duration_ms": None,
             "tokens_in": None,
             "tokens_out": None,
-            "status": status,
-            "error_code": error_code,
         }
         if self.parts.input:
             read = [_serialised(m) for m in messages]
@@ -135,12 +130,10 @@ def recording(
         _recorder.reset(token)
 
 
-def callbacks(model: Model, classify: Callable[[BaseException], str]) -> list[BaseCallbackHandler]:
-    """Handlers for a chat model built now: a recorder inside `recording`, none outside.
-    `classify` normalizes a failed call's error for `on_llm_error`, passed in rather than
-    imported to avoid a cycle with the module that already imports this one."""
+def callbacks(model: Model) -> list[BaseCallbackHandler]:
+    """Handlers for a chat model built now: a recorder inside `recording`, none outside."""
     recorder = _recorder.get()
-    return [] if recorder is None else [_Handler(recorder, model, classify)]
+    return [] if recorder is None else [_Handler(recorder, model)]
 
 
 def record_tool(name: str, args: Any, result: str) -> None:
@@ -153,12 +146,9 @@ class _Handler(BaseCallbackHandler):
     # Called in the event loop's own thread, in order, rather than in a thread pool.
     run_inline = True
 
-    def __init__(
-        self, recorder: Recorder, model: Model, classify: Callable[[BaseException], str]
-    ) -> None:
+    def __init__(self, recorder: Recorder, model: Model) -> None:
         self._recorder = recorder
         self._model = model
-        self._classify = classify
         # LangChain's run ID of each call under way → its input and start time.
         self._started: dict[uuid.UUID, tuple[list[BaseMessage], float]] = {}
 
@@ -187,27 +177,7 @@ class _Handler(BaseCallbackHandler):
             print(f"[debug] could not record a model call: {error!r}", file=sys.stderr, flush=True)
 
     def on_llm_error(self, error: BaseException, *, run_id: uuid.UUID, **kwargs: Any) -> None:
-        started = self._started.pop(run_id, None)
-        if started is None:
-            return
-        messages, began = started
-        try:
-            duration_ms = round((time.monotonic() - began) * 1000)
-            self._recorder.model_call(
-                messages,
-                self._model,
-                duration_ms,
-                None,
-                status="failed",
-                error_code=self._classify(error),
-            )
-        except Exception as recording_error:
-            # A recording fault must never fail the model call it records.
-            print(
-                f"[debug] could not record a failed model call: {recording_error!r}",
-                file=sys.stderr,
-                flush=True,
-            )
+        self._started.pop(run_id, None)
 
 
 def _serialised(message: BaseMessage) -> dict[str, Any]:

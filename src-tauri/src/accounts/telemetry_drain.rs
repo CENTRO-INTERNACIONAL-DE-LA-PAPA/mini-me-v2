@@ -28,7 +28,7 @@ const BATCH: usize = 100;
 /// the array names and the separators wrapped around the entries counted here.
 const BATCH_BYTES: usize = 900 * 1024;
 
-/// How many bytes of one title or message text go in an entry. A text over this is left out, as
+/// How many bytes of one title or message text, escaped as JSON, go in an entry. A text over this is left out, as
 /// if the conversation did not share it, so the row and the metrics behind it still arrive: an
 /// entry the service refuses for its size alone would otherwise be dropped with them. Kept well
 /// under `BATCH_BYTES`, so one such text never fills a request on its own.
@@ -61,16 +61,18 @@ impl Batch {
         self.settled.is_empty() && self.ready.is_empty()
     }
 
-    /// Whether another operation would take the request past what the service accepts. An empty
-    /// batch is never full: one entry over the budget on its own still has to be offered, or it
+    /// Takes `entry` unless it would take the request past what the service accepts. An empty
+    /// batch takes anything: one entry over the budget on its own still has to be offered, or it
     /// would sit at the head of the queue for ever and nothing behind it would ever drain.
-    fn full(&self) -> bool {
-        !self.ready.is_empty() && (self.ready.len() >= BATCH || self.bytes >= BATCH_BYTES)
-    }
-
-    fn take(&mut self, entry: Ready) {
-        self.bytes += entry.entry.to_string().len();
+    fn offer(&mut self, entry: Ready) -> bool {
+        let bytes = entry.entry.to_string().len();
+        let fits = self.ready.len() < BATCH && self.bytes + bytes <= BATCH_BYTES;
+        if !fits && !self.ready.is_empty() {
+            return false;
+        }
+        self.bytes += bytes;
         self.ready.push(entry);
+        true
     }
 }
 
@@ -93,11 +95,12 @@ pub fn batch(conn: &Connection, project_id: Uuid, identity: Uuid) -> AppResult<B
             batch.settled.push(queued.operation_id);
             continue;
         }
-        if batch.full() {
-            break;
-        }
         match resolve(conn, project_id, &queued)? {
-            Resolved::Ready(entry) => batch.take(entry),
+            Resolved::Ready(entry) => {
+                if !batch.offer(entry) {
+                    break;
+                }
+            }
             // The row it pointed at is gone, so there is nothing left to send for it.
             Resolved::Gone => batch.settled.push(queued.operation_id),
             Resolved::NotYet => {}
@@ -148,8 +151,8 @@ pub fn owed_batch(conn: &Connection, identity: Uuid) -> AppResult<Batch> {
         let operation_id = parse_id(&operation_id, "queued operation")?;
         if owner != identity {
             batch.settled.push(operation_id);
-        } else if !batch.full() {
-            batch.take(Ready {
+        } else {
+            batch.offer(Ready {
                 operation_id,
                 array: "deletes",
                 entry: json!({
@@ -373,7 +376,7 @@ fn shareable(shared: bool, text: String, operation_id: Uuid, field: &str) -> Opt
     if !shared {
         return None;
     }
-    if text.len() > MAX_CONTENT_BYTES {
+    if Value::from(text.as_str()).to_string().len() > MAX_CONTENT_BYTES {
         eprintln!(
             "usage data: operation {operation_id} is sent without its {field}, which is longer \
              than one request may carry"
@@ -538,9 +541,6 @@ fn deliver(sender: &Sender, ready: &[Ready], rebuild: Rebuild) -> Delivered {
 fn isolate(sender: &Sender, ready: &[Ready], rebuild: Rebuild) -> Delivered {
     let mut settled = Vec::new();
     for one in ready {
-        // Built again immediately before its own request: these bytes were serialized for the
-        // batch that has since failed, and consent withdrawn while that request was in flight
-        // must reach this one.
         let built;
         let one = match rebuild(one.operation_id) {
             Rebuilt::Ready(fresh) => {
@@ -894,20 +894,31 @@ mod tests {
     }
 
     #[test]
-    fn text_longer_than_a_request_may_carry_is_left_out_but_its_row_and_metrics_go() {
+    fn every_request_stays_within_what_the_service_accepts() {
         let (_dir, project, identity) = queued();
         let conversation = create(&project).unwrap().id;
-        let long = "x".repeat(MAX_CONTENT_BYTES + 1);
-        send_message(&project, conversation, text(&long), new_id()).unwrap();
+        let long_once_escaped = "\"".repeat(MAX_CONTENT_BYTES / 2 + 1);
+        send_message(&project, conversation, text(&long_once_escaped), new_id()).unwrap();
+        let near_the_cap = "x".repeat(MAX_CONTENT_BYTES - 16);
+        for _ in 0..4 {
+            send_message(&project, conversation, text(&near_the_cap), new_id()).unwrap();
+        }
 
         let ready = batch(&project.lock().conn, project.id, identity).unwrap();
         let payload = payload(&ready.ready);
 
-        let messages = payload["messages"].as_array().unwrap();
-        let sent = messages.iter().find(|message| message["conversation_id"] == json!(conversation));
-        let sent = sent.expect("the message's row still goes");
-        assert!(sent.get("content").is_none(), "only its text is left out: {sent}");
-        assert!(ready.bytes < BATCH_BYTES, "and it cannot fill a request on its own");
+        assert!(ready.bytes <= BATCH_BYTES, "{} bytes", ready.bytes);
+        let messages: Vec<&Value> = payload["messages"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|message| message["conversation_id"] == json!(conversation))
+            .collect();
+        let escaped = messages.iter().find(|message| message["sequence_number"] == json!(1));
+        let escaped = escaped.expect("the message's row still goes");
+        assert!(escaped.get("content").is_none(), "only its text is left out: {escaped}");
+        let carrying = messages.iter().filter(|message| message.get("content").is_some()).count();
+        assert_eq!(carrying, 3, "the fourth long message waits for the next request");
     }
 
     #[test]

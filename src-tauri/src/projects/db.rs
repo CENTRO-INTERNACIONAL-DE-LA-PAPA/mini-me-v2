@@ -233,8 +233,7 @@ ALTER TABLE conversations ADD COLUMN sync_rev INTEGER NOT NULL DEFAULT 0;
 
 -- A message's position within its conversation, independent of the event log's own `seq`
 -- (which numbers every event, not only message creation). Backfilled below for every message
--- that predates this column, ordered by `created_at` then `id`; this is local numbering only,
--- queued for sync by nothing.
+-- that predates this column, ordered by `created_at` then `id`.
 ALTER TABLE messages ADD COLUMN sequence_number INTEGER
     CHECK (sequence_number IS NULL OR sequence_number > 0);
 CREATE UNIQUE INDEX messages_conversation_sequence ON messages(conversation_id, sequence_number);
@@ -252,7 +251,7 @@ CREATE UNIQUE INDEX messages_id_conversation_id ON messages(id, conversation_id)
 -- One row per model invocation, success or failure, captured independent of Developer Mode.
 -- Written twice: 'running' when it starts, every outcome column still null, and again with a
 -- terminal status once it resolves. A row still 'running' after a restart means the sidecar or
--- the app stopped mid-call; `recover_interrupted_model_calls` sweeps these to 'failed'. Never
+-- the app stopped mid-call; `usage::recover_interrupted_calls` sweeps these to 'failed'. Never
 -- holds the model's input messages, system prompts, tool call arguments/results, retrieved
 -- context, file attachments, credentials, or a raw provider error body -- only a normalized
 -- `error_code`.

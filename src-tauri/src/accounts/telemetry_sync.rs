@@ -12,7 +12,7 @@ use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use uuid::Uuid;
 
-use crate::accounts::secrets::{KeychainSecrets, TELEMETRY_TOKEN};
+use crate::accounts::secrets::KeychainSecrets;
 use crate::error::{AppError, AppResult};
 use crate::protocol::new_id;
 
@@ -242,7 +242,7 @@ fn fresh_start(record_pending: RecordPending) -> Result<Uuid, SyncError> {
 /// The credential an authenticated call presents. Nothing in the keychain is told apart from
 /// not being able to ask: only the first can ever lead to a new identity.
 pub fn held_credential() -> Result<String, SyncError> {
-    match KeychainSecrets::find(TELEMETRY_TOKEN).map_err(|_| SyncError::Keychain)? {
+    match KeychainSecrets::find_telemetry_token().map_err(|_| SyncError::Keychain)? {
         Some(held) => Ok(held.expose().to_string()),
         None => Err(SyncError::CredentialLost),
     }
@@ -291,16 +291,16 @@ fn refusal(body: Option<Refusal>) -> SyncError {
 
 /// The credential in the keychain, or a fresh one stored there first.
 fn credential() -> Result<String, SyncError> {
-    if let Some(held) = KeychainSecrets::find(TELEMETRY_TOKEN).map_err(|_| SyncError::Keychain)? {
+    if let Some(held) = KeychainSecrets::find_telemetry_token().map_err(|_| SyncError::Keychain)? {
         return Ok(held.expose().to_string());
     }
     let token = new_token().map_err(|_| SyncError::Keychain)?;
-    KeychainSecrets::save(TELEMETRY_TOKEN, &token).map_err(|_| SyncError::Keychain)?;
+    KeychainSecrets::save_telemetry_token(&token).map_err(|_| SyncError::Keychain)?;
     Ok(token)
 }
 
 fn forget_credential() -> AppResult<()> {
-    KeychainSecrets::remove(TELEMETRY_TOKEN)
+    KeychainSecrets::remove_telemetry_token()
 }
 
 fn new_token() -> AppResult<String> {

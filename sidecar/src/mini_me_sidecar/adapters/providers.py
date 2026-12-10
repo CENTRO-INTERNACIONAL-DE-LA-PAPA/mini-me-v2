@@ -65,8 +65,7 @@ class Streamed:
     ending: dict[str, Any] = field(default_factory=dict)
     reply: Any = None
     cancelled: bool = False
-    # `time.monotonic()` at the first chunk, for `ttft_ms`; None when none ever arrived.
-    first_chunk_at: float | None = None
+    first_token_at: float | None = None
 
 
 async def stream(
@@ -77,8 +76,6 @@ async def stream(
 ) -> Streamed:
     streamed = Streamed()
     async for chunk in chat.astream(messages):
-        if streamed.first_chunk_at is None:
-            streamed.first_chunk_at = time.monotonic()
         if cancelled is not None and cancelled.is_set():
             streamed.cancelled = True
             return streamed
@@ -88,7 +85,10 @@ async def stream(
         if usage := getattr(chunk, "usage_metadata", None):
             streamed.ending["usage"] = dict(usage)
         # `text` joins the chunk's text blocks, whatever shape the provider sends.
-        if text := str(chunk.text):
+        text = str(chunk.text)
+        if streamed.first_token_at is None and (text or getattr(chunk, "tool_call_chunks", None)):
+            streamed.first_token_at = time.monotonic()
+        if text:
             write(text)
             streamed.wrote = True
         streamed.reply = chunk if streamed.reply is None else streamed.reply + chunk
@@ -133,8 +133,8 @@ async def reported_stream(
         tokens_in=usage.get("input_tokens"),
         tokens_out=usage.get("output_tokens"),
         ttft_ms=(
-            round((streamed.first_chunk_at - began) * 1000)
-            if streamed.first_chunk_at is not None
+            round((streamed.first_token_at - began) * 1000)
+            if streamed.first_token_at is not None
             else None
         ),
     )
@@ -144,7 +144,7 @@ async def reported_stream(
 def chat_model(model: Model, key: str) -> Any:
     """Records its calls inside `debug.recording`. Integrations are imported here so the
     sidecar starts quickly and an unused provider's package never loads."""
-    callbacks = debug.callbacks(model, classify_error)
+    callbacks = debug.callbacks(model)
     match model.provider:
         case "openai":
             return openai_chat(model, key, None, callbacks)

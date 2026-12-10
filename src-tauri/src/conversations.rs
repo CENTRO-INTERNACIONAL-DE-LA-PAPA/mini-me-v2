@@ -540,13 +540,10 @@ pub fn append_progress(
     reply_event(project, message_id, kind)
 }
 
-/// A reply that has already ended is left as it is, so a cancellation arriving after the reply
-/// was stopped records nothing a second time.
+/// A reply that has already ended is left as it is.
 pub fn cancel_reply(project: &Project, message_id: Uuid) -> AppResult<()> {
     let mut state = project.lock();
-    let Some((conversation, MessageStatus::Streaming)) = state.message_place(message_id)? else {
-        return Ok(());
-    };
+    let conversation = streaming_reply(&state, message_id)?;
     let consent = state.consent();
     state.persist_all(conversation, vec![EventKind::MessageCancelled { message_id }], |tx| {
         usage::end_of_reply(tx, &consent, message_id, None)

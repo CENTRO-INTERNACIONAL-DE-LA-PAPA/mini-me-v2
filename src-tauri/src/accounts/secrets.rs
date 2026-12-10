@@ -17,13 +17,12 @@ pub const PROVIDERS: [(&str, &str); 5] = [
 ];
 
 pub const TYPESAFE: &str = "typesafe";
-/// The credential this installation presents to the usage-data service. Self-generated, never
-/// shown to the user, and the only proof of a telemetry identity there is.
-pub const TELEMETRY_TOKEN: &str = "telemetry_token";
+/// Kept out of `KEY_ACCOUNTS`, so neither a Trait nor a Settings command can reach it.
+const TELEMETRY_TOKEN: &str = "telemetry_token";
 
-/// Every key the keychain holds: the AI providers, Typesafe for routing, the Ai2 account's
-/// tokens for Asta, and the usage-data credential.
-const KEY_ACCOUNTS: [(&str, &str); 9] = [
+/// Every key the keychain holds: the AI providers, Typesafe for routing, and the Ai2
+/// account's tokens for Asta.
+const KEY_ACCOUNTS: [(&str, &str); 8] = [
     PROVIDERS[0],
     PROVIDERS[1],
     PROVIDERS[2],
@@ -32,7 +31,6 @@ const KEY_ACCOUNTS: [(&str, &str); 9] = [
     (TYPESAFE, "Typesafe"),
     ("ai2", "Ai2"),
     ("dataverse", "CIP Dataverse"),
-    (TELEMETRY_TOKEN, "Mini-Me usage data"),
 ];
 
 /// One entry per key account under this service, until `use_keychain_service` names the app's.
@@ -123,7 +121,11 @@ impl KeychainSecrets {
         if !is_key_account(provider) {
             return Err(AppError::invalid_input(format!("Unknown provider {provider:?}.")));
         }
-        keyring::Entry::new(keychain_service(), provider).map_err(keychain_error)
+        Self::account(provider)
+    }
+
+    fn account(account: &str) -> AppResult<keyring::Entry> {
+        keyring::Entry::new(keychain_service(), account).map_err(keychain_error)
     }
 
     pub fn save(provider: &str, key: &str) -> AppResult<()> {
@@ -136,20 +138,24 @@ impl KeychainSecrets {
 
     /// Does nothing if there is no key.
     pub fn remove(provider: &str) -> AppResult<()> {
-        match Self::entry(provider)?.delete_credential() {
-            Ok(()) | Err(keyring::Error::NoEntry) => Ok(()),
+        delete(Self::entry(provider)?)
+    }
+
+    /// `Ok(None)` is the token being gone for good; an error is the keychain not being usable.
+    pub fn find_telemetry_token() -> AppResult<Option<Secret>> {
+        match Self::account(TELEMETRY_TOKEN)?.get_password() {
+            Ok(token) => Ok(Some(Secret::new(token))),
+            Err(keyring::Error::NoEntry) => Ok(None),
             Err(e) => Err(keychain_error(e)),
         }
     }
 
-    /// The key `account` holds, told apart from the keychain not being usable: `Ok(None)` is
-    /// the entry being gone for good, an error is not knowing.
-    pub fn find(account: &str) -> AppResult<Option<Secret>> {
-        match Self::entry(account)?.get_password() {
-            Ok(key) => Ok(Some(Secret::new(key))),
-            Err(keyring::Error::NoEntry) => Ok(None),
-            Err(e) => Err(keychain_error(e)),
-        }
+    pub fn save_telemetry_token(token: &str) -> AppResult<()> {
+        Self::account(TELEMETRY_TOKEN)?.set_password(token).map_err(keychain_error)
+    }
+
+    pub fn remove_telemetry_token() -> AppResult<()> {
+        delete(Self::account(TELEMETRY_TOKEN)?)
     }
 
     /// The key accounts that have a saved key.
@@ -165,6 +171,13 @@ impl KeychainSecrets {
 impl SecretSource for KeychainSecrets {
     fn get(&self, provider: &str) -> Option<Secret> {
         Self::entry(provider).ok()?.get_password().ok().map(Secret::new)
+    }
+}
+
+fn delete(entry: keyring::Entry) -> AppResult<()> {
+    match entry.delete_credential() {
+        Ok(()) | Err(keyring::Error::NoEntry) => Ok(()),
+        Err(e) => Err(keychain_error(e)),
     }
 }
 
@@ -206,6 +219,11 @@ pub mod test_support {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_usage_data_token_is_out_of_reach_of_traits_and_settings() {
+        assert!(!is_key_account(TELEMETRY_TOKEN));
+    }
 
     #[test]
     fn secrets_print_redacted() {

@@ -820,7 +820,6 @@ pub async fn set_developer_mode(state: State<'_, AppState>, on: bool) -> AppResu
     Ok(())
 }
 
-/// Applies to runs started from now on.
 /// What Settings shows about sharing usage data.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct UsageSharing {
@@ -886,6 +885,7 @@ pub async fn set_share_conversation_history(
     Ok(state.sharing(&settings))
 }
 
+/// Applies to runs started from now on.
 #[tauri::command(rename_all = "snake_case")]
 pub async fn set_reply_debug(state: State<'_, AppState>, debug: DebugSettings) -> AppResult<()> {
     let settings = state.updated_settings(|settings| settings.debug = debug)?;
