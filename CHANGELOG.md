@@ -13,6 +13,7 @@
 
 - Files, tables and charts show which Mini-Me made them the same way everywhere: their icon is in that Mini-Me's colour, in the Outline, in file chips and in the `#` list, and hovering one names it. Files you upload keep a grey icon.
 - Attached files show as small cards with their icon, size and type, in the composer and in messages, and a row of them scrolls sideways. Images show a small preview.
+- Inside a Mini-Me's reply, code and the hover on buttons take that Mini-Me's colour instead of grey.
 - Saving a Trait or a Mini-Me shows a short "Saved" confirmation under the Save button.
 - Replies from Mini-Mes that run several Steps now show just their summary. Each Step's tables and charts appear when you select that Step, and the Workflow editor no longer has a "Show its results in the reply" switch.
 - Each file in a Project has its own name. Adding a file whose name is taken asks whether to replace it or keep both, and copies get a number, like `data-1.csv`. A missing file shows "(Missing)" wherever it was used; click it to choose a new file.

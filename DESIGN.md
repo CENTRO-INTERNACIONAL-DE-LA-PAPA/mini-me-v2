@@ -199,7 +199,7 @@ One style for tabs and toggle groups (`ToggleGroup`'s `plain` variant is for ite
 ### Buttons
 - **Default:** ink fill, white text, pill, 13.5/500. Only one ink button per header.
 - **Secondary:** white, 1px hairline, ink text, pill; filled on hover. On a Mini-Me's surface its outline drops and it fills halfway to that Mini-Me's `tint` on hover and with the `tint` when pressed, since its `wash` would hide it. One button serves both places.
-- **Ghost:** no fill; icon buttons are `size-7.5` circles.
+- **Ghost:** no fill, filling on hover halfway to a Mini-Me's `tint` when it sits on that Mini-Me's surface; icon buttons are `size-7.5` circles.
 - **Toggle:** any of these with `aria-pressed`. On, it is pressed in: `--well-hover` fill (a Mini-Me's `tint` on its surface), no outline. Never ink, which is kept for the main action.
 - **Destructive:** red text only, no fill.
 - **Link:** text only, normal weight, underlined on hover; for links inside text and table cells.

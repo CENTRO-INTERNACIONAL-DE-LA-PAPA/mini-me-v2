@@ -10,7 +10,7 @@ import { openLink, webUrl } from "../interactive/links";
 import { TextComponentChip } from "./TextComponentChip";
 
 export const CODE_BLOCK =
-  "overflow-x-auto rounded-xl bg-muted p-3 font-mono text-control leading-normal";
+  "overflow-x-auto rounded-xl bg-tint p-3 font-mono text-control leading-normal";
 
 interface Props {
   content: string;
@@ -101,7 +101,7 @@ const ELEMENTS: Components = {
   li: styled("li", "mt-1 first:mt-0 [&>ol]:mt-1 [&>ul]:mt-1"),
   blockquote: styled("blockquote", "mt-2 border-l-2 border-border pl-3 first:mt-0"),
   hr: styled("hr", "my-3 border-border"),
-  code: styled("code", "rounded-sm bg-muted px-1 py-0.5 font-mono text-[0.9em]"),
+  code: styled("code", "rounded-sm bg-tint px-1 py-0.5 font-mono text-[0.9em]"),
   pre: styled("pre", `mt-2 ${CODE_BLOCK} first:mt-0 [&_code]:bg-transparent [&_code]:p-0`),
   table: ({ node: _node, ...props }) => (
     <Table
