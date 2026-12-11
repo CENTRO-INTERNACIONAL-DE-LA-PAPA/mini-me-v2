@@ -1,7 +1,6 @@
 import { formatRelative } from "../../lib/format";
 import type { FileEntry, MiniMe } from "../../protocol/types";
 
-/** The Mini-Me that created `file`, or undefined for a user upload or a deleted Mini-Me. */
 export function fileMaker(file: FileEntry | undefined, miniMes: MiniMe[]): MiniMe | undefined {
   const by = file?.added_by;
   return by?.kind === "mini_me" ? miniMes.find((m) => m.id === by.id) : undefined;

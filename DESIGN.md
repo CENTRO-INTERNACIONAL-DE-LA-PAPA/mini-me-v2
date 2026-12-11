@@ -211,7 +211,8 @@ Inputs, text areas and selects: `--well` fill, no visible border, `rounded-xl`, 
 - **Mini-Me name tag:** the Mini-Me's `tint` with its `ink` text and avatar; 16px avatar inline, 24px under a title, where it can add a status after a gap at 80% opacity.
 - **Origin badge:** "Built-in" or "Yours", an outline badge in the Mini-Me's `ink`.
 - **Your initials:** the shadcn `Avatar`, `size="sm"`: a grey circle with the initials in `text-meta`.
-- **Reference chip:** one chip for every file, table and chart, wherever it appears: white, outlined, an optional 13px leading icon, and a button when it opens what it names.
+- **Reference chip:** one chip for every file, table and chart named in text or a list: white, outlined, led by a 13px icon of its kind in its maker's `ink` (`ink-2` for yours), named without `#`, and a button when it opens what it names.
+- **File card:** an attached file, in the composer and in messages: a 256px white card with an 18px icon of its kind in its maker's `ink` (an image's thumbnail), its name over its size and type; a row of them scrolls sideways.
 
 ### Sheets and headers
 Every sheet, tool sheet, page header, section heading and editor header comes from one shared set: a serif title, an optional meta line, actions on the right, and a close button on a tool sheet. A page's actions sit at the end of its title's line (`HeaderActions`), 32px from the sheet's edge, on every page.

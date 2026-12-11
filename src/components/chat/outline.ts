@@ -1,14 +1,16 @@
 import type { MessageView } from "../../protocol/eventStore";
+import { unsigned } from "../../protocol/references";
 
 /** Something a Conversation uses, with the messages it appears in, in order. */
+type OutputKind = "table" | "chart";
+
 export interface OutlineEntry {
   id: string;
   /** The name to show, without its `@` or `#`; empty for a Mini-Me known only as a reply's
    * author, whose name comes from the Mini-Me list. */
   label: string;
   messageIds: string[];
-  kind?: "table" | "chart";
-  /** Mini-Me that produced this file or component, when known from these messages. */
+  kind?: OutputKind;
   producerId?: string;
 }
 
@@ -26,7 +28,7 @@ class Group {
     id: string,
     label: string,
     messageId: string,
-    meta?: { kind?: "table" | "chart"; producerId?: string },
+    meta?: { kind?: OutputKind; producerId?: string },
   ) {
     const entry = this.entries.get(id);
     if (!entry) {
@@ -45,8 +47,6 @@ class Group {
     return [...this.entries.values()];
   }
 }
-
-const unsigned = (label: string) => label.replace(/^[@#]/, "");
 
 /** A table's or chart's name in the Outline: its title, else its source file's name, else its
  * kind. */

@@ -15,11 +15,13 @@ import {
   fold,
   miniMeSuggestions,
   miniMeTarget,
+  unsigned,
   type ReferenceKind,
   type ReferenceTarget,
 } from "../../protocol/references";
 import type { AssetRef, FileEntry, Imported, Message, MiniMe } from "../../protocol/types";
 import { useTakenNames } from "../files/TakenNames";
+import { fileIcon } from "../files/files";
 import { AttachmentTray } from "./AttachmentTray";
 import { surfaceStyle } from "../minime/miniMeColors";
 import { MiniMePill } from "../minime/MiniMePill";
@@ -35,6 +37,7 @@ import {
   FileSearchIcon,
   PaperclipIcon,
   SquareIcon,
+  type LucideIcon,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { ErrorText } from "../shell/ErrorText";
@@ -78,8 +81,8 @@ export interface ComposerHandle {
 interface Suggestion {
   target: ReferenceTarget;
   miniMe?: MiniMe;
-  /** Mini-Me that created the file, when known, for `#` entries. */
   maker?: MiniMe;
+  icon?: LucideIcon;
   /** For a `#` entry, when and by whom the file was added. */
   detail?: string;
 }
@@ -233,6 +236,7 @@ export function Composer({
               entries: assetSuggestions.map((a) => ({
                 target: assetTarget(a),
                 maker: fileMaker(a, miniMes),
+                icon: fileIcon(a.media_type, a.name),
                 detail: fileDetail(a, miniMes),
               })),
             },
@@ -549,8 +553,8 @@ function SuggestionRow({
         </>
       ) : (
         <>
-          <ReferenceChip miniMe={suggestion.maker} className="max-w-full">
-            {suggestion.target.label}
+          <ReferenceChip icon={suggestion.icon} miniMe={suggestion.maker}>
+            <span className="min-w-0 truncate">{unsigned(suggestion.target.label)}</span>
           </ReferenceChip>
           {suggestion.detail && (
             <span className="text-meta text-muted-foreground">{suggestion.detail}</span>

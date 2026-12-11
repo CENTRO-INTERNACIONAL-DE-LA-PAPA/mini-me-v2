@@ -1,4 +1,3 @@
-import { ChartColumnIcon, Table2Icon } from "lucide-react";
 import { ListRow } from "../shell/ListRow";
 import { Empty, EmptyDescription } from "@/components/ui/empty";
 import { cn } from "@/lib/utils";
@@ -9,9 +8,9 @@ import type { Outline, OutlineEntry } from "./outline";
 import { useProjectFiles } from "./existingFiles";
 import { fileMaker } from "./fileDetail";
 import { FileMark } from "../files/FileMark";
+import { fileIcon, outputIcon } from "../files/files";
 import { Markdown } from "./Markdown";
 import { MiniMeAvatar } from "../minime/MiniMeAvatar";
-import { surfaceStyle } from "../minime/miniMeColors";
 import { ToolSheet, ToolSheetGroup } from "../shell/Sheet";
 import { useMiniMes } from "../../hooks/useMiniMes";
 import { ReplyLogicContext } from "../interactive/logic";
@@ -35,18 +34,14 @@ export type Panel =
 
 type OutlineGroupKind = "mini-mes" | "files" | "components";
 
-/** Resolves the Mini-Me that produced an Outline file or output; user-uploaded files stay neutral. */
 function outlineProducer(
   kind: OutlineGroupKind,
   entry: OutlineEntry,
-  projectFiles: ReadonlyMap<string, FileEntry> | null,
+  projectFile: FileEntry | undefined,
   miniMes: MiniMe[],
 ): MiniMe | undefined {
   if (kind === "mini-mes") return undefined;
-  if (kind === "files") {
-    const projectFile = projectFiles?.get(entry.id);
-    if (projectFile !== undefined) return fileMaker(projectFile, miniMes);
-  }
+  if (projectFile) return fileMaker(projectFile, miniMes);
   return entry.producerId ? miniMes.find((m) => m.id === entry.producerId) : undefined;
 }
 
@@ -55,6 +50,7 @@ function outlineLeading(
   entry: OutlineEntry,
   miniMe: MiniMe | undefined,
   producer: MiniMe | undefined,
+  projectFile: FileEntry | undefined,
 ) {
   if (kind === "mini-mes") {
     return miniMe ? (
@@ -65,25 +61,13 @@ function outlineLeading(
       </span>
     );
   }
-  if (kind === "components") {
-    return (
-      <span className="flex w-5.5 shrink-0 items-center justify-center">
-        <FileMark
-          miniMe={producer}
-          icon={entry.kind === "chart" ? ChartColumnIcon : Table2Icon}
-        />
-      </span>
-    );
-  }
+  const icon =
+    kind === "components"
+      ? outputIcon(entry.kind ?? "")
+      : fileIcon(projectFile?.media_type ?? "", projectFile?.name ?? entry.label);
   return (
-    <span
-      aria-hidden
-      className={cn(
-        "w-5.5 shrink-0 text-center",
-        producer ? "text-mm-ink" : "text-muted-foreground",
-      )}
-    >
-      #
+    <span className="flex w-5.5 shrink-0 items-center justify-center">
+      <FileMark miniMe={producer} icon={icon} />
     </span>
   );
 }
@@ -123,31 +107,24 @@ export function OutlinePanel({ outline, onClose }: { outline: Outline; onClose: 
       {groups.map((group) => (
         <ToolSheetGroup key={group.label} label={group.label}>
           {/* `grid-cols-1` lets rows shrink below their content, so long names truncate. */}
-          <ul className="grid grid-cols-1 gap-1">
+          <ul className="grid grid-cols-1">
             {group.entries.map((entry) => {
               const miniMe =
                 group.kind === "mini-mes" ? miniMes.find((m) => m.id === entry.id) : undefined;
-              const producer = outlineProducer(group.kind, entry, projectFiles, miniMes);
+              const projectFile =
+                group.kind === "files" ? projectFiles?.get(entry.id) : undefined;
+              const producer = outlineProducer(group.kind, entry, projectFile, miniMes);
               const name = miniMe?.name ?? entry.label;
               return (
                 <li key={entry.id} className="min-w-0">
                   <ListRow
                     title={producer ? `${name} (${producer.name})` : name}
-                    style={surfaceStyle(producer?.colors)}
-                    className={
-                      producer
-                        ? "bg-tint hover:bg-edge/65 focus-visible:bg-edge/65"
-                        : undefined
-                    }
-                    leading={outlineLeading(group.kind, entry, miniMe, producer)}
+                    leading={outlineLeading(group.kind, entry, miniMe, producer, projectFile)}
                     name={name}
                     trailing={
                       <span
                         aria-label={`in ${entry.messageIds.length} messages`}
-                        className={cn(
-                          "shrink-0 text-meta tabular-nums",
-                          producer ? "text-mm-ink" : "text-muted-foreground",
-                        )}
+                        className="shrink-0 text-meta text-muted-foreground tabular-nums"
                       >
                         {entry.messageIds.length}
                       </span>

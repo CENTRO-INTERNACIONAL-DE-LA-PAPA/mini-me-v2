@@ -6,8 +6,8 @@ import { memo, useCallback, useMemo, useState } from "react";
 import { errorMessage } from "../../api";
 import type { MessageView, Reaction } from "../../protocol/eventStore";
 import { segments } from "../../protocol/references";
-import type { AssetRef, LogicEntry, MessageStep, MiniMe } from "../../protocol/types";
-import { formatClock, formatSize } from "../../lib/format";
+import type { LogicEntry, MessageStep, MiniMe } from "../../protocol/types";
+import { formatClock } from "../../lib/format";
 import { approvalState } from "../interactive/approval";
 import { ComponentCard } from "../interactive/ComponentCard";
 import { LogicPanel, ReplyLogicContext } from "../interactive/logic";
@@ -17,10 +17,7 @@ import { Markdown } from "./Markdown";
 import { MiniMeAvatar } from "../minime/MiniMeAvatar";
 import { MiniMePill } from "../minime/MiniMePill";
 import { MiniMeSurface } from "../minime/MiniMeSurface";
-import { ReferenceChip } from "./ReferenceChip";
-import { useProjectFile } from "./existingFiles";
-import { fileMaker } from "./fileDetail";
-import { MissingFileChip } from "./MissingFileChip";
+import { FileCard } from "./FileChip";
 import { TextComponentChip } from "./TextComponentChip";
 import { useDeveloperMode } from "../../hooks/useDeveloperMode";
 import { useJevDebug } from "../../hooks/useJevDebug";
@@ -145,13 +142,13 @@ export const MessageItem = memo(function MessageItem({
   );
 
   const attachments = message.attachments.length > 0 && (
-    <div className="flex flex-wrap gap-2">
+    <div className="flex max-w-full gap-2 overflow-x-auto">
       {message.attachments.map((asset) => (
-        <AttachmentChip
+        <FileCard
           key={asset.id}
-          asset={asset}
-          miniMes={miniMes}
-          fallbackMiniMe={authorMiniMe}
+          id={asset.id}
+          name={asset.name}
+          sizeBytes={asset.size_bytes}
           onOpen={() => open(asset.id)}
         />
       ))}
@@ -405,32 +402,3 @@ function ReactionPills({
   );
 }
 
-/** A file attached to a message, under its current name: it opens the file, or lets the user
- * choose a new file when it is missing. */
-function AttachmentChip({
-  asset,
-  miniMes,
-  fallbackMiniMe,
-  onOpen,
-}: {
-  asset: AssetRef;
-  miniMes: MiniMe[];
-  fallbackMiniMe?: MiniMe;
-  onOpen: () => void;
-}) {
-  const current = useProjectFile(asset.id);
-  if (!current.exists) {
-    return <MissingFileChip relink={current.relink}>{asset.name}</MissingFileChip>;
-  }
-  const file = current.file ?? asset;
-  const maker = current.file ? fileMaker(current.file, miniMes) : fallbackMiniMe;
-  return (
-    <ReferenceChip
-      miniMe={maker}
-      title={maker ? `Open file (${maker.name})` : "Open file"}
-      onOpen={onOpen}
-    >
-      {file.name} ({formatSize(file.size_bytes)})
-    </ReferenceChip>
-  );
-}
