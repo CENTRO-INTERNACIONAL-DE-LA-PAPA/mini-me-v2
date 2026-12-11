@@ -368,7 +368,7 @@ impl ProjectState {
     /// Started Steps by message, in order.
     fn steps_in(&self, scope: Scope) -> AppResult<HashMap<Uuid, Vec<MessageStep>>> {
         let mut stmt = self.conn.prepare(&format!(
-            "SELECT s.message_id, s.step_id, s.type, s.name, s.output, s.done, s.show_results \
+            "SELECT s.message_id, s.step_id, s.type, s.name, s.output, s.done \
              FROM message_steps s JOIN messages m ON m.id = s.message_id WHERE {} \
              ORDER BY s.message_id, s.position",
             scope.condition()
@@ -382,7 +382,6 @@ impl ProjectState {
                     name: row.get(3)?,
                     output: row.get(4)?,
                     done: row.get(5)?,
-                    show_results: row.get(6)?,
                 },
             ))
         })?;
@@ -903,12 +902,12 @@ fn apply_projection(tx: &Transaction<'_>, event: &Event) -> AppResult<()> {
                 params![message_id.to_string()],
             )?;
         }
-        EventKind::StepStarted { message_id, step_id, step_type, name, show_results } => {
+        EventKind::StepStarted { message_id, step_id, step_type, name } => {
             tx.execute(
-                "INSERT INTO message_steps (message_id, position, step_id, type, name, \
-                 show_results) SELECT ?1, COALESCE(MAX(position), 0) + 1, ?2, ?3, ?4, ?5 \
+                "INSERT INTO message_steps (message_id, position, step_id, type, name) \
+                 SELECT ?1, COALESCE(MAX(position), 0) + 1, ?2, ?3, ?4 \
                  FROM message_steps WHERE message_id = ?1",
-                params![message_id.to_string(), step_id, step_type, name, show_results],
+                params![message_id.to_string(), step_id, step_type, name],
             )?;
         }
         // A Step inside a loop starts once per iteration, so the latest run is completed.

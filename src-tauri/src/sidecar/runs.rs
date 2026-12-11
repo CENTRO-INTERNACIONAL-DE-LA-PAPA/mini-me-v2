@@ -618,18 +618,10 @@ impl Runs {
                 };
                 run.calls.insert(call_id, (step_id.clone(), kind));
             }
-            let shows = matches!(step.kind, StepKind::Trait { show_results: true, .. });
-            (Arc::clone(&run.project), run.message_id, step.type_name(), name, shows)
+            (Arc::clone(&run.project), run.message_id, step.type_name(), name)
         };
-        let (project, message_id, step_type, name, shows) = started;
-        let _ = conversations::append_step_started(
-            &project,
-            message_id,
-            &step_id,
-            step_type,
-            &name,
-            shows,
-        );
+        let (project, message_id, step_type, name) = started;
+        let _ = conversations::append_step_started(&project, message_id, &step_id, step_type, &name);
     }
 
     fn model_call_started(
@@ -940,7 +932,7 @@ pub mod test_support {
         let step = Step {
             id: STEP.to_string(),
             label: None,
-            kind: StepKind::Trait { trait_id: trait_def.id, show_results: false },
+            kind: StepKind::Trait { trait_id: trait_def.id },
         };
         RunSpec {
             author: Author { kind: AuthorKind::MiniMe, id: adapter.to_string() },
@@ -1235,7 +1227,7 @@ mod tests {
         let mut spec = spec("echo", json!({ "text": "late blight spreads" }));
         let trait_id = new_id();
         spec.traits[0].id = trait_id;
-        spec.workflow.steps[0].kind = StepKind::Trait { trait_id, show_results: false };
+        spec.workflow.steps[0].kind = StepKind::Trait { trait_id };
         let (run_id, reply) = f.start_spec(spec, dummy_model());
         let call_id = f.step(run_id, STEP);
 

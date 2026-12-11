@@ -1,25 +1,22 @@
 import { Badge } from "@/components/ui/badge";
-import { Button } from "@/components/ui/button";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { cn } from "@/lib/utils";
 import { memo, useCallback, useMemo, useState } from "react";
 import { errorMessage } from "../../api";
 import type { MessageView, Reaction } from "../../protocol/eventStore";
 import { segments } from "../../protocol/references";
-import type { AssetRef, LogicEntry, MessageStep, MiniMe } from "../../protocol/types";
-import { formatClock, formatSize } from "../../lib/format";
+import type { LogicEntry, MessageStep, MiniMe } from "../../protocol/types";
+import { formatClock } from "../../lib/format";
 import { approvalState } from "../interactive/approval";
 import { ComponentCard } from "../interactive/ComponentCard";
-import { LogicPanel, ReplyLogicContext } from "../interactive/logic";
+import { LogicPanel, LogicToggle, ReplyLogicContext } from "../interactive/logic";
 import { JevDebugBlock } from "./JevDebugBlock";
 import { ReplyDebugBlock } from "./ReplyDebugBlock";
 import { Markdown } from "./Markdown";
 import { MiniMeAvatar } from "../minime/MiniMeAvatar";
 import { MiniMePill } from "../minime/MiniMePill";
 import { MiniMeSurface } from "../minime/MiniMeSurface";
-import { ReferenceChip } from "./ReferenceChip";
-import { useProjectFile } from "./existingFiles";
-import { MissingFileChip } from "./MissingFileChip";
+import { FileCard } from "./FileChip";
 import { TextComponentChip } from "./TextComponentChip";
 import { useDeveloperMode } from "../../hooks/useDeveloperMode";
 import { useShowDebug } from "../../hooks/useShowDebug";
@@ -142,9 +139,15 @@ export const MessageItem = memo(function MessageItem({
   );
 
   const attachments = message.attachments.length > 0 && (
-    <div className="flex flex-wrap gap-2">
+    <div className="flex max-w-full gap-2 overflow-x-auto">
       {message.attachments.map((asset) => (
-        <AttachmentChip key={asset.id} asset={asset} onOpen={() => open(asset.id)} />
+        <FileCard
+          key={asset.id}
+          id={asset.id}
+          name={asset.name}
+          sizeBytes={asset.size_bytes}
+          onOpen={() => open(asset.id)}
+        />
       ))}
     </div>
   );
@@ -317,15 +320,7 @@ function ReplyLogicSection({
   if (entries.length === 0) return null;
   return (
     <div className="flex flex-col items-start gap-2">
-      <Button
-        variant="secondary"
-        size="xs"
-        aria-pressed={open}
-        aria-expanded={open}
-        onClick={() => setOpen((current) => !current)}
-      >
-        {open ? "Hide logic" : "Show logic"}
-      </Button>
+      <LogicToggle open={open} onToggle={() => setOpen((current) => !current)} />
       {open && (
         <ComponentCard>
           <LogicPanel
@@ -393,17 +388,3 @@ function ReactionPills({
   );
 }
 
-/** A file attached to a message, under its current name: it opens the file, or lets the user
- * choose a new file when it is missing. */
-function AttachmentChip({ asset, onOpen }: { asset: AssetRef; onOpen: () => void }) {
-  const current = useProjectFile(asset.id);
-  if (!current.exists) {
-    return <MissingFileChip relink={current.relink}>{asset.name}</MissingFileChip>;
-  }
-  const file = current.file ?? asset;
-  return (
-    <ReferenceChip title="Open file" onOpen={onOpen}>
-      {file.name} ({formatSize(file.size_bytes)})
-    </ReferenceChip>
-  );
-}

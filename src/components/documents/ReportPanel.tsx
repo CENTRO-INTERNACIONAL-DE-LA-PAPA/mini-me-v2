@@ -11,6 +11,7 @@ import { formatRelative } from "../../lib/format";
 import type { FileEntry, MiniMe } from "../../protocol/types";
 import type { MessageView } from "../../protocol/eventStore";
 import { FileMark } from "../files/FileMark";
+import { fileMaker } from "../chat/fileDetail";
 import { isDocument } from "../files/files";
 import { openLink } from "../interactive/links";
 import { MiniMeAvatar } from "../minime/MiniMeAvatar";
@@ -155,10 +156,7 @@ export function ReportPanel({
         ) : (
           <ul className="grid gap-1">
             {documents.map((file) => {
-              const maker =
-                file.added_by?.kind === "mini_me"
-                  ? miniMes.find((m) => m.id === file.added_by?.id)
-                  : undefined;
+              const maker = fileMaker(file, miniMes);
               return (
                 <li key={file.id}>
                   <ListRow

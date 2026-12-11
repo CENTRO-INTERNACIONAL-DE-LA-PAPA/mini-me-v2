@@ -6,7 +6,7 @@ use rusqlite::{Connection, OpenFlags};
 
 use crate::error::{AppError, AppResult};
 
-pub const SCHEMA_VERSION: i32 = 17;
+pub const SCHEMA_VERSION: i32 = 18;
 
 /// Ordered migrations; entry `i` upgrades the schema from version `i` to `i + 1`.
 const MIGRATIONS: &[&str] = &[r#"
@@ -237,6 +237,9 @@ CREATE TABLE message_logic (
     step_index     INTEGER,
     PRIMARY KEY (message_id, position)
 );
+"#,
+    r#"
+ALTER TABLE message_steps DROP COLUMN show_results;
 "#,
     r#"
 -- A conversation's sync revision, bumped on anything usage-data sync cares about. A title

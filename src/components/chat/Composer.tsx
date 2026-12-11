@@ -15,18 +15,21 @@ import {
   fold,
   miniMeSuggestions,
   miniMeTarget,
+  unsigned,
   type ReferenceKind,
   type ReferenceTarget,
 } from "../../protocol/references";
 import type { AssetRef, FileEntry, Imported, Message, MiniMe } from "../../protocol/types";
 import { useTakenNames } from "../files/TakenNames";
+import { fileIcon } from "../files/files";
 import { AttachmentTray } from "./AttachmentTray";
 import { surfaceStyle } from "../minime/miniMeColors";
 import { MiniMePill } from "../minime/MiniMePill";
+import { ReferenceChip } from "./ReferenceChip";
 import { ReferenceNode } from "./ReferenceNode";
 import { sidecarReady, useSidecarStatus } from "../shell/SidecarStatusLine";
 import { useMiniMes } from "../../hooks/useMiniMes";
-import { fileDetail } from "./fileDetail";
+import { fileDetail, fileMaker } from "./fileDetail";
 import { Button } from "@/components/ui/button";
 import {
   ArrowUpIcon,
@@ -34,6 +37,7 @@ import {
   FileSearchIcon,
   PaperclipIcon,
   SquareIcon,
+  type LucideIcon,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { ErrorText } from "../shell/ErrorText";
@@ -77,6 +81,8 @@ export interface ComposerHandle {
 interface Suggestion {
   target: ReferenceTarget;
   miniMe?: MiniMe;
+  maker?: MiniMe;
+  icon?: LucideIcon;
   /** For a `#` entry, when and by whom the file was added. */
   detail?: string;
 }
@@ -229,6 +235,8 @@ export function Composer({
               heading: "",
               entries: assetSuggestions.map((a) => ({
                 target: assetTarget(a),
+                maker: fileMaker(a, miniMes),
+                icon: fileIcon(a.media_type, a.name),
                 detail: fileDetail(a, miniMes),
               })),
             },
@@ -545,7 +553,9 @@ function SuggestionRow({
         </>
       ) : (
         <>
-          <span className="text-ui">{suggestion.target.label}</span>
+          <ReferenceChip icon={suggestion.icon} miniMe={suggestion.maker}>
+            <span className="min-w-0 truncate">{unsigned(suggestion.target.label)}</span>
+          </ReferenceChip>
           {suggestion.detail && (
             <span className="text-meta text-muted-foreground">{suggestion.detail}</span>
           )}

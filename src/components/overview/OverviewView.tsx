@@ -4,17 +4,7 @@ import { Empty, EmptyDescription } from "@/components/ui/empty";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { cn } from "@/lib/utils";
-import {
-  BookOpenIcon,
-  ChartColumnIcon,
-  DatabaseIcon,
-  FileIcon,
-  ImageIcon,
-  LightbulbIcon,
-  RefreshCwIcon,
-  Table2Icon,
-  XIcon,
-} from "lucide-react";
+import { RefreshCwIcon, XIcon } from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
 import { api, errorMessage } from "../../api";
 import type {
@@ -31,7 +21,7 @@ import { FileMark } from "../files/FileMark";
 import { FileMenu } from "../files/FileMenu";
 import { DOTS_HOVER } from "../shell/ItemMenu";
 import { useOpenFile } from "../documents/openDocument";
-import { isDocument } from "../files/files";
+import { isDocument, outputIcon } from "../files/files";
 import { MiniMePill } from "../minime/MiniMePill";
 import { ProjectMenu } from "../shell/ItemMenu";
 import { SheetPage, SheetSection } from "../shell/Sheet";
@@ -54,19 +44,6 @@ interface Props {
   onRenameProject: (name: string) => Promise<unknown>;
   onDeleteProject: () => Promise<unknown>;
 }
-
-const KINDS: Record<string, { label: string; icon: typeof FileIcon }> = {
-  chart: { label: "Chart", icon: ChartColumnIcon },
-  table: { label: "Table", icon: Table2Icon },
-  image: { label: "Figure", icon: ImageIcon },
-  "paper-sources": { label: "Papers", icon: BookOpenIcon },
-  theories: { label: "Theories", icon: LightbulbIcon },
-  "dataset-results": { label: "Datasets", icon: DatabaseIcon },
-  file: { label: "File", icon: FileIcon },
-};
-
-const kindOf = (kind: string) =>
-  KINDS[kind] ?? { label: kind[0].toUpperCase() + kind.slice(1), icon: FileIcon };
 
 /** The Project Overview: where the Project stands and what its Conversations produced. */
 export function OverviewView({
@@ -275,7 +252,7 @@ function OutputRow({
   miniMe?: MiniMe;
   onOpen: () => void;
 }) {
-  const { icon: Icon } = kindOf(output.kind);
+  const Icon = outputIcon(output.kind);
   return (
     <ListRow
       leading={<FileMark miniMe={miniMe} icon={Icon} />}
