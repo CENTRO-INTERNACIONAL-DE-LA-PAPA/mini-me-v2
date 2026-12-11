@@ -110,8 +110,7 @@
         "message_id": "0199d0b0-0000-7000-8000-000000000102",
         "step_id": "refute",
         "type": "trait",
-        "name": "Refute",
-        "show_results": false
+        "name": "Refute"
       }
     },
     {
@@ -183,8 +182,7 @@
         "message_id": "0199d0b0-0000-7000-8000-000000000102",
         "step_id": "refute",
         "type": "trait",
-        "name": "Refute",
-        "show_results": true
+        "name": "Refute"
       }
     },
     {
@@ -792,16 +790,14 @@
             "type": "trait",
             "name": "Refute",
             "output": "first critique",
-            "done": true,
-            "show_results": false
+            "done": true
           },
           {
             "step_id": "refute",
             "type": "trait",
             "name": "Refute",
             "output": "second critique",
-            "done": true,
-            "show_results": true
+            "done": true
           }
         ],
         "logic": [

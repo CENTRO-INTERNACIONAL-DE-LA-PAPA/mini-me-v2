@@ -248,7 +248,7 @@ mod tests {
                 "type": "run.start", "run_id": run,
                 "mini_me": { "id": mini_me, "name": "EDA" },
                 "workflow": { "steps": [
-                    { "id": "show", "type": "trait", "trait": trait_id, "show_results": true }
+                    { "id": "show", "type": "trait", "trait": trait_id }
                 ] },
                 "traits": [{ "id": trait_id, "name": "Show", "instructions": null, "adapter": "echo" }],
                 "input": { "text": text },

@@ -122,7 +122,7 @@ mod tests {
             steps: vec![Step {
                 id: label.into(),
                 label: None,
-                kind: StepKind::Trait { trait_id: Uuid::nil(), show_results: false },
+                kind: StepKind::Trait { trait_id: Uuid::nil() },
             }],
         };
         run.workflow.steps = vec![Step {
