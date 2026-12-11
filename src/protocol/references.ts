@@ -12,6 +12,8 @@ export const assetTarget = (asset: AssetRef): ReferenceTarget => ({
   label: `#${asset.name}`,
 });
 
+export const unsigned = (label: string) => label.replace(/^[@#]/, "");
+
 export const miniMeTarget = (miniMe: MiniMe): ReferenceTarget => ({
   kind: "mini_me",
   id: miniMe.id,

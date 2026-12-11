@@ -3,7 +3,12 @@ import { Empty, EmptyDescription } from "@/components/ui/empty";
 import { cn } from "@/lib/utils";
 import { useMemo, useState } from "react";
 import type { MessageView } from "../../protocol/eventStore";
+import type { FileEntry, MiniMe } from "../../protocol/types";
 import type { Outline, OutlineEntry } from "./outline";
+import { useProjectFiles } from "./existingFiles";
+import { fileMaker } from "./fileDetail";
+import { FileMark } from "../files/FileMark";
+import { fileIcon, outputIcon } from "../files/files";
 import { Markdown } from "./Markdown";
 import { MiniMeAvatar } from "../minime/MiniMeAvatar";
 import { ToolSheet, ToolSheetGroup } from "../shell/Sheet";
@@ -27,10 +32,51 @@ export type Panel =
   | { kind: "report" }
   | { kind: "steps"; messageId: string };
 
+type OutlineGroupKind = "mini-mes" | "files" | "components";
+
+function outlineProducer(
+  kind: OutlineGroupKind,
+  entry: OutlineEntry,
+  projectFile: FileEntry | undefined,
+  miniMes: MiniMe[],
+): MiniMe | undefined {
+  if (kind === "mini-mes") return undefined;
+  if (projectFile) return fileMaker(projectFile, miniMes);
+  return entry.producerId ? miniMes.find((m) => m.id === entry.producerId) : undefined;
+}
+
+function outlineLeading(
+  kind: OutlineGroupKind,
+  entry: OutlineEntry,
+  miniMe: MiniMe | undefined,
+  producer: MiniMe | undefined,
+  projectFile: FileEntry | undefined,
+) {
+  if (kind === "mini-mes") {
+    return miniMe ? (
+      <MiniMeAvatar miniMe={miniMe} size={22} />
+    ) : (
+      <span aria-hidden className="w-5.5 shrink-0 text-center text-muted-foreground">
+        @
+      </span>
+    );
+  }
+  const icon =
+    kind === "components"
+      ? outputIcon(entry.kind ?? "")
+      : fileIcon(projectFile?.media_type ?? "", projectFile?.name ?? entry.label);
+  return (
+    <span className="flex w-5.5 shrink-0 items-center justify-center">
+      <FileMark miniMe={producer} icon={icon} />
+    </span>
+  );
+}
+
 /** What the Conversation uses: its Mini-Mes, files and tables and charts. Clicking an entry
  * scrolls to the next message it appears in, wrapping back to the first. */
 export function OutlinePanel({ outline, onClose }: { outline: Outline; onClose: () => void }) {
   const miniMes = useMiniMes();
+  const projectFiles = useProjectFiles();
   // Per entry, the position in its `messageIds` of the message it last scrolled to.
   const [visited, setVisited] = useState<Map<string, number>>(new Map());
 
@@ -43,11 +89,12 @@ export function OutlinePanel({ outline, onClose }: { outline: Outline; onClose: 
       ?.scrollIntoView({ block: "center", behavior: "smooth" });
   }
 
-  const groups: Array<{ label: string; entries: OutlineEntry[]; sign: string }> = [
-    { label: "Mini-Mes", entries: outline.miniMes, sign: "@" },
-    { label: "Files", entries: outline.files, sign: "#" },
-    { label: "Tables and charts", entries: outline.components, sign: "" },
-  ].filter((group) => group.entries.length > 0);
+  const allGroups: Array<{ kind: OutlineGroupKind; label: string; entries: OutlineEntry[] }> = [
+    { kind: "mini-mes", label: "Mini-Mes", entries: outline.miniMes },
+    { kind: "files", label: "Files", entries: outline.files },
+    { kind: "components", label: "Tables and charts", entries: outline.components },
+  ];
+  const groups = allGroups.filter((group) => group.entries.length > 0);
   const total = groups.reduce((sum, group) => sum + group.entries.length, 0);
 
   return (
@@ -63,21 +110,16 @@ export function OutlinePanel({ outline, onClose }: { outline: Outline; onClose: 
           <ul className="grid grid-cols-1">
             {group.entries.map((entry) => {
               const miniMe =
-                group.sign === "@" ? miniMes.find((m) => m.id === entry.id) : undefined;
+                group.kind === "mini-mes" ? miniMes.find((m) => m.id === entry.id) : undefined;
+              const projectFile =
+                group.kind === "files" ? projectFiles?.get(entry.id) : undefined;
+              const producer = outlineProducer(group.kind, entry, projectFile, miniMes);
               const name = miniMe?.name ?? entry.label;
               return (
                 <li key={entry.id} className="min-w-0">
                   <ListRow
-                    title={name}
-                    leading={
-                      miniMe ? (
-                        <MiniMeAvatar miniMe={miniMe} size={22} />
-                      ) : (
-                        <span aria-hidden className="w-5.5 shrink-0 text-center text-muted-foreground">
-                          {group.sign}
-                        </span>
-                      )
-                    }
+                    title={producer ? `${name} (${producer.name})` : name}
+                    leading={outlineLeading(group.kind, entry, miniMe, producer, projectFile)}
                     name={name}
                     trailing={
                       <span
