@@ -11,6 +11,7 @@
 
 ## Improved
 
+- In a Conversation's Outline, files, tables and charts created by a Mini-Me are now tinted with that Mini-Me's colour, with a table or chart icon and its name on hover. File `#` chips and attachments created by a Mini-Me carry the same tint in the composer and messages, while files you upload stay neutral.
 - Saving a Trait or a Mini-Me shows a short "Saved" confirmation under the Save button.
 - Replies from Mini-Mes that run several Steps now show just their summary. Each Step's tables and charts appear when you select that Step, and the Workflow editor no longer has a "Show its results in the reply" switch.
 - Each file in a Project has its own name. Adding a file whose name is taken asks whether to replace it or keep both, and copies get a number, like `data-1.csv`. A missing file shows "(Missing)" wherever it was used; click it to choose a new file.
