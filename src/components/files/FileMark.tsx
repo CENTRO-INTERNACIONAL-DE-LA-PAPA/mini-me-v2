@@ -1,4 +1,5 @@
 import type { LucideIcon } from "lucide-react";
+import { cn } from "@/lib/utils";
 import type { MiniMe } from "../../protocol/types";
 import { surfaceStyle } from "../minime/miniMeColors";
 
@@ -6,15 +7,17 @@ import { surfaceStyle } from "../minime/miniMeColors";
 export function FileMark({
   miniMe,
   icon: Icon,
+  className,
 }: {
   miniMe?: MiniMe;
   icon: LucideIcon;
+  className?: string;
 }) {
   return (
     <Icon
       aria-hidden
       style={surfaceStyle(miniMe?.colors)}
-      className="shrink-0 text-(--mm-ink,var(--ink-2)) size-4"
+      className={cn("size-4 shrink-0", miniMe ? "text-mm-ink" : "text-ink-2", className)}
     />
   );
 }

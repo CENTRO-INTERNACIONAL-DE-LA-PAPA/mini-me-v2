@@ -1,3 +1,15 @@
+import {
+  BookOpenIcon,
+  ChartColumnIcon,
+  DatabaseIcon,
+  FileIcon,
+  FileTextIcon,
+  ImageIcon,
+  LightbulbIcon,
+  Table2Icon,
+  type LucideIcon,
+} from "lucide-react";
+
 /** The groups the Files screen's tabs filter by. */
 export type FileKind = "data" | "document" | "image" | "other";
 
@@ -16,3 +28,24 @@ export function fileKind(mediaType: string, name: string): FileKind {
   }
   return "other";
 }
+
+const FILE_ICONS: Record<FileKind, LucideIcon> = {
+  data: Table2Icon,
+  document: FileTextIcon,
+  image: ImageIcon,
+  other: FileIcon,
+};
+
+export const fileIcon = (mediaType: string, name: string) =>
+  FILE_ICONS[fileKind(mediaType, name)];
+
+const OUTPUT_ICONS: Record<string, LucideIcon> = {
+  chart: ChartColumnIcon,
+  table: Table2Icon,
+  image: ImageIcon,
+  "paper-sources": BookOpenIcon,
+  theories: LightbulbIcon,
+  "dataset-results": DatabaseIcon,
+};
+
+export const outputIcon = (kind: string) => OUTPUT_ICONS[kind] ?? FileIcon;

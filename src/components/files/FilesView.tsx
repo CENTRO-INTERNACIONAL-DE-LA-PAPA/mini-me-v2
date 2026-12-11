@@ -11,7 +11,7 @@ import {
   TableRow,
 } from "@/components/ui/table";
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
-import { FileIcon, FileTextIcon, ImageIcon, Table2Icon, UploadIcon } from "lucide-react";
+import { UploadIcon } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useTakenNames } from "./TakenNames";
 import { DOTS_HOVER } from "../shell/ItemMenu";
@@ -21,7 +21,7 @@ import { api, errorMessage } from "../../api";
 import { useUserProfile } from "../../hooks/useUserProfile";
 import { initials } from "../../lib/names";
 import type { FileEntry, ProjectSummary } from "../../protocol/types";
-import { fileKind, isDocument, type FileKind } from "./files";
+import { fileIcon, fileKind, isDocument } from "./files";
 import { count, formatRelative, formatSize } from "../../lib/format";
 import { FileMark } from "./FileMark";
 import { surfaceStyle } from "../minime/miniMeColors";
@@ -41,13 +41,6 @@ const TABS: { id: Tab; name: string }[] = [
   { id: "image", name: "Images" },
   { id: "outputs", name: "Mini-Me outputs" },
 ];
-
-const ICONS: Record<FileKind, typeof FileIcon> = {
-  data: Table2Icon,
-  document: FileTextIcon,
-  image: ImageIcon,
-  other: FileIcon,
-};
 
 interface Props {
   project: ProjectSummary;
@@ -208,7 +201,7 @@ function FileRow({
 }) {
   const miniMes = useMiniMes();
   const name = useUserProfile()?.name;
-  const Icon = ICONS[fileKind(entry.media_type, entry.name)];
+  const Icon = fileIcon(entry.media_type, entry.name);
   const by = entry.added_by;
   const miniMe = by?.kind === "mini_me" ? miniMes.find((m) => m.id === by.id) : undefined;
 
