@@ -1,5 +1,4 @@
 import { Badge } from "@/components/ui/badge";
-import { Button } from "@/components/ui/button";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { cn } from "@/lib/utils";
 import { memo, useCallback, useMemo, useState } from "react";
@@ -10,7 +9,7 @@ import type { LogicEntry, MessageStep, MiniMe } from "../../protocol/types";
 import { formatClock } from "../../lib/format";
 import { approvalState } from "../interactive/approval";
 import { ComponentCard } from "../interactive/ComponentCard";
-import { LogicPanel, ReplyLogicContext } from "../interactive/logic";
+import { LogicPanel, LogicToggle, ReplyLogicContext } from "../interactive/logic";
 import { JevDebugBlock } from "./JevDebugBlock";
 import { ReplyDebugBlock } from "./ReplyDebugBlock";
 import { Markdown } from "./Markdown";
@@ -326,15 +325,7 @@ function ReplyLogicSection({
   if (entries.length === 0) return null;
   return (
     <div className="flex flex-col items-start gap-2">
-      <Button
-        variant="secondary"
-        size="xs"
-        aria-pressed={open}
-        aria-expanded={open}
-        onClick={() => setOpen((current) => !current)}
-      >
-        {open ? "Hide logic" : "Show logic"}
-      </Button>
+      <LogicToggle open={open} onToggle={() => setOpen((current) => !current)} />
       {open && (
         <ComponentCard>
           <LogicPanel

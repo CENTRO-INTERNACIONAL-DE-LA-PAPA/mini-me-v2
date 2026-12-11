@@ -1,4 +1,5 @@
 import { Button } from "@/components/ui/button";
+import { BrainIcon, ChevronDownIcon, ChevronRightIcon } from "lucide-react";
 import { createContext, useContext } from "react";
 import type { LogicEntry, MessageStep, MiniMe } from "../../protocol/types";
 import { surfaceStyle } from "../minime/miniMeColors";
@@ -143,15 +144,16 @@ export function ComponentLogicToggle({
   const reply = useContext(ReplyLogicContext);
   if (!reply || !componentId) return null;
   if (!reply.logic.some((entry) => entry.component_ids.includes(componentId))) return null;
+  return <LogicToggle open={open} onToggle={onToggle} />;
+}
+
+export function LogicToggle({ open, onToggle }: { open: boolean; onToggle: () => void }) {
+  const Chevron = open ? ChevronDownIcon : ChevronRightIcon;
   return (
-    <Button
-      variant="ghost"
-      size="xs"
-      aria-pressed={open}
-      aria-expanded={open}
-      onClick={onToggle}
-    >
+    <Button variant="ghost" size="xs" aria-expanded={open} onClick={onToggle}>
+      <BrainIcon aria-hidden />
       {open ? "Hide logic" : "Show logic"}
+      <Chevron aria-hidden />
     </Button>
   );
 }
