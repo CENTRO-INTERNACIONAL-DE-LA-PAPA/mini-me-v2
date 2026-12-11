@@ -15,6 +15,7 @@ use rusqlite::{Connection, OptionalExtension, Transaction, params};
 use serde_json::Value;
 use uuid::Uuid;
 
+use crate::accounts::settings::Consent;
 use crate::conversations::history::ComponentLabel;
 use crate::error::{AppError, AppResult};
 use crate::projects::paths::ProjectPaths;
@@ -75,11 +76,18 @@ pub struct ProjectState {
     pub conn: Connection,
     project_id: Uuid,
     origin: Origin,
+    consent: Arc<Mutex<Consent>>,
     subscribers: HashMap<Uuid, Vec<Subscription>>,
 }
 
 impl Project {
-    pub fn new(id: Uuid, paths: ProjectPaths, conn: Connection, origin: Origin) -> Self {
+    pub fn new(
+        id: Uuid,
+        paths: ProjectPaths,
+        conn: Connection,
+        origin: Origin,
+        consent: Arc<Mutex<Consent>>,
+    ) -> Self {
         Self {
             id,
             paths,
@@ -87,6 +95,7 @@ impl Project {
                 conn,
                 project_id: id,
                 origin,
+                consent,
                 subscribers: HashMap::new(),
             }),
         }
@@ -135,6 +144,10 @@ impl Project {
 }
 
 impl ProjectState {
+    pub fn consent(&self) -> Consent {
+        *locked(&self.consent)
+    }
+
     pub fn require_conversation(&self, conversation_id: Uuid) -> AppResult<()> {
         let exists: Option<i64> = self
             .conn
@@ -849,10 +862,12 @@ pub(crate) fn parse_id(value: &str, what: &str) -> AppResult<Uuid> {
 fn apply_projection(tx: &Transaction<'_>, event: &Event) -> AppResult<()> {
     match &event.kind {
         EventKind::MessageCreated { message } => {
+            // Read and written in one statement, so two messages never share a position.
             tx.execute(
                 "INSERT INTO messages (id, conversation_id, author_kind, author_id, content, \
-                 status, reply_to, attachments, text_components, created_at) \
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
+                 status, reply_to, attachments, text_components, created_at, sequence_number) \
+                 SELECT ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, \
+                 COALESCE(MAX(sequence_number), 0) + 1 FROM messages WHERE conversation_id = ?2",
                 params![
                     message.id.to_string(),
                     event.conversation_id.to_string(),

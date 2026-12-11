@@ -8,11 +8,12 @@ use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 use crate::accounts::secrets::is_provider;
+use crate::accounts::telemetry_sync::RevokedBy;
 use crate::app::features::{self, FEATURES, Feature};
 use crate::error::{AppError, AppResult};
 use crate::projects::paths::write_atomic;
-use crate::protocol::{Origin, new_id};
-use crate::sidecar::link::{ApiFormat, CallModel, DebugParts};
+use crate::protocol::{Origin, new_id, now_ms};
+use crate::sidecar::link::{ApiFormat, CallModel};
 
 const FILE_NAME: &str = "settings.json";
 
@@ -28,7 +29,7 @@ pub struct Settings {
     #[serde(default)]
     pub routing: RoutingSettings,
     #[serde(default)]
-    pub debug: DebugSettings,
+    pub show_debug: bool,
     #[serde(default)]
     pub home: HomeSettings,
     /// Shows developer options; while unset it follows the app (on in Mini-Me Canary, off in
@@ -50,6 +51,30 @@ pub struct Settings {
     pub locked_features: Vec<String>,
     #[serde(default)]
     pub code_approval: CodeApproval,
+    #[serde(default = "sharing_by_default")]
+    pub share_usage_data: bool,
+    /// When sharing was last turned on, in Unix ms; anything queued earlier is never sent.
+    #[serde(default)]
+    pub sharing_since: Option<i64>,
+    #[serde(default)]
+    pub telemetry_installation_id: Option<Uuid>,
+    /// Blocks enrolling. Only the app's own revocation clears, when sharing is turned on.
+    #[serde(default)]
+    pub telemetry_revoked: Option<RevokedBy>,
+    /// An identity whose enrollment was never answered, registered again rather than replaced.
+    #[serde(default)]
+    pub telemetry_enrolling: Option<Uuid>,
+}
+
+fn sharing_by_default() -> bool {
+    true
+}
+
+/// `share` decides a Conversation's `share_content` once, when it is created.
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub struct Consent {
+    pub share: bool,
+    pub telemetry_installation_id: Option<Uuid>,
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -68,37 +93,17 @@ pub struct HomeSettings {
     pub show_mini_mes: bool,
 }
 
-/// Developer aids that store parts of each reply's debug records, only while Developer mode is
-/// on as well.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Serialize, Deserialize)]
-pub struct DebugSettings {
-    #[serde(default)]
-    pub reply_input: bool,
-    #[serde(default)]
-    pub reply_details: bool,
-    #[serde(default)]
-    pub reply_tools: bool,
-}
-
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct RoutingSettings {
     /// Below this confidence in its choice, Jev's Mini-Me is replaced by the fallback Mini-Me
     /// and its reaction is left out; from 0 to 1.
     pub threshold: f64,
-    /// A developer aid: store and show Jev's answers under each message.
-    #[serde(default)]
-    pub show_answers: bool,
-    /// A developer aid: store and show what was sent to Jev under each message.
-    #[serde(default)]
-    pub show_asked: bool,
 }
 
 impl Default for RoutingSettings {
     fn default() -> Self {
         Self {
             threshold: 0.5,
-            show_answers: false,
-            show_asked: false,
         }
     }
 }
@@ -205,7 +210,7 @@ impl Settings {
             recent_projects: HashMap::new(),
             ai: AiSettings::default(),
             routing: RoutingSettings::default(),
-            debug: DebugSettings::default(),
+            show_debug: false,
             home: HomeSettings::default(),
             developer_mode: None,
             quarto_path: None,
@@ -213,6 +218,11 @@ impl Settings {
             unlocked_features: Vec::new(),
             locked_features: Vec::new(),
             code_approval: CodeApproval::Ask,
+            share_usage_data: true,
+            sharing_since: None,
+            telemetry_installation_id: None,
+            telemetry_revoked: None,
+            telemetry_enrolling: None,
         };
         settings.save(config_dir)?;
         Ok(settings)
@@ -239,15 +249,6 @@ impl Settings {
         self.developer_mode.unwrap_or(is_canary)
     }
 
-    pub fn reply_debug(&self, is_canary: bool) -> DebugParts {
-        let on = self.developer_mode(is_canary);
-        DebugParts {
-            input: on && self.debug.reply_input,
-            details: on && self.debug.reply_details,
-            tools: on && self.debug.reply_tools,
-        }
-    }
-
     pub fn active_features(&self, is_canary: bool) -> Vec<&'static Feature> {
         features::active(FEATURES, &self.unlocked_features, &self.locked_features, is_canary)
     }
@@ -265,6 +266,47 @@ impl Settings {
         self.unlocked_features.retain(|unlocked| unlocked != id);
         if !self.locked_features.iter().any(|locked| locked == id) {
             self.locked_features.push(id.to_string());
+        }
+    }
+
+    pub fn set_share_usage_data(&mut self, on: bool) {
+        if on && !self.share_usage_data {
+            self.sharing_since = Some(now_ms());
+            if !self.admin_revoked() {
+                self.telemetry_revoked = None;
+            }
+        }
+        self.share_usage_data = on;
+    }
+
+    pub fn sharing_cutoff(&self) -> i64 {
+        match (self.share_usage_data, self.sharing_since) {
+            (true, Some(since)) => since,
+            (true, None) => i64::MIN,
+            (false, _) => i64::MAX,
+        }
+    }
+
+    pub fn enrolled(&mut self, identity: Uuid) {
+        self.telemetry_installation_id = Some(identity);
+        self.telemetry_enrolling = None;
+    }
+
+    /// Nothing registers a fresh identity until the sharing switch goes off and on again.
+    pub fn forget_identity(&mut self) {
+        self.telemetry_installation_id = None;
+        self.telemetry_enrolling = None;
+        self.telemetry_revoked = Some(RevokedBy::Itself);
+    }
+
+    pub fn admin_revoked(&self) -> bool {
+        self.telemetry_revoked == Some(RevokedBy::Administrator)
+    }
+
+    pub fn consent(&self) -> Consent {
+        Consent {
+            share: self.share_usage_data,
+            telemetry_installation_id: self.telemetry_installation_id,
         }
     }
 

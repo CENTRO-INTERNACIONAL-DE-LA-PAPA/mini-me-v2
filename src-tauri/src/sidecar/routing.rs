@@ -273,11 +273,10 @@ impl Routing {
         let mini_mes = RouteMiniMe::all(library, &on);
         let Routed { answers: routed, asked } =
             calls.route(state, mini_mes, files.clone(), components.clone(), ask, settings.timeout);
-        if let Some(record) = jev_record(&routed, asked, settings) {
-            let stored = project.lock().put_debug_record(conversation_id, message.id, "jev", &record);
-            if let Err(err) = stored {
-                eprintln!("could not store Jev's record: {err}");
-            }
+        let record = jev_record(&routed, asked);
+        let stored = project.lock().put_debug_record(conversation_id, message.id, "jev", &record);
+        if let Err(err) = stored {
+            eprintln!("could not store Jev's record: {err}");
         }
         if let Some(warning) = warning_after(&routed) {
             self.warn(warning);
@@ -480,17 +479,9 @@ fn component_options(shown: Vec<ShownComponent>) -> Vec<RouteComponentOption> {
         .collect()
 }
 
-/// `{ asked, answers, error }`, only parts whose developer setting is on; `None` if both are off.
-fn jev_record(
-    routed: &AppResult<RouteAnswers>,
-    asked: Value,
-    settings: &RouteSettings,
-) -> Option<Value> {
-    if !settings.show_answers && !settings.show_asked {
-        return None;
-    }
+/// `{ asked, answers, error }`, stored for every message.
+fn jev_record(routed: &AppResult<RouteAnswers>, asked: Value) -> Value {
     let (answers, error) = match routed {
-        _ if !settings.show_answers => (Value::Null, None),
         Ok(answers) => (json!(answers), None),
         Err(err) => (
             Value::Null,
@@ -500,8 +491,7 @@ fn jev_record(
             }),
         ),
     };
-    let asked = if settings.show_asked { asked } else { Value::Null };
-    Some(json!({ "asked": asked, "answers": answers, "error": error }))
+    json!({ "asked": asked, "answers": answers, "error": error })
 }
 
 /// A random number from 0 up to 1, taken from the random bits of a new UUIDv7.
@@ -800,8 +790,6 @@ mod tests {
                 }),
                 threshold: 0.5,
                 timeout,
-                show_answers: false,
-                show_asked: false,
                 reaction_chance: 1.0,
             }
         }

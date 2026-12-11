@@ -6,7 +6,12 @@ from typing import Any
 from langchain_core.messages import HumanMessage, SystemMessage
 
 from mini_me_sidecar.adapters.base import require_model
-from mini_me_sidecar.adapters.providers import chat_model, filtered, provider_error, stream
+from mini_me_sidecar.adapters.providers import (
+    chat_model,
+    filtered,
+    provider_error,
+    reported_stream,
+)
 from mini_me_sidecar.context import CallContext, TraitError
 from mini_me_sidecar.workflow.model import labelled_outputs
 
@@ -27,7 +32,7 @@ async def summarize(ctx: CallContext, message: str, earlier: list[dict[str, Any]
     chat = chat_model(model, key.reveal())
     messages = [SystemMessage(SYSTEM), HumanMessage(material)]
     try:
-        streamed = await stream(chat, messages, ctx.write, ctx.cancelled)
+        streamed = await reported_stream(chat, messages, ctx.write, ctx, model)
     except Exception as error:
         raise provider_error(error, model) from None
     if streamed.cancelled:

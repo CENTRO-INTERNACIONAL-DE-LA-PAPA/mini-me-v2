@@ -23,7 +23,7 @@ from mini_me_sidecar.adapters.providers import (
     filtered,
     log_error,
     provider_error,
-    stream,
+    reported_stream,
 )
 from mini_me_sidecar.context import CallContext, CoreRequestError, Model, Secret, TraitError
 from mini_me_sidecar.routing import mini_me_text
@@ -213,7 +213,7 @@ async def _answer(
             ctx.write(text)
 
         try:
-            streamed = await stream(chat, messages, write, ctx.cancelled)
+            streamed = await reported_stream(chat, messages, write, ctx, model)
         except TraitError:
             raise
         except Exception as error:

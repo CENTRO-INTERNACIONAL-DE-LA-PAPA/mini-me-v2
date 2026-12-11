@@ -29,5 +29,10 @@ sidecar/evals/results/
 __pycache__/
 src-tauri/resources/
 
+# Neon writes the branch's DATABASE_URL into one of these: `neon deploy` pulls it unless
+# --no-env-pull is given, and `neon env pull` writes it outright.
+.env
+.env.*
+
 # App driver: tauri-driver, msedgedriver, session and screenshots
 .tools/

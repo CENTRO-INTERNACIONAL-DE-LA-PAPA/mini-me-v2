@@ -2414,6 +2414,7 @@ dependencies = [
  "core-foundation 0.10.1",
  "diffy",
  "dirs",
+ "getrandom 0.3.4",
  "keyring",
  "libc",
  "mime_guess",
@@ -2422,6 +2423,7 @@ dependencies = [
  "rusqlite",
  "serde",
  "serde_json",
+ "sha2",
  "tauri",
  "tauri-build",
  "tauri-plugin-dialog",
@@ -2429,6 +2431,7 @@ dependencies = [
  "tauri-plugin-opener",
  "tauri-plugin-updater",
  "tempfile",
+ "time",
  "unicode-normalization",
  "uuid",
 ]

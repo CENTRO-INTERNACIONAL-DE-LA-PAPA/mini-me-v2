@@ -12,7 +12,7 @@ use uuid::Uuid;
 
 use crate::accounts::secrets::{SecretSource, is_provider};
 use crate::accounts::settings::CodeApproval;
-use crate::conversations::{self, ConversationStatus, NewLogicEntry, PausedRun};
+use crate::conversations::{self, ConversationStatus, NewLogicEntry, PausedRun, usage};
 use crate::documents::comments;
 use crate::error::{AppError, AppResult};
 use crate::library::user_library::LibraryStore;
@@ -20,7 +20,7 @@ use crate::library::{Library, StepKind, TraitDef, Workflow};
 use crate::projects::store::Project;
 use crate::protocol::{Author, ErrorInfo, Message, new_id};
 use crate::sidecar::link::{
-    AdapterInfo, CallModel, CoreFrame, DebugParts, RouteMiniMe, RunComponent, RunContext, RunFile,
+    AdapterInfo, CallModel, CoreFrame, RouteMiniMe, RunComponent, RunContext, RunFile,
     RunHandOff, RunMiniMe, RunPlan, RunResume, RunTrait, SidecarFrame,
 };
 use crate::code_runs::CodeRunner;
@@ -65,10 +65,6 @@ pub struct RouteSettings {
     pub model: Option<CallModel>,
     pub threshold: f64,
     pub timeout: Duration,
-    /// Store Jev's answers in the message's debug record (a developer setting).
-    pub show_answers: bool,
-    /// Store what was sent to Jev in the message's debug record (a developer setting).
-    pub show_asked: bool,
     /// Share of confident reactions added, from 0 to 1.
     pub reaction_chance: f64,
 }
@@ -231,8 +227,6 @@ pub struct Runs {
     features: Mutex<Vec<String>>,
     code_approval: Mutex<CodeApproval>,
     code_answers: Mutex<HashMap<Uuid, mpsc::Sender<bool>>>,
-    /// What new runs collect for reply debug records.
-    debug: Mutex<DebugParts>,
 }
 
 impl Runs {
@@ -258,12 +252,7 @@ impl Runs {
             features: Mutex::new(Vec::new()),
             code_approval: Mutex::new(CodeApproval::default()),
             code_answers: Mutex::new(HashMap::new()),
-            debug: Mutex::new(DebugParts::default()),
         }
-    }
-
-    pub fn set_debug(&self, parts: DebugParts) {
-        *locked(&self.debug) = parts;
     }
 
     pub fn set_code_approval(&self, approval: CodeApproval) {
@@ -464,7 +453,6 @@ impl Runs {
                 hand_off: spec.hand_off.clone(),
                 mini_mes: RouteMiniMe::all(&self.library.current(), &self.active_flag_ids()),
                 document: comments::run_document(&project, conversation_id).ok().flatten(),
-                debug: *locked(&self.debug),
             },
         };
         self.lock().runs.insert(
@@ -584,10 +572,13 @@ impl Runs {
             .get(&run_id)
             .map(|run| (Arc::clone(&run.project), run.conversation_id, run.message_id));
         if found.is_none() {
-            self.log
-                .line(&format!("ignoring a frame for run {run_id}, which is not open"));
+            self.ignore_closed(run_id);
         }
         found
+    }
+
+    fn ignore_closed(&self, run_id: Uuid) {
+        self.log.line(&format!("ignoring a frame for run {run_id}, which is not open"));
     }
 
     fn finish(&self, run_id: Uuid) -> Option<Run> {
@@ -631,6 +622,46 @@ impl Runs {
         };
         let (project, message_id, step_type, name) = started;
         let _ = conversations::append_step_started(&project, message_id, &step_id, step_type, &name);
+    }
+
+    fn model_call_started(
+        &self,
+        run_id: Uuid,
+        id: Uuid,
+        call_id: Uuid,
+        provider: String,
+        model: String,
+    ) {
+        let (project, call) = {
+            let inner = self.lock();
+            let Some(run) = inner.runs.get(&run_id) else {
+                drop(inner);
+                self.ignore_closed(run_id);
+                return;
+            };
+            let step_id = run
+                .calls
+                .get(&call_id)
+                .map(|(step_id, _)| step_id.clone())
+                .filter(|step_id| !step_id.is_empty());
+            let trait_id =
+                step_id.as_deref().and_then(|step_id| run.spec.trait_of(step_id)).map(|t| t.id);
+            (
+                Arc::clone(&run.project),
+                usage::Started {
+                    id,
+                    message_id: run.message_id,
+                    call_id,
+                    run_id,
+                    step_id,
+                    trait_id,
+                    provider,
+                    model,
+                },
+            )
+        };
+        let state = project.lock();
+        let _ = usage::call_started(&state.conn, &call);
     }
 
     fn step_completed(&self, run_id: Uuid, step_id: String, output: Option<String>) {
@@ -754,6 +785,35 @@ impl Runs {
             }
             SidecarFrame::StepStarted { run_id, step_id, call_id, name } => {
                 self.step_started(run_id, step_id, call_id, name);
+            }
+            SidecarFrame::ModelCallStarted { run_id, id, call_id, provider, model } => {
+                self.model_call_started(run_id, id, call_id, provider, model);
+            }
+            SidecarFrame::ModelCallFinished {
+                run_id,
+                id,
+                status,
+                error_code,
+                tokens_in,
+                tokens_out,
+                duration_ms,
+                ttft_ms,
+            } => {
+                if let Some((project, _, _)) = self.active(run_id) {
+                    let state = project.lock();
+                    let _ = usage::call_finished(
+                        &state.conn,
+                        &usage::Finished {
+                            id,
+                            status,
+                            error_code,
+                            tokens_in,
+                            tokens_out,
+                            duration_ms,
+                            ttft_ms,
+                        },
+                    );
+                }
             }
             SidecarFrame::RunSummary { run_id, call_id } => {
                 if let Some(run) = self.lock().runs.get_mut(&run_id) {
@@ -1152,13 +1212,95 @@ pub mod test_support {
 mod tests {
     use serde_json::json;
     use super::test_support::{
-        STEP, add_component, error_code, fixture, papers, quick, spec, write_asset,
+        STEP, add_component, dummy_model, error_code, fixture, papers, quick, spec, write_asset,
     };
     use super::*;
     use crate::accounts::secrets::test_support::NoSecrets;
     use crate::conversations::{append_delta, complete_reply, stop_reply};
     use crate::projects::assets;
     use crate::protocol::{EventKind, LogicKind, MessageStatus};
+    use crate::sidecar::link::ModelCallStatus;
+
+    #[test]
+    fn a_model_invocation_takes_its_steps_trait_and_ignores_a_late_finish() {
+        let f = quick();
+        let mut spec = spec("echo", json!({ "text": "late blight spreads" }));
+        let trait_id = new_id();
+        spec.traits[0].id = trait_id;
+        spec.workflow.steps[0].kind = StepKind::Trait { trait_id };
+        let (run_id, reply) = f.start_spec(spec, dummy_model());
+        let call_id = f.step(run_id, STEP);
+
+        let id = new_id();
+        f.runs.handle(SidecarFrame::ModelCallStarted {
+            run_id,
+            id,
+            call_id,
+            provider: "dummy".into(),
+            model: "dummy-model".into(),
+        });
+        f.runs.handle(SidecarFrame::ModelCallFinished {
+            run_id,
+            id,
+            status: ModelCallStatus::Success,
+            error_code: None,
+            tokens_in: Some(120),
+            tokens_out: Some(40),
+            duration_ms: Some(900),
+            ttft_ms: Some(300),
+        });
+        f.runs.handle(SidecarFrame::ModelCallFinished {
+            run_id,
+            id,
+            status: ModelCallStatus::Failed,
+            error_code: Some("rate_limit".into()),
+            tokens_in: None,
+            tokens_out: None,
+            duration_ms: Some(1),
+            ttft_ms: None,
+        });
+
+        let state = f.project.lock();
+        let stored = state
+            .conn
+            .query_row(
+                "SELECT message_id, step_id, trait_id, status, error_code, tokens_in \
+                 FROM model_calls WHERE id = ?1",
+                [id.to_string()],
+                |row| {
+                    Ok(StoredCall {
+                        message_id: row.get("message_id")?,
+                        step_id: row.get("step_id")?,
+                        trait_id: row.get("trait_id")?,
+                        status: row.get("status")?,
+                        error_code: row.get("error_code")?,
+                        tokens_in: row.get("tokens_in")?,
+                    })
+                },
+            )
+            .unwrap();
+        assert_eq!(
+            stored,
+            StoredCall {
+                message_id: reply.to_string(),
+                step_id: Some(STEP.to_string()),
+                trait_id: Some(trait_id.to_string()),
+                status: "success".to_string(),
+                error_code: None,
+                tokens_in: Some(120),
+            }
+        );
+    }
+
+    #[derive(Debug, PartialEq)]
+    struct StoredCall {
+        message_id: String,
+        step_id: Option<String>,
+        trait_id: Option<String>,
+        status: String,
+        error_code: Option<String>,
+        tokens_in: Option<i64>,
+    }
 
     #[test]
     fn frames_after_the_end_are_ignored() {

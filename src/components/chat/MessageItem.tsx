@@ -19,8 +19,7 @@ import { MiniMeSurface } from "../minime/MiniMeSurface";
 import { FileCard } from "./FileChip";
 import { TextComponentChip } from "./TextComponentChip";
 import { useDeveloperMode } from "../../hooks/useDeveloperMode";
-import { useJevDebug } from "../../hooks/useJevDebug";
-import { useReplyDebug } from "../../hooks/useReplyDebug";
+import { useShowDebug } from "../../hooks/useShowDebug";
 import { useMiniMes } from "../../hooks/useMiniMes";
 import { useOpenFile } from "../documents/openDocument";
 import { isDocument } from "../files/files";
@@ -79,8 +78,7 @@ export const MessageItem = memo(function MessageItem({
   const [error, setError] = useState<string | null>(null);
   const miniMes = useMiniMes();
   const developer = useDeveloperMode();
-  const jevDebug = useJevDebug();
-  const replyDebug = useReplyDebug();
+  const showDebug = useShowDebug();
   const { name, miniMe: authorMiniMe } = author(message, miniMes);
 
   const miniMe = (id: string) => miniMes.find((m) => m.id === id);
@@ -156,7 +154,7 @@ export const MessageItem = memo(function MessageItem({
 
   const notes = (
     <>
-      {(fromUser || handedOff) && !compact && developer && (jevDebug.answers || jevDebug.asked) && (
+      {(fromUser || handedOff) && !compact && developer && showDebug && (
         <JevDebugBlock
           projectId={projectId}
           messageId={message.id}
@@ -197,10 +195,7 @@ export const MessageItem = memo(function MessageItem({
     );
   }
 
-  const debugged =
-    !compact &&
-    developer &&
-    (replyDebug.reply_input || replyDebug.reply_details || replyDebug.reply_tools);
+  const debugged = !compact && developer && showDebug;
 
   return (
     <div className="flex flex-col gap-2">

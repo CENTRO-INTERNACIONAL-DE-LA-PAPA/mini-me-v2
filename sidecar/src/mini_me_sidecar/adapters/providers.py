@@ -3,7 +3,9 @@
 import asyncio
 import re
 import sys
-from collections.abc import Callable
+import time
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -65,6 +67,7 @@ class Streamed:
     ending: dict[str, Any] = field(default_factory=dict)
     reply: Any = None
     cancelled: bool = False
+    first_token_at: float | None = None
 
 
 async def stream(
@@ -84,10 +87,65 @@ async def stream(
         if usage := getattr(chunk, "usage_metadata", None):
             streamed.ending["usage"] = dict(usage)
         # `text` joins the chunk's text blocks, whatever shape the provider sends.
-        if text := str(chunk.text):
+        text = str(chunk.text)
+        if streamed.first_token_at is None and (text or getattr(chunk, "tool_call_chunks", None)):
+            streamed.first_token_at = time.monotonic()
+        if text:
             write(text)
             streamed.wrote = True
         streamed.reply = chunk if streamed.reply is None else streamed.reply + chunk
+    return streamed
+
+
+@dataclass
+class _Outcome:
+    usage: dict[str, Any] = field(default_factory=dict)
+    first_token_at: float | None = None
+    cancelled: bool = False
+
+
+@contextmanager
+def _reported(ctx: CallContext, model: Model) -> Iterator[_Outcome]:
+    invocation_id, began = ctx.model_call_started(model)
+    outcome = _Outcome()
+    try:
+        yield outcome
+    except asyncio.CancelledError:
+        ctx.model_call_finished(invocation_id, began, status="cancelled")
+        raise
+    except Exception as error:
+        code = provider_error(error, model).code
+        ctx.model_call_finished(invocation_id, began, status="failed", error_code=code)
+        raise
+    if outcome.cancelled:
+        ctx.model_call_finished(invocation_id, began, status="cancelled")
+        return
+    ctx.model_call_finished(
+        invocation_id,
+        began,
+        status="success",
+        tokens_in=outcome.usage.get("input_tokens"),
+        tokens_out=outcome.usage.get("output_tokens"),
+        ttft_ms=(
+            round((outcome.first_token_at - began) * 1000)
+            if outcome.first_token_at is not None
+            else None
+        ),
+    )
+
+
+async def reported_stream(
+    chat: Any,
+    messages: list[Any],
+    write: Callable[[str], None],
+    ctx: CallContext,
+    model: Model,
+) -> Streamed:
+    with _reported(ctx, model) as outcome:
+        streamed = await stream(chat, messages, write, ctx.cancelled)
+        outcome.usage = streamed.ending.get("usage") or {}
+        outcome.first_token_at = streamed.first_token_at
+        outcome.cancelled = streamed.cancelled
     return streamed
 
 
@@ -132,17 +190,42 @@ def anthropic_chat(model: Model, key: str, base_url: str | None, callbacks: Any)
     )
 
 
-async def structured_arguments(chat: Any, schema: type[BaseModel], turns: list[Any]) -> Any:
+def _answered(reply: Any) -> Any:
+    """`with_structured_output(include_raw=True)` wraps the AI message in a dict under `raw`."""
+    return reply["raw"] if isinstance(reply, dict) else reply
+
+
+async def _invoked(
+    runnable: Any, turns: list[Any], ctx: CallContext | None, model: Model | None
+) -> Any:
+    if ctx is None or model is None:
+        return _answered(await runnable.ainvoke(turns))
+    with _reported(ctx, model) as outcome:
+        reply = _answered(await runnable.ainvoke(turns))
+        outcome.usage = getattr(reply, "usage_metadata", None) or {}
+    return reply
+
+
+async def structured_arguments(
+    chat: Any,
+    schema: type[BaseModel],
+    turns: list[Any],
+    ctx: CallContext | None = None,
+    model: Model | None = None,
+) -> Any:
     """The arguments the model called `schema`'s tool with, not yet checked against it, or
     None. A model refusing the forced tool call (as some do with thinking on) is offered the
-    tool instead."""
+    tool instead, as a second provider call reported as its own invocation. `ctx` and `model`
+    together turn reporting on; a caller with no run to attribute an invocation to passes
+    neither."""
     try:
         forced = chat.with_structured_output(schema, method="function_calling", include_raw=True)
-        reply = (await forced.ainvoke(turns))["raw"]
+        reply = await _invoked(forced, turns, ctx, model)
     except Exception as error:
         if not NO_FORCED_TOOL.search(str(error)):
             raise
-        reply = await chat.bind_tools([schema], tool_choice="auto").ainvoke(turns)
+        offered = chat.bind_tools([schema], tool_choice="auto")
+        reply = await _invoked(offered, turns, ctx, model)
     calls = getattr(reply, "tool_calls", None) or []
     return calls[0]["args"] if calls else None
 
@@ -161,7 +244,9 @@ async def ask_arguments(ctx: CallContext, schema: type[BaseModel], turns: list[A
     model = require_model(ctx)
     key = await ctx.secret(model.provider)
     try:
-        return await structured_arguments(chat_model(model, key.reveal()), schema, turns)
+        return await structured_arguments(
+            chat_model(model, key.reveal()), schema, turns, ctx=ctx, model=model
+        )
     except TraitError:
         raise
     except Exception as error:

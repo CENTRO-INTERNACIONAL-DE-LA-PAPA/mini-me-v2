@@ -52,19 +52,17 @@ export function ReplyDebugBlock({
               <p className="text-foreground">
                 {index + 1}. {title(call)}
               </p>
-              {details(call) && <p>{details(call)}</p>}
-              {input && (
-                <details>
-                  <summary className="cursor-pointer select-none">
-                    What the AI read ({count(input.length, "message")})
-                  </summary>
-                  <div className="mt-1 ms-3 flex flex-col gap-2">
-                    {input.map((message, i) => (
-                      <InputMessage key={i} message={message} />
-                    ))}
-                  </div>
-                </details>
-              )}
+              <p>{details(call)}</p>
+              <details>
+                <summary className="cursor-pointer select-none">
+                  What the AI read ({count(input.length, "message")})
+                </summary>
+                <div className="mt-1 ms-3 flex flex-col gap-2">
+                  {input.map((message, i) => (
+                    <InputMessage key={i} message={message} />
+                  ))}
+                </div>
+              </details>
               {tools.map((tool, i) => (
                 <div key={i} className="ms-3 flex flex-col gap-1">
                   <p className="text-foreground">Tool: {tool.name}</p>
@@ -113,11 +111,10 @@ function title(call: ModelCallRecord): string {
   return call.trait && call.trait !== call.step ? `${call.step} (${call.trait})` : call.step;
 }
 
-/** The provider, model, time and tokens, as far as they were stored. */
+/** The provider, model, time and tokens, as far as the provider reported tokens. */
 function details(call: ModelCallRecord): string {
-  const parts = [call.provider, call.model];
-  if (call.duration_ms !== null) parts.push(`${(call.duration_ms / 1000).toFixed(1)} s`);
+  const parts = [call.provider, call.model, `${(call.duration_ms / 1000).toFixed(1)} s`];
   if (call.tokens_in !== null) parts.push(`${call.tokens_in} tokens in`);
   if (call.tokens_out !== null) parts.push(`${call.tokens_out} out`);
-  return parts.filter(Boolean).join(", ");
+  return parts.join(", ");
 }

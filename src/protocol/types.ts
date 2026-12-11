@@ -147,8 +147,8 @@ export interface JevAnswer {
   probabilities: Record<string, number>;
 }
 
-/** A message's `jev` debug record. Each part is null while its developer setting was off;
- * `answers` is also null, and `error` set, when Jev did not answer. */
+/** A message's `jev` debug record. `asked` is null when no request reached Jev; `answers` is
+ * null, and `error` set, when Jev did not answer. */
 export interface JevRecord {
   /** What was sent to Jev: the state, and each question's instructions and option texts. */
   asked: {
@@ -540,6 +540,22 @@ export interface HomeSettings {
   show_mini_mes: boolean;
 }
 
+export type Trouble =
+  | "unconfigured"
+  | "insecure"
+  | "keychain"
+  | "offline"
+  | "unwritable"
+  | "unanswerable";
+
+export interface UsageSharing {
+  share_usage_data: boolean;
+  /** CIP revoked this installation, so turning the switch on shares nothing. */
+  unavailable: boolean;
+  identity: Uuid | null;
+  trouble: Trouble | null;
+}
+
 /** A feature flag that is on: an experimental feature turned on by its key. */
 export interface FeatureFlag {
   id: string;
@@ -564,18 +580,7 @@ export interface AiSettings {
   accounts: { id: KeyAccount; name: string }[];
   /** Below this confidence in Jev's choice, the user is asked to mention a Mini-Me; 0 to 1. */
   threshold: number;
-  /** Developer setting: store and show Jev's answers under each message. */
-  show_answers: boolean;
-  /** Developer setting: store and show what was sent to Jev under each message. */
-  show_asked: boolean;
-  /** Developer settings: the parts of each reply's debug records to store and show. */
-  debug: ReplyDebugSettings;
-}
-
-export interface ReplyDebugSettings {
-  reply_input: boolean;
-  reply_details: boolean;
-  reply_tools: boolean;
+  show_debug: boolean;
 }
 
 /** The third-party software a release build ships (`scripts/third-party.mjs`). */
@@ -605,7 +610,7 @@ export interface DebugMessage {
   tool_call_id?: string;
 }
 
-/** A model call of a reply. Each part is null when its switch was off. */
+/** A model call of a reply. */
 export interface ModelCallRecord {
   type: "model_call";
   id: string;
@@ -615,10 +620,10 @@ export interface ModelCallRecord {
   /** The model call whose whole input this call's input starts with; `messages` then holds
    * only the messages after it. */
   continues: string | null;
-  messages: DebugMessage[] | null;
-  provider: string | null;
-  model: string | null;
-  duration_ms: number | null;
+  messages: DebugMessage[];
+  provider: string;
+  model: string;
+  duration_ms: number;
   tokens_in: number | null;
   tokens_out: number | null;
 }

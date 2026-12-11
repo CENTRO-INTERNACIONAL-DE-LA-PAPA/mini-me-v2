@@ -9,13 +9,14 @@ pub mod project_activity;
 pub mod store;
 
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use rusqlite::{Connection, OptionalExtension, params};
 use serde::Serialize;
 use uuid::Uuid;
 
+use crate::accounts::settings::Consent;
 use crate::conversations;
 use crate::documents::quarto;
 use crate::error::{AppError, AppResult};
@@ -116,6 +117,11 @@ pub fn delete(folder: &Path) -> AppResult<()> {
     Ok(std::fs::remove_dir_all(folder)?)
 }
 
+/// False for what a part-finished removal left behind.
+pub fn is_whole(folder: &Path) -> bool {
+    folder.join("project.sqlite").is_file()
+}
+
 /// Reads a folder's Project metadata without migrating or writing anything.
 fn read_summary(folder: &Path) -> Option<ProjectSummary> {
     let database = folder.join("project.sqlite");
@@ -180,10 +186,15 @@ pub fn read_each<T>(
 }
 
 /// Opens a Project for use: migrates its database and marks interrupted replies as failed.
-pub fn open(summary: &ProjectSummary, origin: Origin) -> AppResult<Project> {
+pub fn open(
+    summary: &ProjectSummary,
+    origin: Origin,
+    consent: Arc<Mutex<Consent>>,
+) -> AppResult<Project> {
     let paths = ProjectPaths::new(&summary.folder)?;
     let conn = db::open(&paths.database())?;
-    let project = Project::new(summary.id, paths, conn, origin);
+    let project = Project::new(summary.id, paths, conn, origin, consent);
+    conversations::usage::recover_interrupted_calls(&project)?;
     conversations::recover_interrupted(&project)?;
     quarto::remove_stale_renders(&project);
     Ok(project)
@@ -205,12 +216,15 @@ pub mod test_support {
         crate::protocol::Author { kind: crate::protocol::AuthorKind::User, id: "u".into() }
     }
 
-    /// A freshly created and opened Project inside a temporary Mini-Me Data folder.
     pub fn temp_project() -> (tempfile::TempDir, Project) {
+        temp_project_sharing(Arc::new(Mutex::new(Consent::default())))
+    }
+
+    pub fn temp_project_sharing(consent: Arc<Mutex<Consent>>) -> (tempfile::TempDir, Project) {
         let dir = tempfile::tempdir().unwrap();
         let root = ensure_data_root(dir.path(), DATA_FOLDER_NAME).unwrap();
         let summary = create(&root, "Test Project").unwrap();
-        let project = open(&summary, origin()).unwrap();
+        let project = open(&summary, origin(), consent).unwrap();
         (dir, project)
     }
 }

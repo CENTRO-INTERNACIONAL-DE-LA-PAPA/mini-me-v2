@@ -24,9 +24,6 @@ PRICES = {"claude-sonnet-5-5": (2.0, 10.0), "claude-opus-5-5": (4.0, 20.0)}
 REPO = Path(__file__).parents[2]
 RUNS = Path(__file__).parent / "results" / "runs"
 
-# Asks the sidecar for each model call's model and token counts, which carry no prompt text.
-DEBUG = {"input": False, "details": True, "tools": True}
-
 
 def extension_hook(hook_name: str, context: dict[str, Any]) -> None:
     """promptfoo's hook; a failure before the first case stops the whole evaluation."""
@@ -161,7 +158,7 @@ def call_api(prompt: str, options: dict[str, Any], context: dict[str, Any]) -> d
     files = [REPO / line.strip() for line in case.get("files", "").splitlines() if line.strip()]
     stand_in = StandIn(RUNS / run_id, files)
     start = run_start(run_id, plan, prompt,
-                      {"message": message(prompt, stand_in.declared), "debug": DEBUG})
+                      {"message": message(prompt, stand_in.declared)})
     began = time.monotonic()
     with summary_prompt(plan.summary_preface):
         frames = asyncio.run(drive(stand_in, start, case.get("answer")))

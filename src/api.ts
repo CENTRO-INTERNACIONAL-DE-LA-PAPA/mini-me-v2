@@ -31,8 +31,8 @@ import type {
   MiniMeDefinition,
   OpenedDocument,
   QuartoStatus,
-  ReplyDebugSettings,
   ThirdParty,
+  UsageSharing,
   Overview,
   PausedApproval,
   ProjectSummary,
@@ -290,9 +290,7 @@ export const api = {
     invoke<void>("save_api_key", { provider, key }),
   removeApiKey: (provider: KeyAccount) => invoke<void>("remove_api_key", { provider }),
   setRoutingThreshold: (threshold: number) => invoke<void>("set_routing_threshold", { threshold }),
-  setShowJevAnswers: (show: boolean) => invoke<void>("set_show_jev_answers", { show }),
-  setShowJevAsked: (show: boolean) => invoke<void>("set_show_jev_asked", { show }),
-  setReplyDebug: (debug: ReplyDebugSettings) => invoke<void>("set_reply_debug", { debug }),
+  setShowDebug: (show: boolean) => invoke<void>("set_show_debug", { show }),
   /** Deletes every debug record of the Project. */
   clearDebugRecords: (project_id: Uuid) => invoke<void>("clear_debug_records", { project_id }),
   /** Opens the sidecar log in the system's default app for it. */
@@ -304,6 +302,8 @@ export const api = {
   /** Whether developer options are shown: on in Mini-Me Canary and off in Mini-Me until set. */
   getDeveloperMode: () => invoke<boolean>("get_developer_mode"),
   setDeveloperMode: (on: boolean) => invoke<void>("set_developer_mode", { on }),
+  getUsageSharing: () => invoke<UsageSharing>("get_usage_sharing"),
+  setShareUsageData: (on: boolean) => invoke<UsageSharing>("set_share_usage_data", { on }),
   /** The feature flags that are on. */
   listFeatureFlags: () => invoke<FeatureFlag[]>("list_feature_flags"),
   /** Turns on the flag `id` names; fails with the code `wrong_id` when it is none. */

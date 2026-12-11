@@ -26,7 +26,7 @@ from code_runs import CodeRunRefused, run_code
 Frame = dict[str, Any]
 
 # The protocol version whose requests and frame shapes this stand-in answers.
-STAND_IN_PROTOCOL = 25
+STAND_IN_PROTOCOL = 26
 
 FIXTURE = Path(__file__).parents[2] / "src-tauri" / "fixtures" / "sidecar-frames.json"
 
