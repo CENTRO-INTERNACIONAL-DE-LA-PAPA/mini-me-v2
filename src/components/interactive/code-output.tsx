@@ -3,7 +3,7 @@ import { Button } from "@/components/ui/button";
 import { useState } from "react";
 import { api, errorMessage } from "../../api";
 import { CODE_BLOCK } from "../chat/Markdown";
-import { ReferenceChip } from "../chat/ReferenceChip";
+import { FileChip } from "../chat/FileChip";
 import { useOpenFile } from "../documents/openDocument";
 import { isDocument } from "../files/files";
 import { ErrorText } from "../shell/ErrorText";
@@ -74,16 +74,15 @@ function CodeOutput({ preview, sourceAssetId, projectId }: RendererProps) {
         {saved.length > 0 && (
           <div className="flex flex-wrap gap-2">
             {saved.map((file) => (
-              <ReferenceChip
+              <FileChip
                 key={file.asset_id}
-                title="Open file"
+                id={file.asset_id ?? null}
+                name={file.name ?? ""}
                 onOpen={() =>
                   file.asset_id &&
                   openFile(file.asset_id, !!file.name && isDocument(file.name))
                 }
-              >
-                #{file.name}
-              </ReferenceChip>
+              />
             ))}
           </div>
         )}

@@ -3,8 +3,8 @@ import { Button } from "@/components/ui/button";
 import { XIcon } from "lucide-react";
 import { useImageUrl } from "../../hooks/useImageUrl";
 import type { AssetRef } from "../../protocol/types";
-import { formatSize } from "../../lib/format";
-import { ReferenceChip } from "./ReferenceChip";
+import { FileCardView } from "./FileChip";
+import { fileIcon } from "../files/files";
 
 /** Media types the core reads for a thumbnail, as every webview the app runs in draws them. */
 const THUMBNAIL_TYPES = ["image/png", "image/jpeg", "image/gif", "image/webp"];
@@ -21,46 +21,32 @@ export function AttachmentTray({
 }) {
   if (attachments.length === 0) return null;
   return (
-    <ul aria-label="Attachments" className="flex flex-wrap items-end gap-2 px-3 pt-3">
+    <ul aria-label="Attachments" className="flex gap-2 overflow-x-auto px-3 pt-3">
       {attachments.map((asset) => (
-        <li key={asset.id}>
-          {THUMBNAIL_TYPES.includes(asset.media_type) ? (
-            <ImageAttachment projectId={projectId} asset={asset} onRemove={onRemove} />
-          ) : (
-            <ReferenceChip>
-              {asset.name} ({formatSize(asset.size_bytes)})
-              <RemoveButton asset={asset} onRemove={onRemove} />
-            </ReferenceChip>
-          )}
+        <li key={asset.id} className="shrink-0">
+          <FileCardView
+            icon={fileIcon(asset.media_type, asset.name)}
+            leading={
+              THUMBNAIL_TYPES.includes(asset.media_type) ? (
+                <Thumbnail projectId={projectId} asset={asset} />
+              ) : undefined
+            }
+            name={asset.name}
+            sizeBytes={asset.size_bytes}
+            trailing={<RemoveButton asset={asset} onRemove={onRemove} />}
+          />
         </li>
       ))}
     </ul>
   );
 }
 
-function ImageAttachment({
-  projectId,
-  asset,
-  onRemove,
-}: {
-  projectId: string;
-  asset: AssetRef;
-  onRemove: (asset: AssetRef) => void;
-}) {
+function Thumbnail({ projectId, asset }: { projectId: string; asset: AssetRef }) {
   const { url } = useImageUrl(projectId, asset.id, asset.media_type);
-
   return (
-    <figure className="relative w-20">
-      <div className="size-20 overflow-hidden rounded-xl bg-muted">
-        {url && <img src={url} alt={asset.name} className="size-full object-cover" />}
-      </div>
-      <Hint label={asset.name}>
-        <figcaption className="mt-1 truncate text-meta text-muted-foreground">{asset.name}</figcaption>
-      </Hint>
-      <span className="absolute -top-1.5 -right-1.5 flex rounded-full border border-border bg-card">
-        <RemoveButton asset={asset} onRemove={onRemove} />
-      </span>
-    </figure>
+    <span className="size-9 shrink-0 overflow-hidden rounded-md bg-muted">
+      {url && <img src={url} alt="" className="size-full object-cover" />}
+    </span>
   );
 }
 
