@@ -23,10 +23,11 @@ import { useTakenNames } from "../files/TakenNames";
 import { AttachmentTray } from "./AttachmentTray";
 import { surfaceStyle } from "../minime/miniMeColors";
 import { MiniMePill } from "../minime/MiniMePill";
+import { ReferenceChip } from "./ReferenceChip";
 import { ReferenceNode } from "./ReferenceNode";
 import { sidecarReady, useSidecarStatus } from "../shell/SidecarStatusLine";
 import { useMiniMes } from "../../hooks/useMiniMes";
-import { fileDetail } from "./fileDetail";
+import { fileDetail, fileMaker } from "./fileDetail";
 import { Button } from "@/components/ui/button";
 import {
   ArrowUpIcon,
@@ -77,6 +78,8 @@ export interface ComposerHandle {
 interface Suggestion {
   target: ReferenceTarget;
   miniMe?: MiniMe;
+  /** Mini-Me that created the file, when known, for `#` entries. */
+  maker?: MiniMe;
   /** For a `#` entry, when and by whom the file was added. */
   detail?: string;
 }
@@ -229,6 +232,7 @@ export function Composer({
               heading: "",
               entries: assetSuggestions.map((a) => ({
                 target: assetTarget(a),
+                maker: fileMaker(a, miniMes),
                 detail: fileDetail(a, miniMes),
               })),
             },
@@ -545,7 +549,9 @@ function SuggestionRow({
         </>
       ) : (
         <>
-          <span className="text-ui">{suggestion.target.label}</span>
+          <ReferenceChip miniMe={suggestion.maker} className="max-w-full">
+            {suggestion.target.label}
+          </ReferenceChip>
           {suggestion.detail && (
             <span className="text-meta text-muted-foreground">{suggestion.detail}</span>
           )}

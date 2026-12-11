@@ -3,6 +3,7 @@ import type { MiniMe, TextComponent } from "../../protocol/types";
 import { MiniMePill } from "../minime/MiniMePill";
 import { ReferenceChip } from "./ReferenceChip";
 import { useProjectFile } from "./existingFiles";
+import { fileMaker } from "./fileDetail";
 import { MissingFileChip } from "./MissingFileChip";
 
 /** A Text Component: a Mini-Me's pill, or a file chip that opens it when `onOpenAsset` is given. */
@@ -24,12 +25,21 @@ export function TextComponentChip({
   if (!current.exists) {
     return <MissingFileChip relink={current.relink}>{children}</MissingFileChip>;
   }
+  const maker = fileMaker(current.file, miniMes);
+  const label =
+    current.file && component.label.startsWith("#") ? `#${current.file.name}` : children;
+  const title = onOpenAsset
+    ? maker
+      ? `Open file (${maker.name})`
+      : "Open file"
+    : maker?.name;
   return (
     <ReferenceChip
-      title={onOpenAsset && "Open file"}
+      miniMe={maker}
+      title={title}
       onOpen={onOpenAsset && (() => onOpenAsset(component.id))}
     >
-      {current.file && component.label.startsWith("#") ? `#${current.file.name}` : children}
+      {label}
     </ReferenceChip>
   );
 }

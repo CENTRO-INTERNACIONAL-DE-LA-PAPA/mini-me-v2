@@ -19,6 +19,7 @@ import { MiniMePill } from "../minime/MiniMePill";
 import { MiniMeSurface } from "../minime/MiniMeSurface";
 import { ReferenceChip } from "./ReferenceChip";
 import { useProjectFile } from "./existingFiles";
+import { fileMaker } from "./fileDetail";
 import { MissingFileChip } from "./MissingFileChip";
 import { TextComponentChip } from "./TextComponentChip";
 import { useDeveloperMode } from "../../hooks/useDeveloperMode";
@@ -146,7 +147,13 @@ export const MessageItem = memo(function MessageItem({
   const attachments = message.attachments.length > 0 && (
     <div className="flex flex-wrap gap-2">
       {message.attachments.map((asset) => (
-        <AttachmentChip key={asset.id} asset={asset} onOpen={() => open(asset.id)} />
+        <AttachmentChip
+          key={asset.id}
+          asset={asset}
+          miniMes={miniMes}
+          fallbackMiniMe={authorMiniMe}
+          onOpen={() => open(asset.id)}
+        />
       ))}
     </div>
   );
@@ -400,14 +407,29 @@ function ReactionPills({
 
 /** A file attached to a message, under its current name: it opens the file, or lets the user
  * choose a new file when it is missing. */
-function AttachmentChip({ asset, onOpen }: { asset: AssetRef; onOpen: () => void }) {
+function AttachmentChip({
+  asset,
+  miniMes,
+  fallbackMiniMe,
+  onOpen,
+}: {
+  asset: AssetRef;
+  miniMes: MiniMe[];
+  fallbackMiniMe?: MiniMe;
+  onOpen: () => void;
+}) {
   const current = useProjectFile(asset.id);
   if (!current.exists) {
     return <MissingFileChip relink={current.relink}>{asset.name}</MissingFileChip>;
   }
   const file = current.file ?? asset;
+  const maker = current.file ? fileMaker(current.file, miniMes) : fallbackMiniMe;
   return (
-    <ReferenceChip title="Open file" onOpen={onOpen}>
+    <ReferenceChip
+      miniMe={maker}
+      title={maker ? `Open file (${maker.name})` : "Open file"}
+      onOpen={onOpen}
+    >
       {file.name} ({formatSize(file.size_bytes)})
     </ReferenceChip>
   );

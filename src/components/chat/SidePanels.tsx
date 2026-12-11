@@ -7,6 +7,7 @@ import type { MessageView } from "../../protocol/eventStore";
 import type { FileEntry, MiniMe } from "../../protocol/types";
 import type { Outline, OutlineEntry } from "./outline";
 import { useProjectFiles } from "./existingFiles";
+import { fileMaker } from "./fileDetail";
 import { FileMark } from "../files/FileMark";
 import { Markdown } from "./Markdown";
 import { MiniMeAvatar } from "../minime/MiniMeAvatar";
@@ -42,19 +43,11 @@ function outlineProducer(
   miniMes: MiniMe[],
 ): MiniMe | undefined {
   if (kind === "mini-mes") return undefined;
-  let producerId: string | undefined;
   if (kind === "files") {
     const projectFile = projectFiles?.get(entry.id);
-    producerId =
-      projectFile !== undefined
-        ? projectFile.added_by?.kind === "mini_me"
-          ? projectFile.added_by.id
-          : undefined
-        : entry.producerId;
-  } else {
-    producerId = entry.producerId;
+    if (projectFile !== undefined) return fileMaker(projectFile, miniMes);
   }
-  return producerId ? miniMes.find((m) => m.id === producerId) : undefined;
+  return entry.producerId ? miniMes.find((m) => m.id === entry.producerId) : undefined;
 }
 
 function outlineLeading(

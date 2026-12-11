@@ -18,6 +18,9 @@
    - In `outline(messages)`, each `table`/`chart` entry records its `kind` (`"table" | "chart"`) and `producerId` (when `message.author.kind === "mini_me"`). Each file entry records `producerId` only when it appears in `message.attachments` of a `mini_me` reply (never when merely `#`-referenced in `text_components`).
    - In `OutlinePanel`, a file entry checks `projectFiles?.get(entry.id)` first: when present, `added_by?.kind === "mini_me"` is authoritative (so user-uploaded Assets remain neutral even if re-attached or cited, and Mini-Me Assets created in another Conversation still show their maker's tint); when the file list has not yet refreshed for a newly generated file, it falls back to `entry.producerId`.
    - When a producer Mini-Me has been deleted from the library, the row falls back cleanly to neutral styling.
+4. **File reference and attachment chips in chat (Option A):**
+   - `ReferenceChip` accepts an optional `miniMe` prop, applying `surfaceStyle(miniMe.colors)` with `border-edge bg-tint text-foreground` (hover `bg-edge/65`) and tinting a leading `#` (or icon) in `text-mm-ink`. Keeping the 1px `edge` border and dark filename keeps file chips distinct from borderless `@Mini-Me` pills (`MiniMePill`), while user-uploaded files remain white with a neutral border.
+   - `TextComponentChip` (used by `ReferenceNode` in the composer, `MessageItem`, and `Markdown`), the composer's `#` suggestion list (`Composer.tsx`), and `AttachmentChip` (`MessageItem.tsx`) pass the file's producer Mini-Me from `added_by` (falling back to neutral when absent or deleted).
 
 ## Dependencies
 

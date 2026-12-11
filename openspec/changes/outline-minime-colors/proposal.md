@@ -6,8 +6,9 @@ In a Conversation with several Mini-Mes, the Outline panel lets users jump strai
 
 ## What changes
 
-- **Capability affected:** `conversation-outline`
+- **Capabilities affected:** `conversation-outline`, `message-formatting`
 - Color **Files** rows created by a Mini-Me and **Tables and charts** rows produced by a Mini-Me with that Mini-Me's soft `tint` fill and `ink` accents (keeping user-uploaded Assets neutral).
+- Color `#file` reference chips (in the composer, `#` picker, and messages) and message attachment chips for Mini-Me-created Assets with the producer Mini-Me's soft `tint` fill and 1px `edge` outline so they match the Outline while remaining distinct from borderless `@Mini-Me` pills.
 - Add a leading table or chart icon in the producer Mini-Me's `ink` on **Tables and charts** rows, tint the leading `#` on Mini-Me-produced **Files** rows, and include the Mini-Me's name in parentheses in the row's hover tooltip.
 - Attribute **Files** using the Project's stored `added_by` metadata (with immediate fallback to the replying Mini-Me for newly attached files), so Mini-Me-produced Assets stay attributed even when `#`-referenced in a later Conversation while user-uploaded Assets remain neutral even when a Mini-Me cites them.
 
