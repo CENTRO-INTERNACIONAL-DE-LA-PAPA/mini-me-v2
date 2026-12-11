@@ -6,7 +6,7 @@ use rusqlite::{Connection, OpenFlags};
 
 use crate::error::{AppError, AppResult};
 
-pub const SCHEMA_VERSION: i32 = 17;
+pub const SCHEMA_VERSION: i32 = 18;
 
 /// Ordered migrations; entry `i` upgrades the schema from version `i` to `i + 1`.
 const MIGRATIONS: &[&str] = &[r#"
@@ -241,6 +241,39 @@ CREATE TABLE message_logic (
     r#"
 ALTER TABLE message_steps DROP COLUMN show_results;
 "#,
+    r#"
+-- Per-Asset version history; `number` 1 is the Original, and `deleted_at` marks removed
+-- content while keeping the row. `asset_id` omits cascade so `.versions/` files are cleaned up
+-- before an Asset row is deleted.
+CREATE TABLE asset_versions (
+    id             TEXT PRIMARY KEY,
+    asset_id       TEXT NOT NULL REFERENCES assets(id),
+    number         INTEGER NOT NULL,
+    hash           TEXT NOT NULL,
+    size_bytes     INTEGER NOT NULL,
+    created_at     INTEGER NOT NULL,
+    author_kind    TEXT,
+    author_id      TEXT,
+    reason         TEXT NOT NULL,
+    restored_from  INTEGER,
+    name           TEXT,
+    deleted_at     INTEGER,
+    UNIQUE (asset_id, number)
+);
+CREATE INDEX asset_versions_by_hash ON asset_versions(hash);
+
+CREATE TABLE message_file_versions (
+    message_id  TEXT NOT NULL REFERENCES messages(id) ON DELETE CASCADE,
+    version_id  TEXT NOT NULL REFERENCES asset_versions(id) ON DELETE CASCADE,
+    PRIMARY KEY (message_id, version_id)
+);
+CREATE INDEX message_file_versions_by_version ON message_file_versions(version_id);
+
+-- `checked_modified_at` is the file modified time last hashed; `versions_asked_at` is the
+-- version count (not a timestamp) when "Keep all" was picked.
+ALTER TABLE assets ADD COLUMN checked_modified_at INTEGER;
+ALTER TABLE assets ADD COLUMN versions_asked_at INTEGER;
+"#,
 ];
 
 fn user_version(conn: &Connection) -> AppResult<i32> {
@@ -460,6 +493,70 @@ mod tests {
                 [],
             )
             .is_err());
+    }
+
+    #[test]
+    fn a_version_17_database_upgrades_and_stores_asset_versions() {
+        let (_dir, path) = at_version(
+            17,
+            "INSERT INTO conversations (id, title, created_at, last_activity_at) \
+             VALUES ('c', 'Trial', 1, 1); \
+             INSERT INTO messages (id, conversation_id, author_kind, author_id, content, \
+             status, attachments, text_components, created_at) VALUES \
+             ('m1', 'c', 'mini_me', 'curator', 'done', 'complete', '[]', '[]', 1), \
+             ('m2', 'c', 'mini_me', 'curator', 'again', 'complete', '[]', '[]', 2); \
+             INSERT INTO assets (id, name, media_type, size_bytes, source, rel_path, created_at) \
+             VALUES ('a', 'trial.csv', 'text/csv', 10, 'upload', 'assets/trial.csv', 1);",
+        );
+        let conn = open(&path).unwrap();
+        assert_eq!(user_version(&conn).unwrap(), SCHEMA_VERSION);
+
+        let asset: (String, Option<i64>, Option<i64>) = conn
+            .query_row(
+                "SELECT name, checked_modified_at, versions_asked_at FROM assets WHERE id = 'a'",
+                [],
+                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+            )
+            .unwrap();
+        assert_eq!(asset, ("trial.csv".into(), None, None));
+
+        let hash = "a".repeat(64);
+        conn.execute(
+            "INSERT INTO asset_versions \
+             (id, asset_id, number, hash, size_bytes, created_at, author_kind, author_id, reason) \
+             VALUES ('v1', 'a', 1, ?1, 10, 1, 'user', 'u', 'added'), \
+                    ('v2', 'a', 2, ?1, 10, 2, NULL, NULL, 'changed_outside')",
+            [hash.as_str()],
+        )
+        .unwrap();
+        assert!(conn
+            .execute(
+                "INSERT INTO asset_versions \
+                 (id, asset_id, number, hash, size_bytes, created_at, reason) \
+                 VALUES ('v1-dup', 'a', 1, ?1, 10, 3, 'replaced')",
+                [hash.as_str()],
+            )
+            .is_err());
+
+        conn.execute_batch(
+            "INSERT INTO message_file_versions (message_id, version_id) \
+             VALUES ('m1', 'v1'), ('m2', 'v2');",
+        )
+        .unwrap();
+
+        let reads = || -> i64 {
+            conn.query_row("SELECT COUNT(*) FROM message_file_versions", [], |row| row.get(0))
+                .unwrap()
+        };
+        assert_eq!(reads(), 2);
+
+        conn.execute("DELETE FROM messages WHERE id = 'm1'", []).unwrap();
+        assert_eq!(reads(), 1);
+
+        conn.execute("DELETE FROM asset_versions WHERE id = 'v2'", []).unwrap();
+        assert_eq!(reads(), 0);
+
+        assert!(conn.execute("DELETE FROM assets WHERE id = 'a'", []).is_err());
     }
 
     #[test]

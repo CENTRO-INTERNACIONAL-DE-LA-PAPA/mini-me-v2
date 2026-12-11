@@ -116,8 +116,8 @@ CREATE TABLE asset_versions (
 );
 
 CREATE TABLE message_file_versions (
-    message_id TEXT NOT NULL REFERENCES messages(id),
-    version_id TEXT NOT NULL REFERENCES asset_versions(id),
+    message_id TEXT NOT NULL REFERENCES messages(id) ON DELETE CASCADE,
+    version_id TEXT NOT NULL REFERENCES asset_versions(id) ON DELETE CASCADE,
     PRIMARY KEY (message_id, version_id)
 );
 
