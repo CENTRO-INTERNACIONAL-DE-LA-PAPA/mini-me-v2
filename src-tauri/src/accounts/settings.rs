@@ -9,7 +9,7 @@ use uuid::Uuid;
 
 use crate::accounts::secrets::is_provider;
 use crate::accounts::telemetry_sync::RevokedBy;
-use crate::app::features::{self, FEATURES, Feature};
+use crate::app::features::{self, FEATURES, FeatureFlag, StoredFlag};
 use crate::error::{AppError, AppResult};
 use crate::projects::paths::write_atomic;
 use crate::protocol::{Origin, new_id, now_ms};
@@ -43,12 +43,9 @@ pub struct Settings {
     /// shows What's new on the next launch.
     #[serde(default)]
     pub last_seen_version: Option<String>,
-    /// The feature flags whose ID was entered, which are on in Mini-Me.
+    /// The feature flags added or switched, each with its switch.
     #[serde(default)]
-    pub unlocked_features: Vec<String>,
-    /// The feature flags turned off, which stay off in Mini-Me Canary until their ID is entered.
-    #[serde(default)]
-    pub locked_features: Vec<String>,
+    pub feature_flags: Vec<StoredFlag>,
     #[serde(default)]
     pub code_approval: CodeApproval,
     #[serde(default = "sharing_by_default")]
@@ -215,8 +212,7 @@ impl Settings {
             developer_mode: None,
             quarto_path: None,
             last_seen_version: Some(version.to_string()),
-            unlocked_features: Vec::new(),
-            locked_features: Vec::new(),
+            feature_flags: Vec::new(),
             code_approval: CodeApproval::Ask,
             share_usage_data: true,
             sharing_since: None,
@@ -249,23 +245,31 @@ impl Settings {
         self.developer_mode.unwrap_or(is_canary)
     }
 
-    pub fn active_features(&self, is_canary: bool) -> Vec<&'static Feature> {
-        features::active(FEATURES, &self.unlocked_features, &self.locked_features, is_canary)
+    pub fn feature_flags(&self, is_canary: bool) -> Vec<FeatureFlag> {
+        features::listed(FEATURES, &self.feature_flags, is_canary)
     }
 
-    /// Records the flag `id` as on, as entering its ID does.
-    pub fn unlock_feature(&mut self, id: &str) {
-        self.locked_features.retain(|locked| locked != id);
-        if !self.unlocked_features.iter().any(|unlocked| unlocked == id) {
-            self.unlocked_features.push(id.to_string());
+    pub fn active_features(&self, is_canary: bool) -> Vec<String> {
+        let listed = self.feature_flags(is_canary).into_iter();
+        listed.filter(|flag| flag.on).map(|flag| flag.id).collect()
+    }
+
+    /// Lists the flag `id` switched on, as entering its ID does.
+    pub fn add_feature(&mut self, id: &str) {
+        self.switch_feature(id, true);
+    }
+
+    /// Switches the flag `id`; in Mini-Me only a listed flag.
+    pub fn set_feature(&mut self, id: &str, on: bool, is_canary: bool) {
+        if is_canary || self.feature_flags.iter().any(|flag| flag.id == id) {
+            self.switch_feature(id, on);
         }
     }
 
-    /// Records the flag `id` as off, so only its ID turns it on again.
-    pub fn lock_feature(&mut self, id: &str) {
-        self.unlocked_features.retain(|unlocked| unlocked != id);
-        if !self.locked_features.iter().any(|locked| locked == id) {
-            self.locked_features.push(id.to_string());
+    fn switch_feature(&mut self, id: &str, on: bool) {
+        match self.feature_flags.iter_mut().find(|flag| flag.id == id) {
+            Some(flag) => flag.on = on,
+            None => self.feature_flags.push(StoredFlag { id: id.to_string(), on }),
         }
     }
 
@@ -348,7 +352,7 @@ mod tests {
         assert!(!settings.developer_mode(false));
         assert!(settings.developer_mode(true));
         assert_eq!(settings.ai.model(), None);
-        assert!(settings.unlocked_features.is_empty() && settings.locked_features.is_empty());
+        assert!(settings.feature_flags.is_empty());
 
         let without_custom = r#"{ "installation_id": "0199d0a0-0000-7000-8000-0000000000e1",
                                   "user_id": "0199d0a0-0000-7000-8000-0000000000e2",

@@ -5,6 +5,8 @@ import { Empty, EmptyDescription } from "@/components/ui/empty";
 import { Button } from "@/components/ui/button";
 
 import { Input } from "@/components/ui/input";
+import { FieldError } from "@/components/ui/field";
+import { Switch } from "@/components/ui/switch";
 
 import { useState, type FormEvent } from "react";
 
@@ -18,7 +20,7 @@ import { refreshMiniMes } from "../../hooks/useMiniMes";
 
 import { ConfirmButton } from "../shell/Confirm";
 
-import { AccountCard, SettingRow, StatusLabel, SwitchRow } from "./SettingRows";
+import { AccountCard, SettingRow, SwitchRow } from "./SettingRows";
 
 /** The options for developing and testing Mini-Me. Listed only while Developer mode is on. */
 export function DeveloperPage({
@@ -70,16 +72,16 @@ function reloadFlagGatedLists() {
   refreshMiniMes();
 }
 
-/** Turns feature flags on by ID, and lists the ones that are on, each with Turn off. */
+/** Lists feature flags by ID where the app asks for one, and switches each listed flag. */
 function FeatureFlagsSection() {
-  const flags = useFeatureFlags();
+  const { flags, entering_ids } = useFeatureFlags();
   const [id, setId] = useState("");
   const [error, setError] = useState<string | null>(null);
 
-  async function enable(event: FormEvent) {
+  async function add(event: FormEvent) {
     event.preventDefault();
     try {
-      await api.unlockFeatureFlag(id);
+      await api.addFeatureFlag(id);
       setId("");
       reloadFlagGatedLists();
     } catch (e) {
@@ -87,9 +89,9 @@ function FeatureFlagsSection() {
     }
   }
 
-  async function turnOff(id: string) {
+  async function set(id: string, on: boolean) {
     try {
-      await api.lockFeatureFlag(id);
+      await api.setFeatureFlag(id, on);
       reloadFlagGatedLists();
     } catch (e) {
       setError(errorMessage(e));
@@ -101,37 +103,40 @@ function FeatureFlagsSection() {
       title="Feature flags"
       description="Experimental features this version carries switched off."
     >
-      <form onSubmit={enable}>
-        <SettingRow
-          label="ID"
-          htmlFor="feature-id"
-          description="Enter a feature's ID to turn it on."
-          error={error}
-        >
-          <Input
-            id="feature-id"
-            className="w-56"
-            value={id}
-            onChange={(e) => {
-              setId(e.target.value);
-              setError(null);
-            }}
-            placeholder="Feature ID"
-            autoComplete="off"
-            spellCheck={false}
-          />
-          <Button type="submit" disabled={id.trim() === ""}>
-            Enable
-          </Button>
-        </SettingRow>
-      </form>
+      {entering_ids && (
+        <form onSubmit={add}>
+          <SettingRow
+            label="ID"
+            htmlFor="feature-id"
+            description="Enter a feature's ID to add it, switched on."
+            error={error}
+          >
+            <Input
+              id="feature-id"
+              className="w-56"
+              value={id}
+              onChange={(e) => {
+                setId(e.target.value);
+                setError(null);
+              }}
+              placeholder="Feature ID"
+              autoComplete="off"
+              spellCheck={false}
+            />
+            <Button type="submit" disabled={id.trim() === ""}>
+              Add
+            </Button>
+          </SettingRow>
+        </form>
+      )}
       {flags.length === 0 ? (
         <Empty>
-          <EmptyDescription>No feature flags are on.</EmptyDescription>
+          <EmptyDescription>
+            {entering_ids ? "No feature flags are added." : "This version carries no feature flags."}
+          </EmptyDescription>
         </Empty>
       ) : (
-        <>
-          <h4 className="mt-5 mb-2 text-meta font-medium text-muted-foreground">Active</h4>
+        <div className={entering_ids ? "mt-5" : undefined}>
           <AccountCard render={<ul />}>
             {flags.map((flag) => (
               <li key={flag.id} className="border-b border-border last:border-b-0">
@@ -139,19 +144,19 @@ function FeatureFlagsSection() {
                   name={flag.name}
                   meta={flag.description}
                   trailing={
-                    <>
-                      <StatusLabel on>On</StatusLabel>
-                      <Button variant="secondary" onClick={() => void turnOff(flag.id)}>
-                        Turn off
-                      </Button>
-                    </>
+                    <Switch
+                      aria-label={flag.name}
+                      checked={flag.on}
+                      onCheckedChange={(on) => void set(flag.id, on)}
+                    />
                   }
                 />
               </li>
             ))}
           </AccountCard>
-        </>
+        </div>
       )}
+      {!entering_ids && error && <FieldError className="mt-2">{error}</FieldError>}
     </SheetSection>
   );
 }
