@@ -556,11 +556,17 @@ export interface UsageSharing {
   trouble: Trouble | null;
 }
 
-/** A feature flag that is on: an experimental feature turned on by its key. */
+/** A listed feature flag: an experimental feature with its switch. */
 export interface FeatureFlag {
   id: string;
   name: string;
   description: string;
+  on: boolean;
+}
+
+export interface FeatureFlags {
+  flags: FeatureFlag[];
+  entering_ids: boolean;
 }
 
 /** The app-wide profile in `user-profile.json`. */

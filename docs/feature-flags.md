@@ -1,8 +1,9 @@
 # Feature flags
 
-A feature flag ships an experimental feature in the normal release, switched off. A tester turns
-it on by entering the feature's ID in Settings → Developer → Feature flags, so they can
-try it without a separate build. In Mini-Me Canary every flag starts on.
+A feature flag ships an experimental feature in the normal release, switched off. A tester adds
+it by entering the feature's ID in Settings → Developer → Feature flags, so they can try it
+without a separate build. An added flag starts switched on and stays listed when it is switched
+off. Mini-Me Canary (and `npm run tauri:dev`) lists every flag, switched off, with no ID field.
 
 IDs are plain text in the code, which is open source. A flag hides unfinished work; it is not
 access control.
@@ -36,9 +37,10 @@ a hidden Trait is hidden with it.
 In the UI:
 
 ```tsx
-import { useFeatureFlag } from "../../hooks/useFeatureFlags";
+import { useFeatureFlags } from "../../hooks/useFeatureFlags";
 
-const darkTheme = useFeatureFlag("dark-theme");
+const { flags } = useFeatureFlags();
+const darkTheme = flags.some((flag) => flag.id === "dark-theme" && flag.on);
 ```
 
 In a Trait's adapter, during a call:

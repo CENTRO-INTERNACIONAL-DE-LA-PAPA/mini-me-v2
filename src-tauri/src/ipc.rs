@@ -174,7 +174,7 @@ impl AppState {
             hand_offs,
             Box::new(OnDevice::new(&launch, runner, home, data_root.clone())),
         ));
-        runs.set_active_features(active_feature_ids(&settings, is_canary));
+        runs.set_active_features(settings.active_features(is_canary));
         runs.set_code_approval(settings.code_approval);
         let routing = Routing::new(
             Arc::clone(&library),
@@ -427,7 +427,7 @@ impl AppState {
     /// Saves the flags, then tells running Traits which are on.
     fn change_features(&self, change: impl FnOnce(&mut Settings)) -> AppResult<()> {
         let settings = self.updated_settings(change)?;
-        self.runs.set_active_features(active_feature_ids(&settings, self.is_canary));
+        self.runs.set_active_features(settings.active_features(self.is_canary));
         Ok(())
     }
 
@@ -785,34 +785,36 @@ pub async fn set_share_usage_data(
     Ok(state.sharing(&settings))
 }
 
-fn active_feature_ids(settings: &Settings, is_canary: bool) -> Vec<String> {
-    let active = settings.active_features(is_canary);
-    active.iter().map(|feature| feature.id.to_string()).collect()
+fn active_flags(settings: &Settings, is_canary: bool) -> HashSet<String> {
+    settings.active_features(is_canary).into_iter().collect()
 }
 
-fn active_flags(settings: &Settings, is_canary: bool) -> HashSet<String> {
-    active_feature_ids(settings, is_canary).into_iter().collect()
+#[derive(serde::Serialize)]
+pub struct FeatureFlags {
+    flags: Vec<FeatureFlag>,
+    entering_ids: bool,
 }
 
 #[tauri::command(rename_all = "snake_case")]
-pub async fn list_feature_flags(state: State<'_, AppState>) -> AppResult<Vec<FeatureFlag>> {
-    let active = state.settings().active_features(state.is_canary);
-    Ok(active.into_iter().map(FeatureFlag::from).collect())
+pub async fn list_feature_flags(state: State<'_, AppState>) -> AppResult<FeatureFlags> {
+    Ok(FeatureFlags {
+        flags: state.settings().feature_flags(state.is_canary),
+        entering_ids: !state.is_canary,
+    })
 }
 
 /// Fails with `wrong_id` when `id` is no flag's.
 #[tauri::command(rename_all = "snake_case")]
-pub async fn unlock_feature_flag(state: State<'_, AppState>, id: String) -> AppResult<FeatureFlag> {
+pub async fn add_feature_flag(state: State<'_, AppState>, id: String) -> AppResult<()> {
     let feature = features::matching(FEATURES, &id)
         .ok_or_else(|| AppError::new("wrong_id", "This ID doesn't match any feature flag."))?;
-    state.change_features(|settings| settings.unlock_feature(feature.id))?;
-    Ok(FeatureFlag::from(feature))
+    state.change_features(|settings| settings.add_feature(feature.id))
 }
 
-/// Only its key turns it on again.
 #[tauri::command(rename_all = "snake_case")]
-pub async fn lock_feature_flag(state: State<'_, AppState>, id: String) -> AppResult<()> {
-    state.change_features(|settings| settings.lock_feature(&id))
+pub async fn set_feature_flag(state: State<'_, AppState>, id: String, on: bool) -> AppResult<()> {
+    let is_canary = state.is_canary;
+    state.change_features(|settings| settings.set_feature(&id, on, is_canary))
 }
 
 #[tauri::command(rename_all = "snake_case")]

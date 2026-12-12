@@ -22,7 +22,7 @@ import type {
   DraftEvent,
   LibraryView,
   FileEntry,
-  FeatureFlag,
+  FeatureFlags,
   CodeApproval,
   HomeSettings,
   Message,
@@ -304,12 +304,10 @@ export const api = {
   setDeveloperMode: (on: boolean) => invoke<void>("set_developer_mode", { on }),
   getUsageSharing: () => invoke<UsageSharing>("get_usage_sharing"),
   setShareUsageData: (on: boolean) => invoke<UsageSharing>("set_share_usage_data", { on }),
-  /** The feature flags that are on. */
-  listFeatureFlags: () => invoke<FeatureFlag[]>("list_feature_flags"),
-  /** Turns on the flag `id` names; fails with the code `wrong_id` when it is none. */
-  unlockFeatureFlag: (id: string) => invoke<FeatureFlag>("unlock_feature_flag", { id }),
-  /** Turns the flag off; only its key turns it on again. */
-  lockFeatureFlag: (id: string) => invoke<void>("lock_feature_flag", { id }),
+  listFeatureFlags: () => invoke<FeatureFlags>("list_feature_flags"),
+  /** Lists the flag `id` names, switched on; fails with the code `wrong_id` when it is none. */
+  addFeatureFlag: (id: string) => invoke<void>("add_feature_flag", { id }),
+  setFeatureFlag: (id: string, on: boolean) => invoke<void>("set_feature_flag", { id, on }),
   getHomeSettings: () => invoke<HomeSettings>("get_home_settings"),
   setShowHomeMiniMes: (show: boolean) => invoke<void>("set_show_home_mini_mes", { show }),
   getCodeApproval: () => invoke<CodeApproval>("get_code_approval"),

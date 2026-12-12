@@ -13,59 +13,76 @@ the ID `experimental-traits`.
 
 #### Scenario: Flag with its ID
 - **WHEN** a developer adds a flag with the ID "dark-theme"
-- **THEN** entering "dark-theme" in the Feature flags section turns "dark-theme" on
+- **THEN** entering "dark-theme" in the Feature flags section of Mini-Me adds "dark-theme" to the
+  list, switched on
 
 #### Scenario: No flags
 - **WHEN** a release carries no feature flags
-- **THEN** the Feature flags section shows the ID field and says no feature flags are active
+- **THEN** the Feature flags section of Mini-Me shows the ID field and says no feature flags are
+  added, and the section of Mini-Me Canary says the release carries no feature flags
 
 #### Scenario: The release's flag
 - **WHEN** the tester opens the Feature flags section
-- **THEN** it lists "Experimental Traits" with its description, and entering its ID turns
-  the flag on
+- **THEN** Mini-Me Canary lists "Experimental Traits" with its description, and in Mini-Me
+  entering its ID lists it
 
 ### Requirement: Turning a flag on with its ID
-Entering an ID SHALL turn on the one flag whose ID it is, ignoring spaces before and
-after it. An ID that matches no flag SHALL turn nothing on and SHALL say the ID is not
-valid. Entering the ID of a flag that is already on SHALL change nothing.
+In Mini-Me, entering an ID SHALL add the one flag whose ID it is to the list and switch it on,
+ignoring spaces before and after it. Entering the ID of a listed flag SHALL switch it on. An ID
+that matches no flag SHALL add nothing and SHALL say the ID is not valid. Mini-Me Canary SHALL
+NOT show the ID field.
 
 #### Scenario: Right ID
-- **WHEN** the tester enters the ID of the flag "Dark theme"
-- **THEN** "Dark theme" is on and listed among the active flags, and no other flag changes
+- **WHEN** the tester enters the ID of the flag "Dark theme" in Mini-Me
+- **THEN** "Dark theme" is listed and on, and no other flag changes
+
+#### Scenario: ID of a listed flag that is off
+- **WHEN** "Dark theme" is listed and off, and the tester enters its ID
+- **THEN** "Dark theme" is on and listed once
 
 #### Scenario: Wrong ID
 - **WHEN** the tester enters an ID that matches no flag
-- **THEN** no flag turns on and the section says "This ID doesn't match any feature flag."
+- **THEN** no flag is added or changed and the section says "This ID doesn't match any feature
+  flag."
+
+#### Scenario: Mini-Me Canary
+- **WHEN** the tester opens the Feature flags section in Mini-Me Canary
+- **THEN** it has no ID field
 
 ### Requirement: Turning a flag off
-Each active flag SHALL be listed with its name and description and a way to turn it off. Turning a
-flag off SHALL remove it from the list, and turning it on again SHALL need its ID.
+Each listed flag SHALL be shown with its name, its description and a switch that turns it on and
+off. Switching a flag off SHALL keep it listed, and switching it on again SHALL NOT need its ID.
 
 #### Scenario: Turned off
-- **WHEN** the tester turns off an active flag
-- **THEN** the flag is off, it leaves the list, and only entering its ID turns it on again
+- **WHEN** the tester switches off a listed flag, then switches it on
+- **THEN** the flag is off and still listed after the first switch, and on after the second,
+  without its ID being entered
 
 ### Requirement: Flags persist
-Which flags are on SHALL be stored in the app's own settings and SHALL stay the same after a
-restart and after an update. A flag stays on while Developer mode is off. A stored flag that a
-later version no longer carries SHALL be ignored.
+Which flags are listed, and whether each is on, SHALL be stored in the app's own settings and
+SHALL stay the same after a restart and after an update. A flag keeps its switch while Developer
+mode is off. A stored flag that a later version no longer carries SHALL be ignored.
 
 #### Scenario: Restart
-- **WHEN** the tester turns a flag on and restarts the app
-- **THEN** the flag is still on
+- **WHEN** the tester adds a flag, switches another listed flag off, and restarts the app
+- **THEN** both are still listed, the first on and the second off
 
 #### Scenario: Developer mode turned off
 - **WHEN** a flag is on and the tester turns Developer mode off
 - **THEN** the flag stays on, and the Feature flags section is hidden with the Developer page
 
 ### Requirement: Defaults in Mini-Me and Mini-Me Canary
-In Mini-Me every flag SHALL be off until its ID is entered. In Mini-Me Canary every flag SHALL be
-on until it is turned off, and a flag turned off there SHALL need its ID to turn on again. A flag
-added in a later version SHALL start on in Mini-Me Canary.
+In Mini-Me no flag SHALL be listed until its ID is entered. In Mini-Me Canary every flag the
+release carries SHALL be listed and SHALL start off, including a flag added in a later version.
+Flags stored by earlier versions of the app SHALL NOT be carried over.
 
 #### Scenario: First launch
 - **WHEN** Mini-Me and Mini-Me Canary are opened for the first time
-- **THEN** no flag is on in Mini-Me and every flag is on in Mini-Me Canary
+- **THEN** no flag is listed in Mini-Me, and every flag is listed and off in Mini-Me Canary
+
+#### Scenario: Flag added in a later version
+- **WHEN** Mini-Me Canary updates to a version that carries a new flag
+- **THEN** the new flag is listed and off
 
 ### Requirement: Asking whether a flag is on
 The core SHALL be the only owner of which flags are on. The UI SHALL ask the core, and the
