@@ -1,15 +1,15 @@
 schema: spec-driven
 
 context: |
-  Mini-Me is a local-first desktop research tool for scientists at the International
-  Potato Center (CIP). It runs on Windows, macOS and Linux. All artifacts are written in English.
+  Mini-Me is a local-first desktop app, made at the International Potato Center (CIP), for
+  building Mini-Mes: small versions of the user that work the way they do, in any field. It runs on Windows, macOS and Linux. All artifacts are written in English.
 
   Glossary (use these terms exactly; do not use "agent" for user-facing concepts):
   - Project: the top-level unit. Owns Conversations, Assets and a Project Overview.
   - Project Overview: a read-only view of the project's progress, built from what its
     Conversations produced (files, Interactive Components, experiments, discussion summaries).
   - Conversation: a chat inside a Project where the user invokes Mini-Mes.
-  - Mini-Me: a user-buildable "little scientist", defined by its Traits and its Workflow.
+  - Mini-Me: a user-buildable mini version of the user, defined by its Traits and its Workflow.
     Built in a visual editor; some are predefined. Mini-Mes are the only thing a user can
     invoke (@-mention) or that the router can pick. A single-Trait job is a Mini-Me whose
     Workflow has one Step. A Mini-Me may occasionally add a reaction to the user's message
