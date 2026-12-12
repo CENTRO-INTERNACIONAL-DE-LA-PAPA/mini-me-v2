@@ -131,7 +131,7 @@ Mini-Me SHALL ship with twenty Mini-Mes:
   *Summarize*.
 - **Assistant:** "Answers general questions and requests that no other Mini-Me specializes
   in, and can save files and show tables"; one Step running *Assist*, whose instructions
-  make it a general research assistant that uses its tools when the request needs them,
+  make it a general assistant that uses its tools when the request needs them,
   reads referenced files when relevant and says when it does not know. Assistant also
   answers whenever routing has no confident choice.
 - **Researcher:** "Finds research papers on a topic with Ai2's Paper Finder"; one Step

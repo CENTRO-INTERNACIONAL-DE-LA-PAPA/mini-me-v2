@@ -46,10 +46,9 @@ export function AboutPage({
       <PageTitle className="mb-7" title="About" description="What Mini-Me is, who makes it, and which version is running." />
       <div className="grid gap-3 text-body text-foreground">
         <p>
-          Mini-Me is a local-first research tool for scientists at the International Potato
-          Center. Instead of asking you to adopt a new way of working, it lets you build
-          Mini-Mes: small versions of yourself that carry out research the way you already
-          would, from ideas and hypothesis validation to experiments and results.
+          Mini-Me is a local-first desktop app for building Mini-Mes: small versions of yourself
+          that work the way you do. Instead of asking you to adopt a new way of working, it lets
+          you build Mini-Mes around yours, from your first ideas to your finished results.
         </p>
       </div>
       <div className="mt-6">

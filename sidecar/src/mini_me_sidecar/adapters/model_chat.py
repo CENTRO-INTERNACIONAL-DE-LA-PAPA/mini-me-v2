@@ -31,13 +31,11 @@ from mini_me_sidecar.workflow.model import earlier_outputs_text
 
 MAX_MATERIAL_CHARS = 400_000
 
-# Who the model works for, as some Traits' instructions name only their task. It is no way past
-# a provider's safety filter: some models still decline plant-pathogen requests with it.
-RESEARCH_CONTEXT = (
-    "You work for scientists at the International Potato Center (CIP), a CGIAR research "
-    "centre. Their work is agricultural research on potato, sweetpotato and other root and "
-    "tuber crops: breeding, agronomy, soil and climate, food security, and plant health, "
-    "including plant diseases, their pathogens and pests and how to control them."
+# Who the model works for, as some Traits' instructions name only their task.
+USER_CONTEXT = (
+    "You work for the person using Mini-Me, who built this Mini-Me to work the way they do. "
+    "Their work can be in any field: when a request belongs to a specialised one, such as "
+    "agriculture or plant health, answer with that field's expertise."
 )
 
 # Without it, models tend to open with a title restating the request.
@@ -592,7 +590,7 @@ def _to_answer(ctx: CallContext) -> str:
 
 def _system_prompt(mini_me_name: str | None, in_workflow: bool, instructions: str | None) -> str:
     """Who the model is and works for, how to reply, then the Trait's instructions."""
-    preamble = f"{RESEARCH_CONTEXT} {REPLY_RULE}"
+    preamble = f"{USER_CONTEXT} {REPLY_RULE}"
     if mini_me_name:
         preamble = f"You are {mini_me_name}, a Mini-Me. {preamble}"
         if in_workflow:
