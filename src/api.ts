@@ -299,6 +299,8 @@ export const api = {
   getThirdParty: () => invoke<ThirdParty | null>("get_third_party"),
   /** Whether to open What's new now; true once after the app updated, never in Mini-Me Canary. */
   takeWhatsNew: () => invoke<boolean>("take_whats_new"),
+  getOnboardingDue: () => invoke<boolean>("get_onboarding_due"),
+  finishOnboarding: () => invoke<void>("finish_onboarding"),
   /** Whether developer options are shown: on in Mini-Me Canary and off in Mini-Me until set. */
   getDeveloperMode: () => invoke<boolean>("get_developer_mode"),
   setDeveloperMode: (on: boolean) => invoke<void>("set_developer_mode", { on }),

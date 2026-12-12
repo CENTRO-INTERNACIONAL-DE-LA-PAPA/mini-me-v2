@@ -36,13 +36,12 @@ import {
 } from "lucide-react";
 import { useEffect, useState } from "react";
 import type { ConversationSummary, ProjectSummary, Uuid } from "../../protocol/types";
-import { MiniMeAvatar } from "../minime/MiniMeAvatar";
+import { AvatarStack } from "../minime/AvatarStack";
 import { ConversationStatusMark } from "./ConversationStatusMark";
 import { RoutingWarningLine } from "./RoutingWarningLine";
 import { SidecarStatusLine, sidecarReady, useSidecarStatus } from "./SidecarStatusLine";
 import { ConversationMenu, DOTS_HOVER } from "./ItemMenu";
 import { UpdateStatusLine } from "./UpdateStatusLine";
-import { useMiniMes } from "../../hooks/useMiniMes";
 import type { View } from "./view";
 import { Wordmark } from "./Wordmark";
 
@@ -125,7 +124,7 @@ export function AppSidebar({
                 isActive={["library", "mini-me", "trait"].includes(view.kind)}
                 onClick={() => onNavigate({ kind: "library" })}
               >
-                <AvatarStack limit={collapsed ? 1 : STACKED.length} />
+                <AvatarStack size={22} overlap="-ml-1.5" limit={collapsed ? 1 : undefined} />
                 <span>Mini-Mes</span>
               </SidebarMenuButton>
             </SidebarMenuItem>
@@ -280,24 +279,6 @@ const HIDE_ON_ROW_HOVER =
 /** Keeps a row's hover while the pointer is on its "…" button or its menu is open. */
 const ROW_HOVER =
   "group-hover/menu-item:bg-sidebar-accent group-has-aria-expanded/menu-item:bg-sidebar-accent";
-
-/** Mini-Mes the Library entry shows, one per group, overlapping by about a third. */
-const STACKED = ["Researcher", "Curator", "Planner"];
-
-function AvatarStack({ limit }: { limit: number }) {
-  const miniMes = useMiniMes();
-  const shown = STACKED.slice(0, limit).map((name) => miniMes.find((m) => m.name === name)).filter(
-    (m) => m !== undefined,
-  );
-  return (
-    // Buttons size every svg as an icon; avatar bodies are svgs that fill their box.
-    <span className="flex shrink-0 [&_svg]:size-full!">
-      {shown.map((m, i) => (
-        <MiniMeAvatar key={m.id} miniMe={m} size={22} className={i > 0 ? "-ml-1.5" : undefined} />
-      ))}
-    </span>
-  );
-}
 
 /** The heading of the Project's group in the navigation: its name, or a dashed card when none is
  * open. Its menu switches to another Project. */

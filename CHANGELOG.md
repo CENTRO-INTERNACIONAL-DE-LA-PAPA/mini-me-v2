@@ -2,6 +2,7 @@
 
 ## New
 
+- The first time you open Mini-Me, it asks your name and shows whether usage data is shared with CIP, so you can choose before you start. You can change both later in Settings.
 - Coder, a new Mini-Me, writes and runs Python on your files to answer a request. It shows you the code first and runs it only when you choose Run; in Settings → General you can let code run without asking. Its results show as tables and figures drawn with matplotlib, and the code it ran is folded under "Show code", after the results. Ask it to change a figure it drew, and it reuses that figure's code and data.
 - Mini-Me can share your conversations with CIP, with how their replies performed (time, tokens, errors), to help improve it. Settings → About has a "Share usage data with CIP" switch, on to start. Only conversations you start while it is on are sent; turning it off stops sending anything new. Everything stays saved on your computer either way.
 - The Developer page has one "Show debug" switch in place of five. It shows what Jev and each AI model did under every message; those records are now kept for every message, so turning it on also shows earlier ones.
