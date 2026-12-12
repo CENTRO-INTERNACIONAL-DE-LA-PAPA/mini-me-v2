@@ -25,6 +25,7 @@
 
 ## Fixed
 
+- On some Linux computers Mini-Me closed right after opening, with "Could not create GBM EGL display". It now opens.
 - Back from a Trait you opened in a Mini-Me returns to that Mini-Me, even after duplicating the Trait, and keeps the Mini-Me's unsaved changes.
 - Copying a message and pasting it into the composer keeps its @ and # references as pills instead of plain text.
 - When other Mini-Mes have replied since a Mini-Me last answered, it now answers your newest message instead of picking up an earlier request.
