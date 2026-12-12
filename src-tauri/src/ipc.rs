@@ -729,6 +729,16 @@ pub async fn take_whats_new(state: State<'_, AppState>) -> AppResult<bool> {
 }
 
 #[tauri::command(rename_all = "snake_case")]
+pub async fn get_onboarding_due(state: State<'_, AppState>) -> AppResult<bool> {
+    Ok(!state.settings().onboarding_done)
+}
+
+#[tauri::command(rename_all = "snake_case")]
+pub async fn finish_onboarding(state: State<'_, AppState>) -> AppResult<()> {
+    state.update_settings(|settings| settings.onboarding_done = true)
+}
+
+#[tauri::command(rename_all = "snake_case")]
 pub async fn get_developer_mode(state: State<'_, AppState>) -> AppResult<bool> {
     Ok(state.developer_mode())
 }

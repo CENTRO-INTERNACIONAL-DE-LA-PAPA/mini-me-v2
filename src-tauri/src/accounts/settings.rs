@@ -43,6 +43,8 @@ pub struct Settings {
     /// shows What's new on the next launch.
     #[serde(default)]
     pub last_seen_version: Option<String>,
+    #[serde(default)]
+    pub onboarding_done: bool,
     /// The feature flags added or switched, each with its switch.
     #[serde(default)]
     pub feature_flags: Vec<StoredFlag>,
@@ -212,6 +214,7 @@ impl Settings {
             developer_mode: None,
             quarto_path: None,
             last_seen_version: Some(version.to_string()),
+            onboarding_done: false,
             feature_flags: Vec::new(),
             code_approval: CodeApproval::Ask,
             share_usage_data: true,

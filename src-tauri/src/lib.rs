@@ -132,6 +132,8 @@ pub fn run() {
             ipc::set_show_debug,
             ipc::get_developer_mode,
             ipc::take_whats_new,
+            ipc::get_onboarding_due,
+            ipc::finish_onboarding,
             ipc::set_developer_mode,
             ipc::get_usage_sharing,
             ipc::set_share_usage_data,
