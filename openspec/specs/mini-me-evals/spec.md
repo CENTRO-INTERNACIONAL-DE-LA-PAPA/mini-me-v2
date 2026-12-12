@@ -37,7 +37,7 @@ stand-in for the Rust core answering the sidecar's requests on the link: `secret
 answered with an error, and the case recorded as failed with that request's method.
 
 #### Scenario: A data Trait reads its table
-- **WHEN** a case references `#field-trial.csv` and the *Describe Variables* Step asks for the
+- **WHEN** a case references `#field-trial.csv` and the *Profile Data* Step asks for the
   table with `asset.read`
 - **THEN** the stand-in answers with the bytes of the case's copy of `field-trial.csv`
 
@@ -89,37 +89,6 @@ folder.
 #### Scenario: Key missing
 - **WHEN** `ANTHROPIC_API_KEY` is not set
 - **THEN** the evaluation stops before the first case and says which variable to set
-
-### Requirement: Four variants answer the same cases
-An evaluation of the Exploratory Data Analysis and Diagnostic Analytics Mini-Mes SHALL run every
-case against four variants: the built-in Mini-Mes as defined in `builtin.json`; a code variant
-whose data analyses are written and run as Python; the code variant with two methodologist
-personas added; and that variant with identity, soul, user and memory texts added.
-
-#### Scenario: Same message, four answers
-- **WHEN** a case sends "@Diagnostic Analytics #field-trial.csv does yield_t_ha differ between
-  sites?"
-- **THEN** the report holds four answers to that message, one per variant, graded with the same
-  checks and rubric
-
-### Requirement: The fixed variant follows the built-in library
-The fixed variant SHALL read the two Mini-Mes and their Traits from `builtin.json` at the time of
-the run, so a change to the built-in library is what the evaluation measures.
-
-#### Scenario: Instructions edited
-- **WHEN** a developer edits *Find Drivers*' instructions in `builtin.json` and runs the
-  evaluation
-- **THEN** the fixed variant's *Find Drivers* Step uses the edited instructions
-
-### Requirement: Evaluation variants stay out of the app
-The code, persona and file variants SHALL exist only in the evaluation's own files. Running an
-evaluation SHALL NOT change `builtin.json`, the user's library, the Mini-Me Data folder or the
-app's settings.
-
-#### Scenario: Library unchanged
-- **WHEN** an evaluation finishes
-- **THEN** `builtin.json` and the user's `library.json` are unchanged, and the app lists no new
-  Mini-Me or Trait
 
 ### Requirement: Persona texts are credited
 The persona variants SHALL use agency-agents' Statistician and Data Visualization Engineer
@@ -263,3 +232,27 @@ file, a code run's inputs and saved files) SHALL point to the matching new Asset
 #### Scenario: Table opened from its component
 - **WHEN** the developer opens the file behind a table a Step showed
 - **THEN** it is the file that Step saved during the evaluation
+
+### Requirement: Variants are feature flags over the built-in Mini-Mes
+An evaluation variant SHALL be a name and a list of feature flag IDs. Every variant SHALL run the
+Exploratory Data Analysis and Diagnostic Analytics Mini-Mes and their Traits as `builtin.json`
+defines them at the time of the run, and the stand-in SHALL answer `features.active` with the
+variant's flags. The evaluation SHALL list the `code` variant, with no flags.
+
+#### Scenario: A variant's flags reach the sidecar
+- **WHEN** a variant lists `data-personas` and a Trait asks whether `data-personas` is on
+- **THEN** the stand-in answers `{ "features": ["data-personas"] }`
+
+#### Scenario: Instructions edited
+- **WHEN** a developer edits *Find Drivers*' instructions in `builtin.json` and runs the
+  evaluation
+- **THEN** every variant's *Find Drivers* Step uses the edited instructions
+
+### Requirement: Running an evaluation changes nothing in the app
+Running an evaluation SHALL NOT change `builtin.json`, the user's library, the Mini-Me Data
+folder or the app's settings, including which feature flags are on.
+
+#### Scenario: Library unchanged
+- **WHEN** an evaluation finishes
+- **THEN** `builtin.json` and the user's `library.json` are unchanged, and the app lists no new
+  Mini-Me or Trait

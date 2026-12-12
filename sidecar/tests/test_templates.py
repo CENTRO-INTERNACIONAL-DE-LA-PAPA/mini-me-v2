@@ -123,8 +123,6 @@ def test_every_template_loads_fills_and_draws():
             assert {o["name"] for o in mark.get("options", [])} <= OPTIONS, template.name
         for slot in colour_slots(template) - {"correlated_columns"}:
             assert "number" in template.slots[slot].types, (template.name, slot)
-        if template.internal:
-            continue
         for fields in fillings(template):
             label = (template.name, fields)
             choice = choose(template=template.name, **fields)

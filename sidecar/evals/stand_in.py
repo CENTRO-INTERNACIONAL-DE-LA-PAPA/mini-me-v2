@@ -169,7 +169,7 @@ class StandIn:
     `folder`, and keeps what the run writes there too, so nothing outside `folder` is read or
     written."""
 
-    def __init__(self, folder: Path, files: list[Path]) -> None:
+    def __init__(self, folder: Path, files: list[Path], flags: list[str]) -> None:
         self.folder = folder
         self.assets: dict[str, Asset] = {}
         self.components: list[Component] = []
@@ -178,7 +178,7 @@ class StandIn:
         # starts again with `resume`), what the sidecar sent and the stand-in's responses.
         self.exchange: list[Frame] = []
         self._methods: dict[str, Callable[[Frame], Frame]] = {
-            "features.active": lambda params: {"features": []},
+            "features.active": lambda params: {"features": flags},
             "conversation.history": lambda params: {"messages": [], "truncated": False},
             "conversation.results": self._results,
             "asset.read": self._read_asset,

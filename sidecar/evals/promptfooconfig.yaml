@@ -3,21 +3,9 @@ description: Data Mini-Me variants
 
 providers:
   - id: file://provider.py
-    label: fixed
-    config:
-      variant: fixed
-  - id: file://provider.py
     label: code
     config:
-      variant: code
-  - id: file://provider.py
-    label: persona
-    config:
-      variant: persona
-  - id: file://provider.py
-    label: files
-    config:
-      variant: files
+      flags: []
 
 extensions:
   - file://provider.py:extension_hook

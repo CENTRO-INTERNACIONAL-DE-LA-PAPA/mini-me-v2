@@ -8,8 +8,8 @@ so chosen testers try them in the same build everyone else has.
 
 ### Requirement: Feature flag list
 The app SHALL carry a fixed list of feature flags, each with an ID, a name and a one-line
-description. A release MAY carry no flags. This release SHALL carry the flag with
-the ID `experimental-traits`.
+description. A release MAY carry no flags. This release SHALL carry the flags with
+the IDs `data-personas` and `harness-files`, which reserve those IDs and change nothing yet.
 
 #### Scenario: Flag with its ID
 - **WHEN** a developer adds a flag with the ID "dark-theme"
@@ -23,8 +23,8 @@ the ID `experimental-traits`.
 
 #### Scenario: The release's flag
 - **WHEN** the tester opens the Feature flags section
-- **THEN** Mini-Me Canary lists "Experimental Traits" with its description, and in Mini-Me
-  entering its ID lists it
+- **THEN** Mini-Me Canary lists "Data personas" and "Harness files" with their descriptions,
+  and in Mini-Me entering either ID lists that flag
 
 ### Requirement: Turning a flag on with its ID
 In Mini-Me, entering an ID SHALL add the one flag whose ID it is to the list and switch it on,
@@ -106,13 +106,12 @@ entry, at once and without a restart. A built-in definition whose `feature_flag`
 the release does not carry SHALL be reported as a library problem, naming the entry.
 
 #### Scenario: Flag off
-- **WHEN** a built-in Mini-Me definition names the flag "experimental-traits" and the flag is
-  off
+- **WHEN** a built-in Mini-Me definition names the flag "dark-theme" and the flag is off
 - **THEN** the Mini-Me is not in the `@` list, not in the Library view, and not offered to
   routing
 
 #### Scenario: Flag on
-- **WHEN** the tester enters "experimental-traits" and the flag turns on
+- **WHEN** the tester switches "dark-theme" on
 - **THEN** the entry is in the `@` list, the Library view and routing, without a restart
 
 #### Scenario: Unknown flag ID
