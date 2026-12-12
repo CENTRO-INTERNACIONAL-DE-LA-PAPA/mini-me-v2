@@ -85,25 +85,15 @@ every pull request into `dev` or `main`.
 
 ## Evaluating the data Mini-Mes
 
-[`sidecar/evals/`](../sidecar/evals) compares four variants of Exploratory Data Analysis and
-Diagnostic Analytics (fixed, code, persona and harness files) on the cases in
-[`sidecar/evals/cases/`](../sidecar/evals/cases), with [promptfoo](https://www.promptfoo.dev)
-pinned to 0.127.0. It calls real Anthropic models, so it is run by hand, never in CI or with the
-tests. Runs use Claude Sonnet 5.5 and the grader uses Claude Opus 5.5.
+[`sidecar/evals/`](../sidecar/evals) runs Exploratory Data Analysis and Diagnostic Analytics, as
+`builtin.json` defines them, on the cases in [`sidecar/evals/cases/`](../sidecar/evals/cases),
+with [promptfoo](https://www.promptfoo.dev) pinned to 0.127.0. It calls real Anthropic models, so
+it is run by hand, never in CI or with the tests. Runs use Claude Sonnet 5.5 and the grader uses
+Claude Opus 5.5.
 
-Each variant is the one before it plus one thing:
-
-1. **fixed:** the built-in Mini-Mes as `builtin.json` defines them; each Trait runs one fixed
-   analysis.
-2. **code:** the data Traits write and run Python for each request.
-3. **persona:** code, with the Statistician and Data Visualization Engineer personas from
-   [agency-agents](https://github.com/msitarzewski/agency-agents) (MIT) leading the Traits
-   ([`texts/`](../sidecar/evals/texts)).
-4. **files:** persona, with fixed `IDENTITY.md`, `SOUL.md`, `USER.md` and `MEMORY.md` texts
-   written for the evaluation, as AI harnesses use them
-   ([`texts/harness/`](../sidecar/evals/texts/harness)).
-
-So a variant's score against the one before it shows what its addition is worth.
+Each variant is a provider entry in `promptfooconfig.yaml` with a label and the feature flags it
+turns on (`config.flags`); the evaluation reports those flags to the sidecar as on. Only `code`,
+with no flags, is listed. To compare a flag, add an entry with that flag and run both.
 
 From the repository root, in PowerShell, after running `uv sync` in `sidecar/` once:
 
@@ -118,7 +108,7 @@ sidecar\.venv\Scripts\python.exe sidecar/evals/report.py sidecar/evals/results/<
 On Windows use `npx.cmd`, not `npx`: PowerShell's execution policy blocks `npx.ps1`. On macOS
 and Linux, use `export` for the variables, `npx`, and `sidecar/.venv/bin/python`.
 
-- **One variant:** add `--filter-providers "^code$"` (`fixed`, `code`, `persona` or `files`).
+- **One variant:** add `--filter-providers "^code$"`, with the variant's label.
 - **One Mini-Me or case:** add `--filter-pattern "Diagnostic"`, or part of a case's description.
 - **Compare with an earlier run:** pass its output as a second file to `report.py`.
 
@@ -127,9 +117,8 @@ the key is missing or the sidecar's protocol version is not the one the stand-in
 run's files, code and `result.json` are kept in `sidecar/evals/results/runs/`; the report is
 `results/<name>.html`. `results/` is ignored by git.
 
-**Cost:** about $0.01–0.05 per answer for the fixed variant, $0.10–0.40 for the code, persona and
-harness-files variants, and about $0.01 per graded answer, so roughly $5–10 for a full run of
-every case and variant.
+**Cost:** about $0.10–0.40 per answer and about $0.01 per graded answer, so roughly $1.5–5 for a
+full run of every case with one variant.
 
 Results stay on your computer. Do not use `promptfoo share` or upload results anywhere: the
 answers can contain CIP data.

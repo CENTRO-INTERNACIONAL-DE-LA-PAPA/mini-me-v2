@@ -173,20 +173,15 @@ Mini-Me SHALL ship with twenty Mini-Mes:
   validation and uses saved models to predict new rows with uncertainty intervals"; the
   Workflow described by the Predictive Analytics requirement below.
 
-Exploratory Data Analysis, Diagnostic Analytics and Predictive Analytics are gated behind the
-`experimental-traits` feature flag, and so are the ten Traits only they use: *Describe
-Variables*, *Find Correlations*, *Detect Outliers*, *Find Clusters*, *Compare Groups*, *Find
-Drivers*, *Check Confounders*, *Analyze Trends*, *Model* and *Predict*. *Plot* and *Profile
-Data* are not gated, because the stable Plotter and Profiler share them.
+No predefined Mini-Me or built-in Trait is gated behind a feature flag.
 
 Their colours follow DESIGN.md's Mini-Me colour family, and no two share a colour.
 
 #### Scenario: Mini-Mes available
 - **WHEN** the user types `@` in the composer
 - **THEN** Scribe, Assistant, Researcher, Theorist, Explorer, Skeptic, Planner, Inquirer,
-  Experimenter, Profiler, Validator, Curator, Linker, Plotter, CIP's Archivist, Investigator
-  and Coder are offered, with Exploratory Data Analysis, Diagnostic Analytics and Predictive
-  Analytics only while the `experimental-traits` flag is on
+  Experimenter, Profiler, Validator, Curator, Linker, Plotter, CIP's Archivist, Investigator,
+  Exploratory Data Analysis, Diagnostic Analytics, Coder and Predictive Analytics are offered
 
 #### Scenario: General question
 - **WHEN** the user sends "@Assistant what is late blight?"
@@ -373,43 +368,42 @@ Data Analysis, Diagnostic Analytics, Coder and Predictive Analytics.
 
 #### Scenario: Data Mini-Mes
 - **WHEN** the user types "@" alone
-- **THEN** Profiler, Validator, Curator, Linker, Plotter, CIP's Archivist and Coder are listed
-  under Data, with Exploratory Data Analysis, Diagnostic Analytics and Predictive Analytics
-  only while the `experimental-traits` flag is on
+- **THEN** Profiler, Validator, Curator, Linker, Plotter, CIP's Archivist, Exploratory Data
+  Analysis, Diagnostic Analytics, Coder and Predictive Analytics are listed under Data
 
 ### Requirement: Exploratory Data Analysis explores a table in Steps
 The Exploratory Data Analysis Mini-Me's Workflow SHALL run *Profile Data*, *Describe
 Variables*, *Find Correlations* and *Detect Outliers*, in that order, then a condition asking
 whether clustering is worthwhile for the table, whose "cluster" branch runs *Find Clusters* and
-whose "skip" branch has no Steps, then a condition asking whether the message asks for a chart
-the earlier Steps did not draw, whose "chart" branch runs *Plot* and whose "no chart" branch
-has no Steps.
+whose "skip" branch has no Steps. Every Step but *Profile Data* is an analysis code Trait, which
+draws the figures the message asks for.
 
 #### Scenario: Exploring a table
 - **WHEN** the user sends "@Exploratory Data Analysis explore #field-trial.csv" for a table of
   240 rows with five number columns
 - **THEN** the reply's progress card shows *Profile Data*, *Describe Variables*, *Find
-  Correlations* and *Detect Outliers* done, the first condition answered "cluster", *Find
-  Clusters* done, and the second condition answered "no chart"
+  Correlations* and *Detect Outliers* done, the condition answered "cluster", and *Find
+  Clusters* done
 
 #### Scenario: Too little to cluster
 - **WHEN** the table has one number column
-- **THEN** the first condition answers "skip", and *Find Clusters* does not run
+- **THEN** the condition answers "skip", and *Find Clusters* does not run
 
 #### Scenario: Extra chart asked for
 - **WHEN** the message is "explore #field-trial.csv and show mean yield by site"
-- **THEN** the second condition answers "chart", and *Plot* draws mean yield by site
+- **THEN** a code Step draws mean yield by site, and the reply shows it as an `image`
+  Interactive Component
 
 #### Scenario: Every Step reads the same table
 - **WHEN** the message references `field-trial.csv`
 - **THEN** every Step of the run reads `field-trial.csv`
 
 ### Requirement: Diagnostic Analytics asks, then picks its method
-The Diagnostic Analytics Mini-Me's Workflow SHALL run three conditions in order: "clear"
+The Diagnostic Analytics Mini-Me's Workflow SHALL run two conditions in order: "clear"
 (no Steps) or "unclear" (a written-answer approval whose questions the AI model writes); then
 "groups" (*Compare Groups*), "drivers" (*Find Drivers*, then *Check Confounders*) or "trend"
-(*Analyze Trends*); then "chart" (*Plot*) or "no chart" (no Steps), as for Exploratory Data
-Analysis.
+(*Analyze Trends*). Its Steps are analysis code Traits, which draw the figures the message asks
+for.
 
 #### Scenario: A clear groups question
 - **WHEN** the user sends "@Diagnostic Analytics #field-trial.csv does yield_t_ha differ
@@ -428,10 +422,10 @@ Analysis.
   Confounders* with `rainfall_mm` as its focus and `altitude_m` as a control
 
 ### Requirement: Predictive Analytics asks, then models or predicts
-The Predictive Analytics Mini-Me's Workflow SHALL run three conditions in order: "clear" (no
+The Predictive Analytics Mini-Me's Workflow SHALL run two conditions in order: "clear" (no
 Steps) or "unclear" (a written-answer approval whose questions the AI model writes); then
-"model" (*Model*), "predict" (*Predict*), or "both" (*Model*, then *Predict*); then "chart"
-(*Plot*) or "no chart" (no Steps), as for Exploratory Data Analysis and Diagnostic Analytics.
+"model" (*Model*), "predict" (*Predict*), or "both" (*Model*, then *Predict*). *Model* and
+*Predict* draw the figures the message asks for.
 
 #### Scenario: Clear modeling request
 - **WHEN** the user sends "@Predictive Analytics predict yield_t_ha on #field-trial.csv using
@@ -463,17 +457,16 @@ SHALL itself not be in the `@` list and not be offered to routing while the flag
 SHALL return when the flag is on.
 
 #### Scenario: The experimental Mini-Mes, flag off
-- **WHEN** the `experimental-traits` flag is off and the user types `@`
-- **THEN** the list offers no Exploratory Data Analysis, no Diagnostic Analytics and no
-  Predictive Analytics
+- **WHEN** a built-in Mini-Me names a flag that is off and the user types `@`
+- **THEN** the list does not offer that Mini-Me
 
 #### Scenario: The experimental Mini-Mes, flag on
-- **WHEN** the tester turns `experimental-traits` on
-- **THEN** Exploratory Data Analysis, Diagnostic Analytics and Predictive Analytics are in the
-  `@` list, offered to routing, and in the Library view, without a restart
+- **WHEN** the tester switches that flag on
+- **THEN** the Mini-Me is in the `@` list, offered to routing, and in the Library view, without
+  a restart
 
 #### Scenario: User-made Mini-Me over a hidden Trait
-- **WHEN** the user has saved a Mini-Me whose Workflow runs *Model*, and `experimental-traits`
-  is off
+- **WHEN** the user has saved a Mini-Me whose Workflow runs a built-in Trait that names a flag,
+  and that flag is off
 - **THEN** the Mini-Me is not in the `@` list and not offered to routing, and turning the flag
   on lists and offers it again

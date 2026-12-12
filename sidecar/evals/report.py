@@ -15,7 +15,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-VARIANT_ORDER = ["fixed", "code", "persona", "files"]
+VARIANT_ORDER = ["code", "persona", "files"]
 REPO = Path(__file__).parents[2]
 PREVIEW_LINES = 8
 

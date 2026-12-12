@@ -12,9 +12,14 @@ pub struct Feature {
 /// The feature flags this release carries; docs/feature-flags.md explains adding one.
 pub const FEATURES: &[Feature] = &[
     Feature {
-        id: "experimental-traits",
-        name: "Experimental Traits",
-        description: "The experimental data analytics Mini-Mes and their Traits.",
+        id: "data-personas",
+        name: "Data personas",
+        description: "Expert personas lead the data Mini-Mes' analyses.",
+    },
+    Feature {
+        id: "harness-files",
+        name: "Harness files",
+        description: "Identity and soul texts before every data Trait's instructions.",
     },
 ];
 

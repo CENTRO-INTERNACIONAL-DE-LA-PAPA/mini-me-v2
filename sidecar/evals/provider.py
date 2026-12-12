@@ -5,16 +5,11 @@ import asyncio
 import json
 import time
 import uuid
-from collections.abc import Iterator
-from contextlib import contextmanager
 from pathlib import Path
 from typing import Any
 
-from mini_me_sidecar.workflow import summary
-
-from library import Plan
+from library import Plan, builtin_plan
 from stand_in import Asset, StandIn, anthropic_key, check_protocol
-from variants import plan_for
 
 RUN_MODEL = {"provider": "anthropic", "model": "claude-sonnet-5-5"}
 
@@ -125,19 +120,6 @@ def shown(result: dict[str, Any]) -> str:
     return "\n\n".join(parts)
 
 
-@contextmanager
-def summary_prompt(preface: str) -> Iterator[None]:
-    """The app's Workflow summary prompt with `preface` before it, in this process only, until
-    the block ends."""
-    app_prompt = summary.SYSTEM
-    if preface:
-        summary.SYSTEM = f"{preface}\n\n---\n\n{app_prompt}"
-    try:
-        yield
-    finally:
-        summary.SYSTEM = app_prompt
-
-
 def recording(stand_in: StandIn) -> dict[str, Any]:
     """The run as `frames.json` keeps it, for loading into the app: the first `run.start`, the
     `resume` that continued it after an approval (or null), and every other frame in order."""
@@ -152,16 +134,16 @@ def recording(stand_in: StandIn) -> dict[str, Any]:
 
 def call_api(prompt: str, options: dict[str, Any], context: dict[str, Any]) -> dict[str, Any]:
     case = context.get("vars", {})
-    plan = plan_for(options.get("config", {}).get("variant", "fixed"), case["mini_me"])
+    config = options.get("config", {})
+    plan = builtin_plan(case["mini_me"])
     run_id = str(uuid.uuid4())
     # One repo-relative path per line: promptfoo would turn a list into one case per item.
     files = [REPO / line.strip() for line in case.get("files", "").splitlines() if line.strip()]
-    stand_in = StandIn(RUNS / run_id, files)
+    stand_in = StandIn(RUNS / run_id, files, config.get("flags", []))
     start = run_start(run_id, plan, prompt,
                       {"message": message(prompt, stand_in.declared)})
     began = time.monotonic()
-    with summary_prompt(plan.summary_preface):
-        frames = asyncio.run(drive(stand_in, start, case.get("answer")))
+    frames = asyncio.run(drive(stand_in, start, case.get("answer")))
     result = collect(stand_in, frames, time.monotonic() - began)
     result["shown"] = shown(result)
     stand_in.folder.mkdir(parents=True, exist_ok=True)

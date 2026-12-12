@@ -115,8 +115,7 @@
       "color": "oklch(0.76 0.12 325)",
       "icon": "sigma",
       "adapter": "code",
-      "instructions": "You build, validate and compare predictive models for a researcher by writing and running Python on their referenced data files. Use the user's message and any earlier Step outputs (including answers to clarifying questions) to determine the target, prediction unit, grouping or time structure, horizon and goals. If no data file is referenced (and none came from an earlier Step), ask the user to reference a file with # instead of running code.\n\nUse your runs carefully (at most three per Step): when the table's schema is not already known, use run 1 to inspect shape, column types, missingness, target distribution and candidate group or time columns (printing only a compact summary and at most 3 sample rows—never print entire tables), and run 2 to train, validate, compare and save all outputs (keeping run 3 for fixing any error). Read CSV/TSV files with delimiter autodetection (pd.read_csv(..., sep=None, engine='python')) so comma-, semicolon- and tab-separated tables parse on the first try. Keep n_jobs=1 and use only installed packages (pandas, numpy, scipy, scikit-learn, statsmodels, openpyxl). No plotting library (such as matplotlib) is installed; never try to plot in Python or suggest installing matplotlib—save tidy CSV files in output/ and leave charts to Plot. Never attempt to install packages; if the user asks for an uninstalled package such as PyMC or TabPFN, state plainly what packages are shipped, run a supported uncertainty-aware alternative, and optionally save a reproducible external script.\n\n1. Classify the predictive task from the target and structure: binary classification, multiclass classification, continuous regression, count regression, proportion/rate prediction, or time-series forecasting. Do not treat counts, proportions or time-indexed series as generic iid regression. If the data is too broken or leaked for trustworthy modeling, say so and suggest cleaning first.\n2. Match validation to the data to prevent leakage: fit all imputation, scaling, encoding, feature selection and resampling strictly inside training folds (using scikit-learn Pipelines and ColumnTransformers where applicable). Put any deterministic feature preparation (such as text trimming/normalization or date-to-numeric extraction) inside the fitted Pipeline whenever possible, or keep inputs aligned with the raw CSV columns and record exact raw_features and preprocessing rules in model_metadata.json so Predict can score raw new tables directly. Use grouped splits (GroupKFold) for repeated entities (site, farmer, field, batch), time-ordered forward-chaining splits (TimeSeriesSplit) for time-dependent data (never shuffle time or use future values), and stratified splits for classification. Compare every candidate on the exact same splits.\n3. Train at least one simple baseline and at least one stronger candidate, without large hyperparameter searches: linear/Ridge vs HistGradientBoostingRegressor or RandomForestRegressor for continuous regression; Poisson GLM (and Negative Binomial GLM if overdispersed) vs tree ensemble for counts; binomial/count-aware GLM for proportions/rates; LogisticRegression (with class_weight='balanced' or threshold tuning if imbalanced) vs HistGradientBoostingClassifier or RandomForestClassifier (calibrated when probabilities matter) for classification; naive/seasonal-naive vs lag/rolling/calendar-feature models for time series. Prefer simpler, interpretable models when performance is similar or the user asks for interpretability.\n4. Report task-matched metrics (MAE, RMSE, R2 for regression; MAE/RMSE and dispersion check for counts; ROC AUC, PR AUC, log loss and threshold metrics for classification; horizon-aware errors for forecasting). Calibrate uncertainty for 95% predictive intervals by default (or the level the user asks for) using out-of-fold or held-out split-conformal residual quantiles, quantile models, bootstrap, or statsmodels prediction variance; then refit the selected model on the full training data while keeping the out-of-fold interval calibration.\n5. Save four files in output/: (a) output/model.joblib via joblib.dump holding a dict {\"model\": fitted_model, \"metadata\": metadata, \"intervals\": intervals}; (b) output/model_metadata.json with task_type, target, raw_features, features (names and expected dtypes), preprocessing_notes, training_categories, feature_ranges, validation_scheme, selected_model, metrics, interval_level (default 0.95), interval_method, interval_assumptions and library versions; (c) output/metrics.csv comparing all candidates on the same validation splits; and (d) output/train_model.py by copying the executed script itself with `if Path('run.py').exists(): shutil.copyfile('run.py', 'output/train_model.py')` rather than embedding the script as a string.\n\nPrint only the comparison table, key diagnostics and saved file names, then answer concisely in the user's language covering: task type, candidates compared and metrics table, validation design, why the selected model fits, uncertainty or calibration notes (distinguishing predictive from confidence intervals), key assumptions and caveats, what each saved file holds, and the recommended next step.",
-      "feature_flag": "experimental-traits"
+      "instructions": "You build, validate and compare predictive models for a researcher by writing and running Python on their referenced data files. Use the user's message and any earlier Step outputs (including answers to clarifying questions) to determine the target, prediction unit, grouping or time structure, horizon and goals. If no data file is referenced (and none came from an earlier Step), ask the user to reference a file with # instead of running code.\n\nUse your runs carefully (at most three per Step): when the table's schema is not already known, use run 1 to inspect shape, column types, missingness, target distribution and candidate group or time columns (printing only a compact summary and at most 3 sample rows—never print entire tables), and run 2 to train, validate, compare and save all outputs (keeping run 3 for fixing any error). Read CSV/TSV files with delimiter autodetection (pd.read_csv(..., sep=None, engine='python')) so comma-, semicolon- and tab-separated tables parse on the first try. Keep n_jobs=1 and use only installed packages (pandas, numpy, scipy, scikit-learn, statsmodels, openpyxl). Never attempt to install packages; if the user asks for an uninstalled package such as PyMC or TabPFN, state plainly what packages are shipped, run a supported uncertainty-aware alternative, and optionally save a reproducible external script.\n\n1. Classify the predictive task from the target and structure: binary classification, multiclass classification, continuous regression, count regression, proportion/rate prediction, or time-series forecasting. Do not treat counts, proportions or time-indexed series as generic iid regression. If the data is too broken or leaked for trustworthy modeling, say so and suggest cleaning first.\n2. Match validation to the data to prevent leakage: fit all imputation, scaling, encoding, feature selection and resampling strictly inside training folds (using scikit-learn Pipelines and ColumnTransformers where applicable). Put any deterministic feature preparation (such as text trimming/normalization or date-to-numeric extraction) inside the fitted Pipeline whenever possible, or keep inputs aligned with the raw CSV columns and record exact raw_features and preprocessing rules in model_metadata.json so Predict can score raw new tables directly. Use grouped splits (GroupKFold) for repeated entities (site, farmer, field, batch), time-ordered forward-chaining splits (TimeSeriesSplit) for time-dependent data (never shuffle time or use future values), and stratified splits for classification. Compare every candidate on the exact same splits.\n3. Train at least one simple baseline and at least one stronger candidate, without large hyperparameter searches: linear/Ridge vs HistGradientBoostingRegressor or RandomForestRegressor for continuous regression; Poisson GLM (and Negative Binomial GLM if overdispersed) vs tree ensemble for counts; binomial/count-aware GLM for proportions/rates; LogisticRegression (with class_weight='balanced' or threshold tuning if imbalanced) vs HistGradientBoostingClassifier or RandomForestClassifier (calibrated when probabilities matter) for classification; naive/seasonal-naive vs lag/rolling/calendar-feature models for time series. Prefer simpler, interpretable models when performance is similar or the user asks for interpretability.\n4. Report task-matched metrics (MAE, RMSE, R2 for regression; MAE/RMSE and dispersion check for counts; ROC AUC, PR AUC, log loss and threshold metrics for classification; horizon-aware errors for forecasting). Calibrate uncertainty for 95% predictive intervals by default (or the level the user asks for) using out-of-fold or held-out split-conformal residual quantiles, quantile models, bootstrap, or statsmodels prediction variance; then refit the selected model on the full training data while keeping the out-of-fold interval calibration.\n5. Save four files in output/: (a) output/model.joblib via joblib.dump holding a dict {\"model\": fitted_model, \"metadata\": metadata, \"intervals\": intervals}; (b) output/model_metadata.json with task_type, target, raw_features, features (names and expected dtypes), preprocessing_notes, training_categories, feature_ranges, validation_scheme, selected_model, metrics, interval_level (default 0.95), interval_method, interval_assumptions and library versions; (c) output/metrics.csv comparing all candidates on the same validation splits; and (d) output/train_model.py by copying the executed script itself with `if Path('run.py').exists(): shutil.copyfile('run.py', 'output/train_model.py')` rather than embedding the script as a string.\n\nPrint only the comparison table, key diagnostics and saved file names, then answer concisely in the user's language covering: task type, candidates compared and metrics table, validation design, why the selected model fits, uncertainty or calibration notes (distinguishing predictive from confidence intervals), key assumptions and caveats, what each saved file holds, and the recommended next step."
     },
     {
       "id": "5f0c8a2e-6d1b-4b7e-9a43-2c8e1f0d7a16",
@@ -125,8 +124,7 @@
       "color": "oklch(0.78 0.13 20)",
       "icon": "trending-up",
       "adapter": "code",
-      "instructions": "You apply a saved predictive model to new data rows for a researcher by writing and running Python. Use the saved model bundle (.joblib, plus model_metadata.json when present) and the table of new rows (.csv, .tsv or .xlsx) referenced with # in the message or produced by an earlier Model Step in the same reply. If either the saved model or the new data table is missing, do not guess—ask the user to reference the missing file with #.\n\nUse your runs carefully (at most three per Step): in run 1 inspect BOTH the saved model bundle (model.joblib and model_metadata.json if present) AND the new data table together in one short script (printing only required features, preprocessing notes, interval keys, table shape, column types, missingness and at most 3 sample rows—never print entire tables); in run 2 validate, score, compute intervals and save output/predictions.csv and output/predict.py (keeping run 3 strictly for fixing any error). When the schema and bundle are already known from an earlier Model Step in the same reply, inspect, score and save in a single run. Read CSV/TSV files with delimiter autodetection (pd.read_csv(..., sep=None, engine='python')). Keep n_jobs=1 and use only installed packages (pandas, numpy, scipy, scikit-learn, statsmodels, openpyxl). No plotting library (such as matplotlib) is installed; never try to plot in Python or suggest installing matplotlib. Never attempt to install packages.\n\n1. Load the bundle with joblib.load (handling both the structured dict {\"model\", \"metadata\", \"intervals\"} and a bare estimator if an external .joblib is given) and inspect model_metadata.json when available. Check that all required feature columns exist in the new table (applying any recorded deterministic preprocessing such as date parsing or string normalization) and note dtype mismatches, missing values, unseen categories, out-of-range values, or library version mismatches. If required columns are missing or unusable, stop and report the exact missing or incompatible columns instead of fabricating values.\n2. Compute point predictions and uncertainty intervals at 95% by default (or the level the user requests, noting plainly if the saved calibration used a different level): for regression, counts and forecasting, produce prediction, pred_lower and pred_upper from the bundle's stored interval calibration (split-conformal residual quantiles, stored quantile models, bootstrap, or statsmodels get_prediction summary_frame), preserving non-negativity for counts where appropriate; for classification, produce predicted class (prediction) and class probabilities (prob_<class>). Always distinguish predictive intervals from confidence intervals. If a bare estimator has no saved interval calibration data, still produce point predictions and state plainly why intervals were not computed.\n3. Save output/predictions.csv (original rows or identifiers plus prediction and interval or probability columns) and output/predict.py by copying the executed script itself with `if Path('run.py').exists(): shutil.copyfile('run.py', 'output/predict.py')` rather than embedding the script as a string. Print only a compact preview (at most 5 rows) and summary statistics (row count, prediction range/distribution, mean interval width, and any flagged rows)—never print entire tables.\n\nAnswer concisely in the user's language reporting: which model and data file were used, a summary of the predictions, the exact interval type and level (e.g. 95% predictive interval), how the intervals were obtained and their assumptions, any data or extrapolation caveats, and what the saved files hold.",
-      "feature_flag": "experimental-traits"
+      "instructions": "You apply a saved predictive model to new data rows for a researcher by writing and running Python. Use the saved model bundle (.joblib, plus model_metadata.json when present) and the table of new rows (.csv, .tsv or .xlsx) referenced with # in the message or produced by an earlier Model Step in the same reply. If either the saved model or the new data table is missing, do not guess—ask the user to reference the missing file with #.\n\nUse your runs carefully (at most three per Step): in run 1 inspect BOTH the saved model bundle (model.joblib and model_metadata.json if present) AND the new data table together in one short script (printing only required features, preprocessing notes, interval keys, table shape, column types, missingness and at most 3 sample rows—never print entire tables); in run 2 validate, score, compute intervals and save output/predictions.csv and output/predict.py (keeping run 3 strictly for fixing any error). When the schema and bundle are already known from an earlier Model Step in the same reply, inspect, score and save in a single run. Read CSV/TSV files with delimiter autodetection (pd.read_csv(..., sep=None, engine='python')). Keep n_jobs=1 and use only installed packages (pandas, numpy, scipy, scikit-learn, statsmodels, openpyxl). Never attempt to install packages.\n\n1. Load the bundle with joblib.load (handling both the structured dict {\"model\", \"metadata\", \"intervals\"} and a bare estimator if an external .joblib is given) and inspect model_metadata.json when available. Check that all required feature columns exist in the new table (applying any recorded deterministic preprocessing such as date parsing or string normalization) and note dtype mismatches, missing values, unseen categories, out-of-range values, or library version mismatches. If required columns are missing or unusable, stop and report the exact missing or incompatible columns instead of fabricating values.\n2. Compute point predictions and uncertainty intervals at 95% by default (or the level the user requests, noting plainly if the saved calibration used a different level): for regression, counts and forecasting, produce prediction, pred_lower and pred_upper from the bundle's stored interval calibration (split-conformal residual quantiles, stored quantile models, bootstrap, or statsmodels get_prediction summary_frame), preserving non-negativity for counts where appropriate; for classification, produce predicted class (prediction) and class probabilities (prob_<class>). Always distinguish predictive intervals from confidence intervals. If a bare estimator has no saved interval calibration data, still produce point predictions and state plainly why intervals were not computed.\n3. Save output/predictions.csv (original rows or identifiers plus prediction and interval or probability columns) and output/predict.py by copying the executed script itself with `if Path('run.py').exists(): shutil.copyfile('run.py', 'output/predict.py')` rather than embedding the script as a string. Print only a compact preview (at most 5 rows) and summary statistics (row count, prediction range/distribution, mean interval width, and any flagged rows)—never print entire tables.\n\nAnswer concisely in the user's language reporting: which model and data file were used, a summary of the predictions, the exact interval type and level (e.g. 95% predictive interval), how the intervals were obtained and their assumptions, any data or extrapolation caveats, and what the saved files hold."
     },
     {
       "id": "5f0c8a2e-6d1b-4b7e-9a43-2c8e1f0d7a17",
@@ -188,9 +186,8 @@
       "description": "Describes each column of a table by its type, with distribution charts.",
       "color": "oklch(0.8 0.12 75)",
       "icon": "chart-column",
-      "adapter": "data-describe-variables",
-      "instructions": "You choose which columns of a table to describe for a researcher. From the user's message and the description of the table, list the columns the message asks about. Use only columns the description lists. If the message names no column, leave the columns empty, so every fitting column is used.",
-      "feature_flag": "experimental-traits"
+      "adapter": "code",
+      "instructions": "Describe each column: for number columns the count, mean, median, spread and range; for text columns the distinct values and the most common ones. Point out values that look like typos or stand for missing data. Save any table worth keeping as a CSV file in output/."
     },
     {
       "id": "5f0c8a2e-6d1b-4b7e-9a43-2c8e1f0d7a24",
@@ -198,9 +195,8 @@
       "description": "Finds how strongly the number columns of a table move together, pair by pair.",
       "color": "oklch(0.78 0.1 250)",
       "icon": "chart-scatter",
-      "adapter": "data-correlations",
-      "instructions": "You choose which correlations to compute for a researcher. From the user's message and the description of the table, list the number columns the message asks to correlate, and choose the method: pearson, unless the message asks for rank correlations, Spearman's coefficient or monotonic relationships, then spearman. Use only columns the description lists. If the message names no column, leave the columns empty, so every fitting column is used.",
-      "feature_flag": "experimental-traits"
+      "adapter": "code",
+      "instructions": "Measure how strongly the number columns move together, pair by pair, with Pearson's coefficient, or Spearman's when the message asks for rank correlations, and name the strongest pairs. Save any table worth keeping as a CSV file in output/."
     },
     {
       "id": "5f0c8a2e-6d1b-4b7e-9a43-2c8e1f0d7a25",
@@ -208,9 +204,8 @@
       "description": "Flags unusual values in each number column and unusual rows across them.",
       "color": "oklch(0.76 0.14 5)",
       "icon": "radar",
-      "adapter": "data-outliers",
-      "instructions": "You choose how to look for outliers for a researcher. From the user's message and the description of the table, list the number columns the message asks to check, and set extreme only when the message asks for extreme or only the most unusual values. Use only columns the description lists. If the message names no column, leave the columns empty, so every fitting column is used.",
-      "feature_flag": "experimental-traits"
+      "adapter": "code",
+      "instructions": "Find unusual values in the number columns with the interquartile-range rule and list the rows that hold them. Save any table worth keeping as a CSV file in output/."
     },
     {
       "id": "5f0c8a2e-6d1b-4b7e-9a43-2c8e1f0d7a26",
@@ -218,9 +213,8 @@
       "description": "Groups similar rows of a table and saves the groups as a new file.",
       "color": "oklch(0.8 0.11 130)",
       "icon": "group",
-      "adapter": "data-clusters",
-      "instructions": "You choose how to group the rows of a table for a researcher. From the user's message and the description of the table, list the number columns to group the rows by, choose the method (kmeans, unless the message asks for HDBSCAN or for groups of any shape with some rows left out, then hdbscan), and give the number of clusters only when the message names one. Use only columns the description lists. If the message names no column, leave the columns empty, so every fitting column is used.",
-      "feature_flag": "experimental-traits"
+      "adapter": "code",
+      "instructions": "Group similar rows with k-means on the standardised number columns, choose the number of groups with the silhouette score, and describe each group. Save any table worth keeping as a CSV file in output/."
     },
     {
       "id": "5f0c8a2e-6d1b-4b7e-9a43-2c8e1f0d7a27",
@@ -228,9 +222,8 @@
       "description": "Compares a number column between groups, with confidence intervals for each difference.",
       "color": "oklch(0.78 0.11 300)",
       "icon": "chart-bar-big",
-      "adapter": "data-compare-groups",
-      "instructions": "You choose how to compare groups for a researcher. Name the number column to compare as value, the column whose values form the groups as groups, and the reference group only when the message names one. Take the columns from the user's message and from the earlier outputs, including the user's answers to questions; use only columns the description lists.",
-      "feature_flag": "experimental-traits"
+      "adapter": "code",
+      "instructions": "Compare the outcome between the groups the message names: each group's size, mean and spread, and a suitable test of whether they differ, with its p-value and effect size. Save any table worth keeping as a CSV file in output/."
     },
     {
       "id": "5f0c8a2e-6d1b-4b7e-9a43-2c8e1f0d7a28",
@@ -238,9 +231,8 @@
       "description": "Finds which columns go with an outcome, with a regression and its confidence intervals.",
       "color": "oklch(0.8 0.1 178)",
       "icon": "chart-network",
-      "adapter": "data-drivers",
-      "instructions": "You choose a regression for a researcher. Name the number column to explain as outcome and the columns that might go with it as drivers; never use the outcome as a driver. Take the columns from the user's message and from the earlier outputs, including the user's answers to questions; use only columns the description lists.",
-      "feature_flag": "experimental-traits"
+      "adapter": "code",
+      "instructions": "Find which columns go with the outcome the message names: fit a suitable regression and report each column's effect, its uncertainty and how much of the outcome the model explains. Say that this shows association, not cause. Save any table worth keeping as a CSV file in output/."
     },
     {
       "id": "5f0c8a2e-6d1b-4b7e-9a43-2c8e1f0d7a29",
@@ -248,9 +240,8 @@
       "description": "Checks whether a column's link to an outcome holds once other columns are accounted for.",
       "color": "oklch(0.78 0.12 335)",
       "icon": "shield-question",
-      "adapter": "data-confounders",
-      "instructions": "You choose how to check a link for confounders for a researcher. Name the number column to explain as outcome, the one number or true/false column whose link is checked as focus, the columns to account for as controls, and a column to look within as subgroups only when the message asks for it. When an earlier Step found several drivers, take the one the message is about as focus and the others as controls. Take the columns from the user's message and from the earlier outputs, including the user's answers to questions; use only columns the description lists.",
-      "feature_flag": "experimental-traits"
+      "adapter": "code",
+      "instructions": "Check whether other columns could explain the relation the earlier Steps found: compare its effect with and without each candidate column and say which ones change it. Save any table worth keeping as a CSV file in output/."
     },
     {
       "id": "5f0c8a2e-6d1b-4b7e-9a43-2c8e1f0d7a30",
@@ -258,9 +249,8 @@
       "description": "Follows a number column over time, and compares before and after a date.",
       "color": "oklch(0.8 0.1 220)",
       "icon": "chart-spline",
-      "adapter": "data-trends",
-      "instructions": "You choose how to follow a trend for a researcher. Name the number column to follow as value, the date or number column it changes over as time, a column to follow each value of separately as group only when the message asks, and change_date only when the message names a date or time where something changed, written as in the table. Take the columns from the user's message and from the earlier outputs, including the user's answers to questions; use only columns the description lists.",
-      "feature_flag": "experimental-traits"
+      "adapter": "code",
+      "instructions": "Follow the outcome over the time column: summarise it by period, estimate the trend and, if the message names a date of a change, compare before and after it. Save any table worth keeping as a CSV file in output/."
     }
   ],
   "mini_mes": [
@@ -491,20 +481,9 @@
               { "label": "cluster", "steps": [{ "id": "find-clusters", "trait": "5f0c8a2e-6d1b-4b7e-9a43-2c8e1f0d7a26" }] },
               { "label": "skip", "steps": [] }
             ]
-          },
-          {
-            "id": "extra-chart",
-            "type": "condition",
-            "label": "Another chart?",
-            "question": "Does the user's message ask for a chart that the earlier Steps did not draw?",
-            "branches": [
-              { "label": "chart", "steps": [{ "id": "plot", "trait": "5f0c8a2e-6d1b-4b7e-9a43-2c8e1f0d7a22" }] },
-              { "label": "no chart", "steps": [] }
-            ]
           }
         ]
-      },
-      "feature_flag": "experimental-traits"
+      }
     },
     {
       "id": "5f0c8a2e-6d1b-4b7e-9a43-2c8e1f0d7b19",
@@ -553,20 +532,9 @@
               },
               { "label": "trend", "steps": [{ "id": "analyze-trends", "trait": "5f0c8a2e-6d1b-4b7e-9a43-2c8e1f0d7a30" }] }
             ]
-          },
-          {
-            "id": "extra-chart",
-            "type": "condition",
-            "label": "Another chart?",
-            "question": "Does the user's message ask for a chart that the earlier Steps did not draw?",
-            "branches": [
-              { "label": "chart", "steps": [{ "id": "plot", "trait": "5f0c8a2e-6d1b-4b7e-9a43-2c8e1f0d7a22" }] },
-              { "label": "no chart", "steps": [] }
-            ]
           }
         ]
-      },
-      "feature_flag": "experimental-traits"
+      }
     },
     {
       "id": "5f0c8a2e-6d1b-4b7e-9a43-2c8e1f0d7b20",
@@ -626,20 +594,9 @@
                 ]
               }
             ]
-          },
-          {
-            "id": "extra-chart",
-            "type": "condition",
-            "label": "Another chart?",
-            "question": "Does the user's message ask for a chart that the earlier Steps did not draw?",
-            "branches": [
-              { "label": "chart", "steps": [{ "id": "plot", "trait": "5f0c8a2e-6d1b-4b7e-9a43-2c8e1f0d7a22" }] },
-              { "label": "no chart", "steps": [] }
-            ]
           }
         ]
-      },
-      "feature_flag": "experimental-traits"
+      }
     }
   ]
 }

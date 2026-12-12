@@ -8,8 +8,8 @@
 - New documents cite Mini-Me: each comes with a `references.bib` file, and the preview and PDF end with References listing Mini-Me.
 - Mini-Mes can show an image file in their reply. Pin it to the Overview, copy it, or open it from its card, and find every image under the new Images tab in Files.
 - Add images to a document with Insert image, and save a chart from a reply as an image with "Save to Files" to use it in a document.
-- Replies, tables and charts now offer "Show logic" so you can see in plain language which files, searches or defaults a Mini-Me used to reach its answer. When a Mini-Me makes an assumption (such as picking the first Excel sheet, a left join or the largest reference group), click "Change" to pre-fill a follow-up message and pick another option.
-- Predictive Analytics, with its Model and Predict Traits, now ships behind the Experimental Traits feature flag: it trains and validates predictive models in Python and predicts new rows with uncertainty intervals after you approve the code.
+- Replies, tables and charts now offer "Show logic" so you can see in plain language which files, searches or defaults a Mini-Me used to reach its answer. When a Mini-Me makes an assumption (such as picking the first Excel sheet or a left join), click "Change" to pre-fill a follow-up message and pick another option.
+- Exploratory Data Analysis, Diagnostic Analytics and Predictive Analytics are now available to everyone. They analyse your tables by writing and running Python, as Coder does, and draw their own figures; Predictive Analytics trains and validates predictive models and predicts new rows with uncertainty intervals. Each run shows you its code first, as Coder's do.
 
 ## Improved
 
