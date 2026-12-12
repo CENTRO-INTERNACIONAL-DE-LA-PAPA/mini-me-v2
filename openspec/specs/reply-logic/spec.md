@@ -53,7 +53,7 @@ belongs to `message_id` inside the same Project, and SHALL drop any ID that does
   another message's component
 
 ### Requirement: Plain-language content and privacy boundary
-Logic entries SHALL use short sentence-case wording for scientists. They SHALL NOT contain raw
+Logic entries SHALL use short, plain, sentence-case wording. They SHALL NOT contain raw
 prompts, raw AI model output, raw Tool call JSON, Python source code, stack traces or secrets.
 `secret.get` requests SHALL never be recorded as logic entries.
 

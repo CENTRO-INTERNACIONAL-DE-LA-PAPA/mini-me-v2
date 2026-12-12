@@ -8,7 +8,7 @@ from typing import Any
 
 from langchain_core.messages import HumanMessage, SystemMessage
 
-from mini_me_sidecar.adapters.model_chat import RESEARCH_CONTEXT
+from mini_me_sidecar.adapters.model_chat import USER_CONTEXT
 from mini_me_sidecar.adapters.providers import (
     PROVIDER_NAMES,
     chat_model,
@@ -33,7 +33,7 @@ DRAFT_RULE = (
 
 
 def draft_prompt() -> str:
-    return f"{RESEARCH_CONTEXT} {DRAFT_RULE}"
+    return f"{USER_CONTEXT} {DRAFT_RULE}"
 
 
 class Documents:

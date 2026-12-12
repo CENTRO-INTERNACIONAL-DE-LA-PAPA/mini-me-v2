@@ -2,7 +2,7 @@
 name = "mini-me"
 # Not the app's version, which is set in package.json and read from there by tauri.conf.json.
 version = "0.0.0"
-description = "Local-first, customizable desktop research tool for scientists at the International Potato Center (CIP)"
+description = "Local-first desktop app for building Mini-Mes: small versions of yourself that work the way you do"
 authors = ["International Potato Center"]
 license = "GPL-3.0-or-later"
 edition = "2024"
