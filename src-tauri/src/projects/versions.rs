@@ -1,17 +1,19 @@
 //! Content-addressed version store (`assets/.versions/<hash>`) and per-Asset version history.
 
+use std::collections::{HashMap, HashSet};
 use std::fmt::Write as _;
 use std::fs::File;
 use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
 
 use rusqlite::{Connection, OptionalExtension, params};
+use serde::Serialize;
 use sha2::{Digest, Sha256};
 use uuid::Uuid;
 
 use crate::error::{AppError, AppResult};
 use crate::projects::assets::{self, AssetSource};
-use crate::projects::store::Project;
+use crate::projects::store::{Project, ProjectState, parse_id};
 use crate::protocol::{Author, new_id, now_ms};
 
 const STORE_DIR: &str = "assets/.versions";
@@ -381,6 +383,139 @@ fn check_asset(
     }
     tx.commit()?;
     Ok(Some(stored.size_bytes))
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct AssetVersion {
+    pub id: Uuid,
+    pub number: i64,
+    pub size_bytes: i64,
+    pub created_at: i64,
+    pub author: Option<Author>,
+    pub reason: String,
+    pub restored_from: Option<i64>,
+    pub name: Option<String>,
+    /// True when deleted or when its stored content is missing from `assets/.versions/`.
+    pub deleted: bool,
+    pub current: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct AssetVersions {
+    pub asset_id: Uuid,
+    pub asset_name: String,
+    /// Distinct undeleted stored content on disk, in bytes.
+    pub stored_bytes: i64,
+    /// Newest first.
+    pub versions: Vec<AssetVersion>,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct VersionSummary {
+    pub count: i64,
+    pub current_number: i64,
+}
+
+struct VersionRow {
+    id: String,
+    number: i64,
+    hash: String,
+    size_bytes: i64,
+    created_at: i64,
+    author_kind: Option<String>,
+    author_id: Option<String>,
+    reason: String,
+    restored_from: Option<i64>,
+    name: Option<String>,
+    deleted_at: Option<i64>,
+}
+
+fn load_version_rows(conn: &Connection, asset_id: Uuid) -> AppResult<Vec<VersionRow>> {
+    let mut stmt = conn.prepare(
+        "SELECT id, number, hash, size_bytes, created_at, author_kind, author_id, \
+         reason, restored_from, name, deleted_at \
+         FROM asset_versions WHERE asset_id = ?1 ORDER BY number DESC",
+    )?;
+    let rows = stmt.query_map(params![asset_id.to_string()], |row| {
+        Ok(VersionRow {
+            id: row.get(0)?,
+            number: row.get(1)?,
+            hash: row.get(2)?,
+            size_bytes: row.get(3)?,
+            created_at: row.get(4)?,
+            author_kind: row.get(5)?,
+            author_id: row.get(6)?,
+            reason: row.get(7)?,
+            restored_from: row.get(8)?,
+            name: row.get(9)?,
+            deleted_at: row.get(10)?,
+        })
+    })?;
+    Ok(rows.collect::<Result<_, _>>()?)
+}
+
+fn stored_blob_size(project: &Project, raw_hash: &str) -> Option<i64> {
+    let hash = Hash::parse(raw_hash).ok()?;
+    let path = content_path(project, &hash).ok()?;
+    let meta = std::fs::metadata(&path).ok()?;
+    meta.is_file().then(|| i64::try_from(meta.len()).ok()).flatten()
+}
+
+pub fn list(project: &Project, asset_id: Uuid) -> AppResult<AssetVersions> {
+    let (asset, hidden) = assets::find_with_hidden(&project.lock(), asset_id)?;
+    if hidden {
+        return Err(AppError::not_found("That file is not part of this Project."));
+    }
+    check(project, asset_id)?;
+    let rows = load_version_rows(&project.lock().conn, asset_id)?;
+    let mut seen_hashes = HashSet::new();
+    let mut stored_bytes: i64 = 0;
+    let mut versions = Vec::with_capacity(rows.len());
+    for (index, row) in rows.into_iter().enumerate() {
+        let blob_size = match row.deleted_at {
+            Some(_) => None,
+            None => stored_blob_size(project, &row.hash),
+        };
+        if let Some(bytes) = blob_size {
+            if seen_hashes.insert(row.hash) {
+                stored_bytes = stored_bytes.saturating_add(bytes);
+            }
+        }
+        versions.push(AssetVersion {
+            id: parse_id(&row.id, "ID")?,
+            number: row.number,
+            size_bytes: row.size_bytes,
+            created_at: row.created_at,
+            author: assets::parse_author(row.author_kind, row.author_id),
+            reason: row.reason,
+            restored_from: row.restored_from,
+            name: row.name,
+            deleted: blob_size.is_none(),
+            current: index == 0,
+        });
+    }
+    Ok(AssetVersions {
+        asset_id,
+        asset_name: asset.name,
+        stored_bytes,
+        versions,
+    })
+}
+
+pub fn summaries(state: &ProjectState) -> AppResult<HashMap<Uuid, VersionSummary>> {
+    let mut stmt = state.conn.prepare(
+        "SELECT asset_id, COUNT(CASE WHEN deleted_at IS NULL THEN 1 END), \
+         COALESCE(MAX(number), 0) FROM asset_versions GROUP BY asset_id",
+    )?;
+    let rows = stmt.query_map([], |row| {
+        Ok((row.get::<_, String>(0)?, row.get::<_, i64>(1)?, row.get::<_, i64>(2)?))
+    })?;
+    let mut found = HashMap::new();
+    for row in rows {
+        let (asset_id, count, current_number) = row?;
+        found.insert(parse_id(&asset_id, "ID")?, VersionSummary { count, current_number });
+    }
+    Ok(found)
 }
 
 #[cfg(test)]

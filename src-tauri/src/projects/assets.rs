@@ -888,6 +888,10 @@ pub struct FileEntry {
     pub added_by: Option<Author>,
     /// Conversations whose messages attach or reference the Asset, in order of first appearance.
     pub used_in: Vec<ConversationRef>,
+    /// Undeleted versions recorded for the Asset.
+    pub version_count: i64,
+    /// Highest version number recorded for the Asset, for the `Vn` badge.
+    pub current_version: i64,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -901,7 +905,15 @@ pub struct ConversationRef {
 pub fn project_files(project: &Project) -> AppResult<Vec<FileEntry>> {
     let rows = visible_asset_rows(&project.lock())?;
     let mut entries = file_entries(project, rows)?;
-    add_used_in(&project.lock(), &mut entries)?;
+    let state = project.lock();
+    add_used_in(&state, &mut entries)?;
+    let summaries = versions::summaries(&state)?;
+    for entry in &mut entries {
+        if let Some(summary) = summaries.get(&entry.asset.id) {
+            entry.version_count = summary.count;
+            entry.current_version = summary.current_number;
+        }
+    }
     Ok(entries)
 }
 
@@ -971,6 +983,8 @@ fn file_entries(project: &Project, rows: Vec<AssetRow>) -> AppResult<Vec<FileEnt
             modified_at,
             added_by: parse_author(row.added_by_kind, row.added_by_id),
             used_in: Vec::new(),
+            version_count: 0,
+            current_version: 0,
         });
     }
     Ok(entries)

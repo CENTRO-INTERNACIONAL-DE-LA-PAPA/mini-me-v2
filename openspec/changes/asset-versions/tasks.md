@@ -10,7 +10,7 @@ tasks that name it.
 - [x] 1.3 Record the Original in `copy_in` and `store`, and the picked file's content in `relink`, in `src-tauri/src/projects/assets.rs`; verify with `cargo test`.
 - [x] 1.4 Add `check` (hash a visible Asset's file only when its size or modified time changed, record `changed_outside`, give an Asset without versions its Original) and call it where `keep_size` is called in `file_entries` and `requests::read_asset`, and when a file is opened or revealed in `src-tauri/src/ipc.rs`; verify with `cargo test`.
 - [x] 1.5 Make `refill` run `check`, store the new content and record `replaced` or `saved` after writing, with one test that the content a file had before Replace, and before a Replace that follows an outside edit, is still in the store; verify with `cargo test`.
-- [ ] 1.6 In `src-tauri/src/documents.rs`, record a version when a document is closed, before a Mini-Me writes into it and when it is exported, and none while typing: add a flag to `save_document` in `src-tauri/src/ipc.rs` that the document view sets on close; verify with `cargo test` and `npx tsc --noEmit`.
+- [x] 1.6 In `src-tauri/src/documents.rs`, record a version when a document is closed, before a Mini-Me writes into it and when it is exported, and none while typing: add a flag to `save_document` in `src-tauri/src/ipc.rs` that the document view sets on close; verify with `cargo test` and `npx tsc --noEmit`.
 
 ## 2. Using versions in the core
 

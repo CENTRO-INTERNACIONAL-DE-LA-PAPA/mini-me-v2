@@ -1154,6 +1154,16 @@ pub async fn list_project_files(
     blocking("storage", move || assets::project_files(&project)).await?
 }
 
+#[tauri::command(rename_all = "snake_case")]
+pub async fn asset_versions(
+    state: State<'_, AppState>,
+    project_id: Uuid,
+    asset_id: Uuid,
+) -> AppResult<versions::AssetVersions> {
+    let project = state.project(project_id)?;
+    blocking("storage", move || versions::list(&project, asset_id)).await?
+}
+
 /// The Project Overview: its header, summary, featured component and outputs.
 #[tauri::command(rename_all = "snake_case")]
 pub async fn get_overview(
