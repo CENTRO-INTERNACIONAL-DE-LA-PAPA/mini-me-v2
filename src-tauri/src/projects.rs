@@ -7,6 +7,7 @@ pub mod overview;
 pub mod paths;
 pub mod project_activity;
 pub mod store;
+pub mod versions;
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;

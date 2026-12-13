@@ -1,0 +1,270 @@
+//! Content-addressed version store (`assets/.versions/<hash>`) and per-Asset version history.
+
+use std::fmt::Write as _;
+use std::fs::File;
+use std::io::{self, Read, Write};
+use std::path::{Path, PathBuf};
+
+use rusqlite::{OptionalExtension, params};
+use sha2::{Digest, Sha256};
+use uuid::Uuid;
+
+use crate::error::{AppError, AppResult};
+use crate::projects::store::{Project, ProjectState};
+use crate::protocol::{Author, new_id, now_ms};
+
+const STORE_DIR: &str = "assets/.versions";
+const HASH_HEX_LEN: usize = 64;
+const CHUNK_BYTES: usize = 64 * 1024;
+
+/// A SHA-256 digest as 64 lowercase ASCII hex characters; safe to join under `assets/.versions/`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Hash(String);
+
+impl Hash {
+    pub fn parse(value: &str) -> AppResult<Self> {
+        let valid = value.len() == HASH_HEX_LEN
+            && value.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'));
+        if !valid {
+            return Err(AppError::invalid_input(
+                "Version hash must be 64 lowercase hex characters.",
+            ));
+        }
+        Ok(Self(value.to_string()))
+    }
+
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+
+    fn from_digest(digest: [u8; 32]) -> Self {
+        let mut hex = String::with_capacity(HASH_HEX_LEN);
+        for byte in digest {
+            let _ = write!(hex, "{byte:02x}");
+        }
+        Self(hex)
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StoredContent {
+    pub hash: Hash,
+    pub size_bytes: i64,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum VersionReason {
+    Added,
+    Saved,
+    Replaced,
+    ChangedOutside,
+    Restored { from: i64 },
+}
+
+impl VersionReason {
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            VersionReason::Added => "added",
+            VersionReason::Saved => "saved",
+            VersionReason::Replaced => "replaced",
+            VersionReason::ChangedOutside => "changed_outside",
+            VersionReason::Restored { .. } => "restored",
+        }
+    }
+
+    pub fn restored_from(&self) -> Option<i64> {
+        match self {
+            VersionReason::Restored { from } => Some(*from),
+            _ => None,
+        }
+    }
+}
+
+pub fn content_path(project: &Project, hash: &Hash) -> AppResult<PathBuf> {
+    project.paths.resolve(&format!("{STORE_DIR}/{}", hash.as_str()))
+}
+
+struct TempFile {
+    path: PathBuf,
+    armed: bool,
+}
+
+impl TempFile {
+    fn new(path: PathBuf) -> Self {
+        Self { path, armed: true }
+    }
+
+    fn disarm(&mut self) {
+        self.armed = false;
+    }
+}
+
+impl Drop for TempFile {
+    fn drop(&mut self) {
+        if self.armed {
+            let _ = std::fs::remove_file(&self.path);
+        }
+    }
+}
+
+fn write_and_hash(path: &Path, mut content: impl Read) -> AppResult<StoredContent> {
+    let mut file = File::create(path)?;
+    let mut hasher = Sha256::new();
+    let mut buf = vec![0u8; CHUNK_BYTES];
+    let mut size_bytes: u64 = 0;
+    loop {
+        let read = match content.read(&mut buf) {
+            Ok(0) => break,
+            Ok(n) => n,
+            Err(err) if err.kind() == io::ErrorKind::Interrupted => continue,
+            Err(err) => return Err(err.into()),
+        };
+        file.write_all(&buf[..read])?;
+        hasher.update(&buf[..read]);
+        size_bytes += read as u64;
+    }
+    file.flush()?;
+    let size_bytes =
+        i64::try_from(size_bytes).map_err(|_| AppError::storage("File is too large."))?;
+    Ok(StoredContent {
+        hash: Hash::from_digest(hasher.finalize().into()),
+        size_bytes,
+    })
+}
+
+/// Streams `content` into `assets/.versions/<hash>` without taking the Project lock.
+pub fn keep(project: &Project, content: impl Read) -> AppResult<StoredContent> {
+    let store = project.paths.resolve(STORE_DIR)?;
+    std::fs::create_dir_all(&store)?;
+    let tmp_path = project.paths.resolve(&format!("{STORE_DIR}/{}.tmp", new_id()))?;
+    let mut temp = TempFile::new(tmp_path);
+    let stored = write_and_hash(&temp.path, content)?;
+    let destination = content_path(project, &stored.hash)?;
+    if destination.is_file() {
+        return Ok(stored);
+    }
+    match std::fs::rename(&temp.path, &destination) {
+        Ok(()) => {
+            temp.disarm();
+            Ok(stored)
+        }
+        // Another writer stored the same content first.
+        Err(_) if destination.is_file() => Ok(stored),
+        Err(err) => Err(err.into()),
+    }
+}
+
+/// Appends the next version unless `stored` matches the Asset's latest; returns its number.
+pub fn record(
+    state: &ProjectState,
+    asset_id: Uuid,
+    stored: &StoredContent,
+    author: Option<&Author>,
+    reason: VersionReason,
+) -> AppResult<Option<i64>> {
+    let asset = asset_id.to_string();
+    let latest: Option<(i64, String)> = state
+        .conn
+        .query_row(
+            "SELECT number, hash FROM asset_versions WHERE asset_id = ?1 \
+             ORDER BY number DESC LIMIT 1",
+            params![asset],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )
+        .optional()?;
+    let number = match latest {
+        Some((_, hash)) if hash == stored.hash.as_str() => return Ok(None),
+        Some((number, _)) => number + 1,
+        None => 1,
+    };
+    state.conn.execute(
+        "INSERT INTO asset_versions \
+         (id, asset_id, number, hash, size_bytes, created_at, author_kind, author_id, \
+          reason, restored_from) \
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
+        params![
+            new_id().to_string(),
+            asset,
+            number,
+            stored.hash.as_str(),
+            stored.size_bytes,
+            now_ms(),
+            author.map(|a| a.kind.as_str()),
+            author.map(|a| a.id.as_str()),
+            reason.as_str(),
+            reason.restored_from(),
+        ],
+    )?;
+    Ok(Some(number))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::projects::test_support::{temp_project, user};
+
+    #[test]
+    fn non_hex_hashes_are_refused_and_stored_content_reads_back_byte_for_byte() {
+        let valid = "a".repeat(64);
+        assert_eq!(Hash::parse(&valid).unwrap().as_str(), valid);
+
+        let too_short = "a".repeat(63);
+        let too_long = "a".repeat(65);
+        let uppercase = format!("A{}", "a".repeat(63));
+        let non_hex = format!("g{}", "a".repeat(63));
+        let traversal = format!("../{}", "a".repeat(61));
+        let slash = format!("a/{}", "a".repeat(62));
+        for bad in ["", &too_short, &too_long, &uppercase, &non_hex, &traversal, &slash] {
+            assert_eq!(Hash::parse(bad).unwrap_err().code, "invalid_input", "{bad}");
+        }
+
+        let (_dir, project) = temp_project();
+        let bytes: Vec<u8> = (0u8..=255).cycle().take(CHUNK_BYTES + 17).collect();
+        let stored = keep(&project, bytes.as_slice()).unwrap();
+        assert_eq!(stored.size_bytes, bytes.len() as i64);
+        assert_eq!(Hash::parse(stored.hash.as_str()).unwrap(), stored.hash);
+
+        let path = content_path(&project, &stored.hash).unwrap();
+        assert_eq!(std::fs::read(&path).unwrap(), bytes);
+
+        let again = keep(&project, bytes.as_slice()).unwrap();
+        assert_eq!(again, stored);
+
+        let store_dir = project.paths.resolve(STORE_DIR).unwrap();
+        let entries: Vec<String> = std::fs::read_dir(&store_dir)
+            .unwrap()
+            .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+            .collect();
+        assert_eq!(entries, vec![stored.hash.as_str().to_string()]);
+
+        let asset_id = new_id();
+        let author = user();
+        let state = project.lock();
+        state
+            .conn
+            .execute(
+                "INSERT INTO assets \
+                 (id, name, media_type, size_bytes, source, rel_path, created_at) \
+                 VALUES (?1, 'trial.bin', 'application/octet-stream', ?2, 'upload', \
+                         'assets/trial.bin', 1)",
+                params![asset_id.to_string(), stored.size_bytes],
+            )
+            .unwrap();
+        assert_eq!(
+            record(&state, asset_id, &stored, Some(&author), VersionReason::Added).unwrap(),
+            Some(1)
+        );
+        assert_eq!(
+            record(&state, asset_id, &stored, Some(&author), VersionReason::Replaced).unwrap(),
+            None
+        );
+
+        drop(state);
+        let updated = keep(&project, b"next content".as_slice()).unwrap();
+        let state = project.lock();
+        assert_eq!(
+            record(&state, asset_id, &updated, Some(&author), VersionReason::Replaced).unwrap(),
+            Some(2)
+        );
+    }
+}
