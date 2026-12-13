@@ -1398,7 +1398,7 @@ pub async fn relink_asset(
     .await?;
     let Some(file) = picked else { return Ok(None) };
     let path = file.into_path().map_err(|e| AppError::invalid_input(e.to_string()))?;
-    assets::relink(&project, asset_id, &path).map(Some)
+    assets::relink(&project, asset_id, &path, &state.user()).map(Some)
 }
 
 /// Adds a copy of the file `asset_id` named "<name> copy".

@@ -5,12 +5,12 @@ use std::fs::File;
 use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
 
-use rusqlite::{OptionalExtension, params};
+use rusqlite::{Connection, OptionalExtension, params};
 use sha2::{Digest, Sha256};
 use uuid::Uuid;
 
 use crate::error::{AppError, AppResult};
-use crate::projects::store::{Project, ProjectState};
+use crate::projects::store::Project;
 use crate::protocol::{Author, new_id, now_ms};
 
 const STORE_DIR: &str = "assets/.versions";
@@ -154,17 +154,67 @@ pub fn keep(project: &Project, content: impl Read) -> AppResult<StoredContent> {
     }
 }
 
+pub fn keep_file(project: &Project, path: &Path) -> AppResult<StoredContent> {
+    keep(project, File::open(path)?)
+}
+
+pub fn has_versions(conn: &Connection, asset_id: Uuid) -> AppResult<bool> {
+    Ok(conn.query_row(
+        "SELECT EXISTS (SELECT 1 FROM asset_versions WHERE asset_id = ?1)",
+        params![asset_id.to_string()],
+        |row| row.get(0),
+    )?)
+}
+
+/// Deletes `asset_id`'s version rows and returns stored hashes no other undeleted version uses.
+pub fn delete_for_asset(conn: &Connection, asset_id: Uuid) -> AppResult<Vec<Hash>> {
+    let id = asset_id.to_string();
+    let hashes: Vec<String> = {
+        let mut stmt = conn.prepare(
+            "SELECT DISTINCT hash FROM asset_versions \
+             WHERE asset_id = ?1 AND deleted_at IS NULL",
+        )?;
+        let rows = stmt.query_map(params![id], |row| row.get(0))?;
+        rows.collect::<Result<_, _>>()?
+    };
+    conn.execute("DELETE FROM asset_versions WHERE asset_id = ?1", params![id])?;
+    let mut unused = Vec::new();
+    for raw in hashes {
+        let still_used: bool = conn.query_row(
+            "SELECT EXISTS (SELECT 1 FROM asset_versions \
+             WHERE hash = ?1 AND deleted_at IS NULL)",
+            params![raw],
+            |row| row.get(0),
+        )?;
+        if !still_used {
+            unused.push(Hash::parse(&raw)?);
+        }
+    }
+    Ok(unused)
+}
+
+pub fn remove_unused_files(project: &Project, hashes: &[Hash]) -> AppResult<()> {
+    for hash in hashes {
+        let path = content_path(project, hash)?;
+        if let Err(err) = std::fs::remove_file(&path) {
+            if err.kind() != io::ErrorKind::NotFound {
+                return Err(err.into());
+            }
+        }
+    }
+    Ok(())
+}
+
 /// Appends the next version unless `stored` matches the Asset's latest; returns its number.
 pub fn record(
-    state: &ProjectState,
+    conn: &Connection,
     asset_id: Uuid,
     stored: &StoredContent,
     author: Option<&Author>,
     reason: VersionReason,
 ) -> AppResult<Option<i64>> {
     let asset = asset_id.to_string();
-    let latest: Option<(i64, String)> = state
-        .conn
+    let latest: Option<(i64, String)> = conn
         .query_row(
             "SELECT number, hash FROM asset_versions WHERE asset_id = ?1 \
              ORDER BY number DESC LIMIT 1",
@@ -177,7 +227,7 @@ pub fn record(
         Some((number, _)) => number + 1,
         None => 1,
     };
-    state.conn.execute(
+    conn.execute(
         "INSERT INTO asset_versions \
          (id, asset_id, number, hash, size_bytes, created_at, author_kind, author_id, \
           reason, restored_from) \
@@ -251,11 +301,11 @@ mod tests {
             )
             .unwrap();
         assert_eq!(
-            record(&state, asset_id, &stored, Some(&author), VersionReason::Added).unwrap(),
+            record(&state.conn, asset_id, &stored, Some(&author), VersionReason::Added).unwrap(),
             Some(1)
         );
         assert_eq!(
-            record(&state, asset_id, &stored, Some(&author), VersionReason::Replaced).unwrap(),
+            record(&state.conn, asset_id, &stored, Some(&author), VersionReason::Replaced).unwrap(),
             None
         );
 
@@ -263,7 +313,8 @@ mod tests {
         let updated = keep(&project, b"next content".as_slice()).unwrap();
         let state = project.lock();
         assert_eq!(
-            record(&state, asset_id, &updated, Some(&author), VersionReason::Replaced).unwrap(),
+            record(&state.conn, asset_id, &updated, Some(&author), VersionReason::Replaced)
+                .unwrap(),
             Some(2)
         );
     }
