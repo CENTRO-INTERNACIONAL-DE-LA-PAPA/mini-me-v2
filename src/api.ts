@@ -15,12 +15,15 @@ import type {
   DataversePage,
   DataverseSearch,
   Downloaded,
+  Imported,
+  TakenChoice,
   KeyAccount,
   ConversationSummary,
   DraftEvent,
   LibraryView,
   FileEntry,
-  FeatureFlag,
+  FeatureFlags,
+  CodeApproval,
   HomeSettings,
   Message,
   MessageStatus,
@@ -28,8 +31,8 @@ import type {
   MiniMeDefinition,
   OpenedDocument,
   QuartoStatus,
-  ReplyDebugSettings,
   ThirdParty,
+  UsageSharing,
   Overview,
   PausedApproval,
   ProjectSummary,
@@ -89,6 +92,8 @@ export const api = {
     component_id: Uuid,
     answer: ApprovalAnswer,
   ) => invoke<void>("answer_approval", { project_id, message_id, component_id, answer }),
+  answerCodeRun: (project_id: Uuid, message_id: Uuid, component_id: Uuid, approved: boolean) =>
+    invoke<void>("answer_code_run", { project_id, message_id, component_id, approved }),
   /** Every reply paused at an approval, across all Projects, newest first. */
   listPausedApprovals: () => invoke<PausedApproval[]>("list_paused_approvals"),
   /** The status of a message; null once it no longer exists. */
@@ -98,8 +103,12 @@ export const api = {
   listProjectActivity: () => invoke<ProjectActivity[]>("list_project_activity"),
 
 
-  /** Opens the native file picker; resolves with the imported Assets (empty if cancelled). */
-  importAssets: (project_id: Uuid) => invoke<AssetRef[]>("import_assets", { project_id }),
+  /** Opens the native file picker; resolves with the imported Assets and the taken names. */
+  importAssets: (project_id: Uuid) => invoke<Imported>("import_assets", { project_id }),
+  resolveImport: (project_id: Uuid, pending_id: Uuid, choice: TakenChoice) =>
+    invoke<AssetRef | null>("resolve_import", { project_id, pending_id, choice }),
+  relinkAsset: (project_id: Uuid, asset_id: Uuid) =>
+    invoke<AssetRef | null>("relink_asset", { project_id, asset_id }),
   listAssets: (project_id: Uuid, query: string) =>
     invoke<AssetRef[]>("list_assets", { project_id, query }),
   /** Imports an image pasted into the composer, sent as raw bytes. */
@@ -115,12 +124,12 @@ export const api = {
     ),
   /** Imports files dropped on the window; the core accepts only the paths of the latest drop. */
   importDropped: (project_id: Uuid, paths: string[]) =>
-    invoke<AssetRef[]>("import_dropped", { project_id, paths }),
-  /** The bytes of a PNG, JPEG, GIF or WebP Asset, for its thumbnail. */
+    invoke<Imported>("import_dropped", { project_id, paths }),
+  /** The bytes of a PNG, JPEG, GIF, WebP or SVG Asset, to draw it. */
   readImageAsset: (project_id: Uuid, asset_id: Uuid) =>
     invoke<ArrayBuffer>("read_image_asset", { project_id, asset_id }),
   getOverview: (project_id: Uuid) => invoke<Overview>("get_overview", { project_id }),
-  /** Features a chart or table on the Overview; `null` clears it. */
+  /** Features a chart, table or image on the Overview; `null` clears it. */
   featureComponent: (project_id: Uuid, component_id: Uuid | null) =>
     invoke<void>("feature_component", { project_id, component_id }),
   /** Asks the model chosen in Settings for a new summary; resolves with the updated Overview. */
@@ -141,6 +150,8 @@ export const api = {
   /** Creates an empty `.qmd` document titled `title`, with the user's name as author. */
   createDocument: (project_id: Uuid, title: string) =>
     invoke<AssetRef>("create_document", { project_id, title }),
+  saveChartSvg: (project_id: Uuid, title: string, svg: string) =>
+    invoke<AssetRef>("save_chart_svg", { project_id, title, svg }),
   readDocument: (project_id: Uuid, asset_id: Uuid) =>
     invoke<OpenedDocument>("read_document", { project_id, asset_id }),
   /** Saves the document's text, and moves its threads and suggestions to `anchors`. */
@@ -279,9 +290,7 @@ export const api = {
     invoke<void>("save_api_key", { provider, key }),
   removeApiKey: (provider: KeyAccount) => invoke<void>("remove_api_key", { provider }),
   setRoutingThreshold: (threshold: number) => invoke<void>("set_routing_threshold", { threshold }),
-  setShowJevAnswers: (show: boolean) => invoke<void>("set_show_jev_answers", { show }),
-  setShowJevAsked: (show: boolean) => invoke<void>("set_show_jev_asked", { show }),
-  setReplyDebug: (debug: ReplyDebugSettings) => invoke<void>("set_reply_debug", { debug }),
+  setShowDebug: (show: boolean) => invoke<void>("set_show_debug", { show }),
   /** Deletes every debug record of the Project. */
   clearDebugRecords: (project_id: Uuid) => invoke<void>("clear_debug_records", { project_id }),
   /** Opens the sidecar log in the system's default app for it. */
@@ -290,17 +299,21 @@ export const api = {
   getThirdParty: () => invoke<ThirdParty | null>("get_third_party"),
   /** Whether to open What's new now; true once after the app updated, never in Mini-Me Canary. */
   takeWhatsNew: () => invoke<boolean>("take_whats_new"),
+  getOnboardingDue: () => invoke<boolean>("get_onboarding_due"),
+  finishOnboarding: () => invoke<void>("finish_onboarding"),
   /** Whether developer options are shown: on in Mini-Me Canary and off in Mini-Me until set. */
   getDeveloperMode: () => invoke<boolean>("get_developer_mode"),
   setDeveloperMode: (on: boolean) => invoke<void>("set_developer_mode", { on }),
-  /** The feature flags that are on. */
-  listFeatureFlags: () => invoke<FeatureFlag[]>("list_feature_flags"),
-  /** Turns on the flag `id` names; fails with the code `wrong_id` when it is none. */
-  unlockFeatureFlag: (id: string) => invoke<FeatureFlag>("unlock_feature_flag", { id }),
-  /** Turns the flag off; only its key turns it on again. */
-  lockFeatureFlag: (id: string) => invoke<void>("lock_feature_flag", { id }),
+  getUsageSharing: () => invoke<UsageSharing>("get_usage_sharing"),
+  setShareUsageData: (on: boolean) => invoke<UsageSharing>("set_share_usage_data", { on }),
+  listFeatureFlags: () => invoke<FeatureFlags>("list_feature_flags"),
+  /** Lists the flag `id` names, switched on; fails with the code `wrong_id` when it is none. */
+  addFeatureFlag: (id: string) => invoke<void>("add_feature_flag", { id }),
+  setFeatureFlag: (id: string, on: boolean) => invoke<void>("set_feature_flag", { id, on }),
   getHomeSettings: () => invoke<HomeSettings>("get_home_settings"),
   setShowHomeMiniMes: (show: boolean) => invoke<void>("set_show_home_mini_mes", { show }),
+  getCodeApproval: () => invoke<CodeApproval>("get_code_approval"),
+  setCodeApproval: (approval: CodeApproval) => invoke<void>("set_code_approval", { approval }),
 
   /** Opens Ai2's sign-in page; the status then turns `pending` and later `signed_in`. */
   ai2StartSignIn: () => invoke<void>("ai2_start_sign_in"),

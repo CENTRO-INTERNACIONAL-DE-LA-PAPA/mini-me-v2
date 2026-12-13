@@ -6,10 +6,10 @@ import type {
 } from "../../protocol/types";
 
 /** One model call as the "[DEBUG] AI" block shows it: its record, its whole input rebuilt from
- * the calls it continues (null when the input was not stored), and the tools it asked for. */
+ * the calls it continues, and the tools it asked for. */
 interface ModelCallView {
   call: ModelCallRecord;
-  input: DebugMessage[] | null;
+  input: DebugMessage[];
   tools: ToolCallRecord[];
 }
 
@@ -34,8 +34,7 @@ export function modelCalls(records: ReplyRecord[]): ModelCallView[] {
 function wholeInput(
   call: ModelCallRecord,
   earlier: Map<string, ModelCallView>,
-): DebugMessage[] | null {
-  if (!call.messages) return null;
+): DebugMessage[] {
   const before = call.continues ? earlier.get(call.continues)?.input : null;
   return before ? [...before, ...call.messages] : call.messages;
 }

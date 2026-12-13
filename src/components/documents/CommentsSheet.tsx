@@ -4,12 +4,13 @@ import { Button } from "@/components/ui/button";
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { cn } from "@/lib/utils";
 import { ChevronDownIcon, ChevronLeftIcon, ChevronUpIcon } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { count, formatClock } from "../../lib/format";
-import type { CommentThread, Uuid } from "../../protocol/types";
-import { Composer } from "../chat/Composer";
+import type { CommentThread, MiniMe, Uuid } from "../../protocol/types";
+import { Composer, type ComposerHandle } from "../chat/Composer";
 import { MessageItem } from "../chat/MessageItem";
 import { useConversation } from "../chat/useConversation";
+import { ComposerDraftContext } from "../interactive/logic";
 import { ItemMenu } from "../shell/ItemMenu";
 import { ToolSheet, ToolSheetHeading } from "../shell/Sheet";
 import type { Placement } from "./anchors";
@@ -193,6 +194,14 @@ function ThreadView({
 }) {
   const { state, error } = useConversation(projectId, thread.conversation_id);
   const replying = state.messages.some((m) => m.status === "streaming" || m.status === "paused");
+  const composer = useRef<ComposerHandle>(null);
+  const canReply = !detached && !thread.resolved;
+  const prefillComposer = useCallback(
+    (miniMe: MiniMe | undefined, text: string) => {
+      composer.current?.prefill(miniMe, text);
+    },
+    [],
+  );
 
   // The list's counts and the source's suggestions follow new messages and finished replies.
   const activity = useRef(onActivity);
@@ -205,6 +214,7 @@ function ThreadView({
   // `grid-cols-1` keeps the columns at the sheet's width, so a long passage truncates instead
   // of widening the sheet.
   return (
+    <ComposerDraftContext.Provider value={canReply ? prefillComposer : null}>
     <div className="grid grid-cols-1 gap-4">
       <nav className="-mx-2 flex items-center gap-1">
         <Button variant="ghost" size="sm" onClick={onBack}>
@@ -268,9 +278,10 @@ function ThreadView({
         </div>
       )}
       {error && <ErrorText>{error}</ErrorText>}
-      {!detached && !thread.resolved && (
+      {canReply && (
         <div className="sticky bottom-0 bg-background pt-1">
           <Composer
+            ref={composer}
             projectId={projectId}
             conversationId={thread.conversation_id}
             replying={replying}
@@ -281,5 +292,6 @@ function ThreadView({
         </div>
       )}
     </div>
+    </ComposerDraftContext.Provider>
   );
 }

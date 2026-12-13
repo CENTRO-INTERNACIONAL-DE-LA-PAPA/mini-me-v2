@@ -89,8 +89,7 @@
         "component": { "component_id": "0199d0a0-0000-7000-8000-000000000701" },
         "tools": ["show_table", "save_file"],
         "hand_off": { "mini_me_id": "0199d0a0-0000-7000-8000-000000000702" },
-        "mini_mes": [],
-        "debug": { "input": true, "details": true, "tools": false }
+        "mini_mes": []
       },
       "resume": {
         "state": "eyJmb3JtYXQiOjF9",
@@ -191,6 +190,42 @@
       }
     },
     {
+      "type": "model_call.started",
+      "run_id": "0199d0a0-0000-7000-8000-000000000301",
+      "id": "0199d0a0-0000-7000-8000-000000000401",
+      "call_id": "0199d0a0-0000-7000-8000-000000000311",
+      "provider": "anthropic",
+      "model": "claude-sonnet-5-5"
+    },
+    {
+      "type": "model_call.finished",
+      "run_id": "0199d0a0-0000-7000-8000-000000000301",
+      "id": "0199d0a0-0000-7000-8000-000000000401",
+      "status": "success",
+      "error_code": null,
+      "tokens_in": 850,
+      "tokens_out": 120,
+      "duration_ms": 1200,
+      "ttft_ms": 300
+    },
+    {
+      "type": "run.logic",
+      "run_id": "0199d0a0-0000-7000-8000-000000000301",
+      "call_id": "0199d0a0-0000-7000-8000-000000000311",
+      "kind": "action",
+      "text": "Read field-trial.csv (240 rows, 12 columns).",
+      "component_ids": ["0199d0a0-0000-7000-8000-000000000701"]
+    },
+    {
+      "type": "run.logic",
+      "run_id": "0199d0a0-0000-7000-8000-000000000301",
+      "call_id": "0199d0a0-0000-7000-8000-000000000311",
+      "kind": "assumption",
+      "text": "Read the first sheet \"2024\" of harvest.xlsx (other sheets: \"2023\").",
+      "correction": "Use a different sheet of harvest.xlsx instead of \"2024\": ",
+      "component_ids": []
+    },
+    {
       "type": "step.started",
       "run_id": "0199d0a0-0000-7000-8000-000000000301",
       "step_id": "summarize",
@@ -225,6 +260,13 @@
       "call_id": "0199d0a0-0000-7000-8000-000000000311",
       "method": "asset.read",
       "params": { "asset_id": "0199d0a0-0000-7000-8000-000000000201", "offset": 0, "length": 1048576 }
+    },
+    {
+      "type": "core.request",
+      "request_id": "7b3e4d9a1c2f4e6d8a0b3c4d5e6f7081",
+      "call_id": "0199d0a0-0000-7000-8000-000000000311",
+      "method": "code.run",
+      "params": { "code": "print(1 + 1)", "inputs": ["0199d0a0-0000-7000-8000-000000000201"] }
     },
     {
       "type": "route.done",

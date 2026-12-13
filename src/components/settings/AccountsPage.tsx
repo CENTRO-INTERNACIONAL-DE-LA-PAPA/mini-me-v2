@@ -9,27 +9,14 @@ import { useEffect, useState, type FormEvent } from "react";
 
 import { api, errorMessage } from "../../api";
 
-import type { Ai2Status, AiSettings, KeyAccount, ProviderId } from "../../protocol/types";
+import type { Ai2Status, AiSettings, KeyAccount } from "../../protocol/types";
 
 import { ErrorText } from "../shell/ErrorText";
 
 import { AccountCard, StatusLabel } from "./SettingRows";
 
-export const PROVIDERS: { id: ProviderId; name: string }[] = [
-  { id: "openai", name: "OpenAI" },
-  { id: "anthropic", name: "Anthropic" },
-  { id: "google", name: "Google" },
-  { id: "openrouter", name: "OpenRouter" },
-  { id: "custom", name: "Custom" },
-];
-
-const ACCOUNT_NAMES: Partial<Record<KeyAccount, string>> = {
-  typesafe: "Typesafe",
-  dataverse: "CIP Dataverse",
-};
-
-export const providerName = (id: KeyAccount) =>
-  ACCOUNT_NAMES[id] ?? PROVIDERS.find((p) => p.id === id)?.name ?? id;
+export const accountName = (settings: AiSettings, id: KeyAccount) =>
+  settings.accounts.find((account) => account.id === id)?.name ?? id;
 
 export function AccountsPage({ settings, onChanged }: { settings: AiSettings; onChanged: () => void }) {
   return (
@@ -51,6 +38,7 @@ export function AccountsPage({ settings, onChanged }: { settings: AiSettings; on
         <ul className="grid gap-2">
           <KeyRow
             account="typesafe"
+            name={accountName(settings, "typesafe")}
             saved={settings.saved_keys.includes("typesafe")}
             hint="Add a key so Mini-Me can choose who answers"
             onChanged={onChanged}
@@ -64,6 +52,7 @@ export function AccountsPage({ settings, onChanged }: { settings: AiSettings; on
         <ul className="grid gap-2">
           <KeyRow
             account="dataverse"
+            name={accountName(settings, "dataverse")}
             saved={settings.saved_keys.includes("dataverse")}
             hint="Add a token for restricted datasets"
             onChanged={onChanged}
@@ -149,11 +138,13 @@ function Ai2Row() {
 /** A provider or service: whether its key is saved, and a field to add, replace or remove it. */
 export function KeyRow({
   account,
+  name,
   saved,
   hint,
   onChanged,
 }: {
   account: KeyAccount;
+  name: string;
   saved: boolean;
   hint: string;
   onChanged: () => void;
@@ -161,7 +152,6 @@ export function KeyRow({
   const [editing, setEditing] = useState(false);
   const [key, setKey] = useState("");
   const [error, setError] = useState<string | null>(null);
-  const name = providerName(account);
 
   async function save(event: FormEvent) {
     event.preventDefault();

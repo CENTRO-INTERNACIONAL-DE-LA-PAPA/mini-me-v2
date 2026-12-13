@@ -27,10 +27,11 @@ import {
   List,
   OriginBadge,
   Row,
+  SaveButton,
   TraitIcon,
 } from "./LibraryParts";
 import { MainSheet } from "../shell/Sheet";
-import type { View } from "../shell/view";
+import type { MiniMeView, View } from "../shell/view";
 import { refreshMiniMes } from "../../hooks/useMiniMes";
 import { StepInspector } from "../workflow/StepInspector";
 import { WorkflowCanvas } from "../workflow/WorkflowCanvas";
@@ -59,17 +60,24 @@ const EMPTY: MiniMeDefinition = {
 export function MiniMeEditor({
   id,
   from,
+  kept,
+  keptTab,
+  savedAt,
   onOpen,
   onBack,
 }: {
   id?: string;
   from?: string;
+  kept?: MiniMeDefinition;
+  keptTab?: string;
+  savedAt?: number;
   onOpen: (view: View) => void;
   onBack: () => void;
 }) {
   const { library, draft, setDraft, problems, save, remove } = useDefinitionDraft({
     id,
     from,
+    kept,
     open: (id) => api.getMiniMe(id),
     source: async (from) => ({ ...(await api.getMiniMe(from)), built_in: false }),
     names: (library) => library.mini_mes.map((m) => m.name),
@@ -78,7 +86,7 @@ export function MiniMeEditor({
     remove: api.deleteMiniMe,
     onSaved: (id) => {
       refreshMiniMes();
-      onOpen({ kind: "mini-me", id });
+      onOpen({ kind: "mini-me", id, savedAt: Date.now() });
     },
     onRemoved: () => {
       refreshMiniMes();
@@ -86,7 +94,7 @@ export function MiniMeEditor({
     },
   });
   const [selected, setSelected] = useState<string | null>(null);
-  const [tab, setTab] = useState("appearance");
+  const [tab, setTab] = useState(keptTab ?? "appearance");
 
   if (!library || !draft) {
     return problems ? (
@@ -105,6 +113,9 @@ export function MiniMeEditor({
   }
 
   const readOnly = draft.built_in || !!library.unreadable;
+  const here: MiniMeView = { kind: "mini-me", id, from, draft, tab };
+  const openFromHere = (view: View) =>
+    onOpen(view.kind === "trait" ? { ...view, back: here } : view);
   const update = (change: Partial<MiniMeDefinition>) => setDraft({ ...draft, ...change });
   const setSteps = (steps: WorkflowStep[]) => update({ workflow: { steps } });
   const used = traitIds(draft.workflow.steps).flatMap((t) => {
@@ -153,9 +164,12 @@ export function MiniMeEditor({
                     Delete
                   </ConfirmButton>
                 )}
-                <Button disabled={readOnly} onClick={save}>
-                  Save
-                </Button>
+                <SaveButton
+                  saved="Saved Mini-Me"
+                  savedAt={savedAt}
+                  disabled={readOnly}
+                  onSave={save}
+                />
               </>
             )
           }
@@ -190,7 +204,7 @@ export function MiniMeEditor({
                     name={t.name}
                     description={t.description}
                     details={<OriginBadge builtIn={t.built_in} />}
-                    onOpen={() => onOpen({ kind: "trait", id: t.id })}
+                    onOpen={() => openFromHere({ kind: "trait", id: t.id })}
                   />
                 ))}
               </List>
@@ -212,7 +226,7 @@ export function MiniMeEditor({
           editable={!readOnly}
           onChange={setSteps}
           onSelect={setSelected}
-          onOpen={onOpen}
+          onOpen={openFromHere}
         />
       )}
     </Tabs>

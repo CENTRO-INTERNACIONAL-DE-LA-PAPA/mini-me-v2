@@ -21,12 +21,16 @@ const RESOURCES = join(ROOT, "src-tauri", "resources");
 const SIDECAR = join(RESOURCES, "sidecar");
 const OUT = join(RESOURCES, "third-party.json");
 
-// Packages whose metadata declares no license, with what their repository says.
+// Packages whose metadata declares no license, or none readable as one, with what their
+// repository says.
 const DECLARED = {
   "asta-agent": { license: "Apache-2.0", repository: "https://github.com/allenai/asta-plugins" },
   "asta-artifact": { license: "Apache-2.0", repository: "https://github.com/allenai/asta-plugins" },
   "asta-credits": { license: "Apache-2.0", repository: "https://github.com/allenai/asta-plugins" },
   "asta-types": { license: "Apache-2.0", repository: "https://github.com/allenai/asta-plugins" },
+  cycler: { license: "BSD-3-Clause" },
+  kiwisolver: { license: "BSD-3-Clause" },
+  matplotlib: { license: "Matplotlib License (PSF-based)" },
 };
 
 // Dev dependencies whose own files are built into the interface, though their dependencies are

@@ -13,7 +13,7 @@ use crate::projects::store::ProjectState;
 pub const MAX_PREVIEW_BYTES: usize = 2 * 1024 * 1024;
 
 /// Kinds only the core creates, such as a paused Workflow's approval and a reply's hand-off.
-const CORE_KINDS: [&str; 2] = ["approval", "hand-off"];
+const CORE_KINDS: [&str; 4] = ["approval", "hand-off", "code-run", "code-output"];
 
 /// Refuses a component of a kind only the core creates (`component_not_allowed`), and one
 /// with an empty `text`, a `preview` larger than `MAX_PREVIEW_BYTES` or a source that is not an
@@ -74,10 +74,8 @@ mod tests {
 
     #[test]
     fn a_traits_component_needs_text_a_small_preview_a_known_source_and_a_kind_traits_may_add() {
-        let (dir, project) = temp_project();
-        let source = dir.path().join("trial.csv");
-        std::fs::write(&source, "yield\n1").unwrap();
-        let asset = assets::import(&project, &source, &user()).unwrap();
+        let (_dir, project) = temp_project();
+        let asset = assets::import_bytes(&project, "trial.csv", "text/csv", b"yield\n1", &user()).unwrap();
         let state = project.lock();
         let code = |kind, preview: &Value, text, source| {
             check(&state, kind, (preview, text), source)
@@ -90,7 +88,7 @@ mod tests {
             None
         );
         assert_eq!(code("table", &json!({}), "t", Some(asset.id)), None);
-        for kind in ["approval", "hand-off"] {
+        for kind in CORE_KINDS {
             assert_eq!(
                 code(kind, &json!({}), "t", None).as_deref(),
                 Some("component_not_allowed")

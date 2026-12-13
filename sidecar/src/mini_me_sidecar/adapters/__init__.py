@@ -1,5 +1,6 @@
 from mini_me_sidecar.adapters.asta import FindPapers, Theorize
 from mini_me_sidecar.adapters.base import Adapter, AdapterInfo
+from mini_me_sidecar.adapters.code import Code
 from mini_me_sidecar.adapters.data import DATA_TRAITS
 from mini_me_sidecar.adapters.dataverse import SearchDataverse
 from mini_me_sidecar.adapters.echo import Echo
@@ -12,6 +13,7 @@ def load_adapters() -> dict[str, Adapter]:
     adapters: list[Adapter] = [
         Echo(),
         Prompt(),
+        Code(),
         FindPapers(),
         Theorize(),
         *DATA_TRAITS,

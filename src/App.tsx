@@ -20,6 +20,7 @@ import { SettingsView } from "./components/settings/SettingsView";
 import { LicenseView } from "./components/shell/LicenseView";
 import { ThirdPartyView } from "./components/shell/ThirdPartyView";
 import { WhatsNewView } from "./components/shell/WhatsNewView";
+import { WelcomePanel } from "./components/shell/WelcomePanel";
 import { AppSidebar } from "./components/shell/AppSidebar";
 import { MainSheet } from "./components/shell/Sheet";
 import type { View } from "./components/shell/view";
@@ -31,6 +32,7 @@ export default function App() {
   const [project, setProject] = useState<ProjectSummary | null>(null);
   const [conversations, setConversations] = useState<ConversationSummary[]>([]);
   const [fileCount, setFileCount] = useState(0);
+  const [welcoming, setWelcoming] = useState(false);
   const [view, setView] = useState<View>({ kind: "home" });
   const [error, setError] = useState<string | null>(null);
 
@@ -82,11 +84,16 @@ export default function App() {
     refreshConversations();
   }, [runningKey, filesChanged, refreshConversations]);
 
-  // The first start after an update opens What's new once, over Home.
+  // At launch: What's new once after an update, over Home, and the welcome panel until onboarding
+  // is done.
   useEffect(() => {
     api
       .takeWhatsNew()
       .then((show) => show && setView((from) => ({ kind: "whats-new", from })))
+      .catch(() => {});
+    api
+      .getOnboardingDue()
+      .then(setWelcoming)
       .catch(() => {});
   }, []);
 
@@ -207,6 +214,7 @@ export default function App() {
             onOpenReply={openConversation}
           />
         </SidebarInset>
+        {welcoming && <WelcomePanel onDone={() => setWelcoming(false)} />}
       </SidebarProvider>
     </TooltipProvider>
   );
@@ -289,6 +297,9 @@ function Main({
           key={`${view.id ?? ""}-${view.from ?? ""}`}
           id={view.id}
           from={view.from}
+          kept={view.draft}
+          keptTab={view.tab}
+          savedAt={view.savedAt}
           onOpen={onNavigate}
           onBack={() => onNavigate({ kind: "library", tab: "mini-mes" })}
         />
@@ -299,8 +310,10 @@ function Main({
           key={`${view.id ?? ""}-${view.from ?? ""}`}
           id={view.id}
           from={view.from}
+          back={view.back}
+          savedAt={view.savedAt}
           onOpen={onNavigate}
-          onBack={() => onNavigate({ kind: "library", tab: "traits" })}
+          onBack={() => onNavigate(view.back ?? { kind: "library", tab: "traits" })}
         />,
       );
     case "overview":

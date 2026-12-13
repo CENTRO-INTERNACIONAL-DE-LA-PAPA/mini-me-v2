@@ -1,26 +1,25 @@
 import { Badge } from "@/components/ui/badge";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { cn } from "@/lib/utils";
-import { memo, useCallback, useState } from "react";
+import { memo, useCallback, useMemo, useState } from "react";
 import { errorMessage } from "../../api";
 import type { MessageView, Reaction } from "../../protocol/eventStore";
 import { segments } from "../../protocol/references";
-import type { AssetRef, MiniMe } from "../../protocol/types";
-import { formatClock, formatSize } from "../../lib/format";
+import type { LogicEntry, MessageStep, MiniMe } from "../../protocol/types";
+import { formatClock } from "../../lib/format";
 import { approvalState } from "../interactive/approval";
-import { InteractiveComponent } from "../interactive/InteractiveComponent";
+import { ComponentCard } from "../interactive/ComponentCard";
+import { LogicPanel, LogicToggle, ReplyLogicContext } from "../interactive/logic";
 import { JevDebugBlock } from "./JevDebugBlock";
 import { ReplyDebugBlock } from "./ReplyDebugBlock";
 import { Markdown } from "./Markdown";
 import { MiniMeAvatar } from "../minime/MiniMeAvatar";
 import { MiniMePill } from "../minime/MiniMePill";
 import { MiniMeSurface } from "../minime/MiniMeSurface";
-import { ReferenceChip } from "./ReferenceChip";
-import { useFileExists } from "./existingFiles";
+import { FileCard } from "./FileChip";
 import { TextComponentChip } from "./TextComponentChip";
 import { useDeveloperMode } from "../../hooks/useDeveloperMode";
-import { useJevDebug } from "../../hooks/useJevDebug";
-import { useReplyDebug } from "../../hooks/useReplyDebug";
+import { useShowDebug } from "../../hooks/useShowDebug";
 import { useMiniMes } from "../../hooks/useMiniMes";
 import { useOpenFile } from "../documents/openDocument";
 import { isDocument } from "../files/files";
@@ -79,8 +78,7 @@ export const MessageItem = memo(function MessageItem({
   const [error, setError] = useState<string | null>(null);
   const miniMes = useMiniMes();
   const developer = useDeveloperMode();
-  const jevDebug = useJevDebug();
-  const replyDebug = useReplyDebug();
+  const showDebug = useShowDebug();
   const { name, miniMe: authorMiniMe } = author(message, miniMes);
 
   const miniMe = (id: string) => miniMes.find((m) => m.id === id);
@@ -93,6 +91,17 @@ export const MessageItem = memo(function MessageItem({
   // An approval shows only while it asks; once answered, the progress card shows its answer.
   const shown = own.filter(
     (c) => c.kind !== "approval" || approvalState(c.answer, message.status) === "asking",
+  );
+  const replyLogic = useMemo(
+    () => ({ logic: message.logic, miniMe: authorMiniMe, miniMeName: name }),
+    [message.logic, authorMiniMe, name],
+  );
+  const visibleLogic = useMemo(
+    () =>
+      selectedStep
+        ? message.logic.filter((entry) => entry.step_index === selected)
+        : message.logic,
+    [message.logic, selectedStep, selected],
   );
 
   const openFile = useOpenFile(projectId, { onError: (e) => setError(errorMessage(e)) });
@@ -130,16 +139,22 @@ export const MessageItem = memo(function MessageItem({
   );
 
   const attachments = message.attachments.length > 0 && (
-    <div className="flex flex-wrap gap-2">
+    <div className="flex max-w-full gap-2 overflow-x-auto">
       {message.attachments.map((asset) => (
-        <AttachmentChip key={asset.id} asset={asset} onOpen={() => open(asset.id)} />
+        <FileCard
+          key={asset.id}
+          id={asset.id}
+          name={asset.name}
+          sizeBytes={asset.size_bytes}
+          onOpen={() => open(asset.id)}
+        />
       ))}
     </div>
   );
 
   const notes = (
     <>
-      {(fromUser || handedOff) && !compact && developer && (jevDebug.answers || jevDebug.asked) && (
+      {(fromUser || handedOff) && !compact && developer && showDebug && (
         <JevDebugBlock
           projectId={projectId}
           messageId={message.id}
@@ -180,13 +195,11 @@ export const MessageItem = memo(function MessageItem({
     );
   }
 
-  const debugged =
-    !compact &&
-    developer &&
-    (replyDebug.reply_input || replyDebug.reply_details || replyDebug.reply_tools);
+  const debugged = !compact && developer && showDebug;
 
   return (
     <div className="flex flex-col gap-2">
+      <ReplyLogicContext.Provider value={replyLogic}>
       <MiniMeSurface
         miniMe={authorMiniMe}
         render={<article />}
@@ -260,16 +273,13 @@ export const MessageItem = memo(function MessageItem({
         )}
         {!selectedStep && shown.length > 0 && (
           <div className="flex min-w-0 flex-col gap-3">
-            {shown.map((component) => (
-              <InteractiveComponent
-                key={component.id}
-                component={component}
-                projectId={projectId}
-                messageId={message.id}
-                replyStatus={message.status}
-                color={authorMiniMe?.colors.solid}
-              />
-            ))}
+            <StepComponents
+              components={shown}
+              projectId={projectId}
+              messageId={message.id}
+              replyStatus={message.status}
+              color={authorMiniMe?.colors.solid}
+            />
           </div>
         )}
         {message.status === "streaming" && message.progress && (
@@ -279,14 +289,51 @@ export const MessageItem = memo(function MessageItem({
           </p>
         )}
         {attachments}
+        <ReplyLogicSection
+          entries={visibleLogic}
+          steps={selectedStep ? undefined : message.steps}
+          miniMe={authorMiniMe}
+          miniMeName={name}
+        />
         <ReactionPills reactions={message.reactions} miniMe={miniMe} />
         {notes}
       </MiniMeSurface>
+      </ReplyLogicContext.Provider>
       {/* Outside the reply's colours, where it reads as a developer note, not part of the reply. */}
       {debugged && <ReplyDebugBlock projectId={projectId} messageId={message.id} />}
     </div>
   );
 });
+
+function ReplyLogicSection({
+  entries,
+  steps,
+  miniMe,
+  miniMeName,
+}: {
+  entries: LogicEntry[];
+  steps?: MessageStep[];
+  miniMe?: MiniMe;
+  miniMeName: string;
+}) {
+  const [open, setOpen] = useState(false);
+  if (entries.length === 0) return null;
+  return (
+    <div className="flex flex-col items-start gap-2">
+      <LogicToggle open={open} onToggle={() => setOpen((current) => !current)} />
+      {open && (
+        <ComponentCard>
+          <LogicPanel
+            entries={entries}
+            steps={steps}
+            miniMe={miniMe}
+            miniMeName={miniMeName}
+          />
+        </ComponentCard>
+      )}
+    </div>
+  );
+}
 
 function ReactionPills({
   reactions,
@@ -341,18 +388,3 @@ function ReactionPills({
   );
 }
 
-/** A file attached to a message: it opens the file, or says that the file was removed. */
-function AttachmentChip({ asset, onOpen }: { asset: AssetRef; onOpen: () => void }) {
-  if (!useFileExists(asset.id)) {
-    return (
-      <ReferenceChip title="This file was deleted" className="text-muted-foreground">
-        {asset.name} (Deleted)
-      </ReferenceChip>
-    );
-  }
-  return (
-    <ReferenceChip title="Open file" onOpen={onOpen}>
-      {asset.name} ({formatSize(asset.size_bytes)})
-    </ReferenceChip>
-  );
-}

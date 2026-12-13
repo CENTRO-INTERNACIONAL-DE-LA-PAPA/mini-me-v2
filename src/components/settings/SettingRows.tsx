@@ -45,6 +45,7 @@ export function SwitchRow({
   id,
   label,
   description,
+  status,
   checked,
   disabled,
   error,
@@ -53,6 +54,7 @@ export function SwitchRow({
   id: string;
   label: string;
   description: ReactNode;
+  status?: ReactNode;
   checked: boolean;
   disabled?: boolean;
   error?: string | null;
@@ -70,7 +72,13 @@ export function SwitchRow({
   }
 
   return (
-    <SettingRow label={label} htmlFor={id} description={description} error={failed ?? error}>
+    <SettingRow
+      label={label}
+      htmlFor={id}
+      description={description}
+      status={status}
+      error={failed ?? error}
+    >
       <Switch
         id={id}
         checked={checked}

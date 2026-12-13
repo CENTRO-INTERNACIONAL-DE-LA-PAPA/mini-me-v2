@@ -45,14 +45,14 @@ SHALL NOT include their content; the model reads content with the read tools.
 
 ### Requirement: Tools offered to the model
 A prompt-based Trait's model SHALL be offered, on every call, every tool that has a form for
-models: read-a-file, read-a-component, hand-off, save-a-file, show-a-table, write-a-document and
-suggest. The tools offered SHALL NOT depend on the Trait, nor on whether the call answers a
+models: read-a-file, read-a-component, hand-off, save-a-file, show-a-table, show-an-image,
+write-a-document and suggest. The tools offered SHALL NOT depend on the Trait, nor on whether the call answers a
 comment thread.
 
 #### Scenario: Assistant's tools
 - **WHEN** Assistant answers in a Conversation
 - **THEN** its model is offered read-a-file, read-a-component, hand-off, save-a-file,
-  show-a-table, write-a-document and suggest
+  show-a-table, show-an-image, write-a-document and suggest
 
 #### Scenario: Assistant in a comment thread
 - **WHEN** Assistant answers "@Assistant is this clear?" in a comment thread
@@ -115,10 +115,12 @@ no further round or tool once the reply is stopped.
 #### Scenario: Stopped mid-way
 - **WHEN** the user stops the reply while the model is in its second round
 - **THEN** no further tool is called, and no later file is saved
+
 ### Requirement: Likely tools in the request
-When a call's `context.tools` is not empty, a prompt-based Trait's model request SHALL name
-those tools as likely useful, in their order. The model SHALL still be offered every tool, and
-an empty `context.tools` SHALL add nothing to the request.
+When a call's `context.tools` is not empty, a prompt-based or code Trait's model request SHALL
+name those of the tools it is offered as likely useful, in their order. The model SHALL still be
+offered every tool its adapter offers, and an empty `context.tools`, or one naming none of them,
+SHALL add nothing to the request.
 
 #### Scenario: Hint
 - **WHEN** a call's `context.tools` is `["show_table", "save_file"]`
@@ -128,3 +130,35 @@ an empty `context.tools` SHALL add nothing to the request.
 #### Scenario: No hint
 - **WHEN** a call's `context.tools` is empty
 - **THEN** its first request names no likely tools
+
+#### Scenario: A tool Coder does not have
+- **WHEN** Coder's call has `context.tools` `["suggest", "read_file"]`
+- **THEN** its first request names only read_file as likely useful
+
+### Requirement: Tool calls are recorded as logic entries
+Every Tool call executed by a `prompt` or `code` adapter (`read_file`, `read_component`,
+`save_file`, `show_table`, `show_image`, `write_document`, `suggest`, `hand_off`,
+`run_python`) SHALL emit one short plain-language `"action"` entry via `run.logic` naming the
+file, component, target Mini-Me or run outcome. Entries SHALL never include raw prompts, raw
+JSON, Python source code, stack traces or secrets. Calls that invoke no Tools SHALL emit no
+logic entries.
+
+#### Scenario: Coder runs Python and saves a file
+- **WHEN** Coder calls `run_python` with `field_trial.csv` and saves `means_by_variety.csv`
+- **THEN** the reply records a plain-language entry naming `field_trial.csv` and
+  `means_by_variety.csv` without including Python source code or raw stdout
+
+#### Scenario: Assistant answers directly without Tools
+- **WHEN** the user sends "@Assistant what is late blight?" and Assistant calls no Tool
+- **THEN** zero `run.logic` frames are sent for that reply
+
+### Requirement: Table and Excel Tool logic linking
+`show_table` SHALL attach its returned `component_id` in `component_ids` so the resulting
+`table` card offers `"Show logic"`. When `read_file` or `show_table` reads a multi-sheet Excel
+Asset and defaults to its first sheet, it SHALL also emit an `"assumption"` entry naming the
+sheet and file (linked to `[component_id]` for `show_table`).
+
+#### Scenario: Assistant reads a file and shows a table
+- **WHEN** Assistant calls `read_file` on `field_notes.txt` and `show_table` on `yields.csv`
+- **THEN** the reply records one entry for reading `field_notes.txt` (`component_ids: []`) and
+  one for showing `yields.csv` linked to the `table` component's ID, with no raw JSON

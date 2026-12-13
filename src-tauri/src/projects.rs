@@ -9,13 +9,14 @@ pub mod project_activity;
 pub mod store;
 
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use rusqlite::{Connection, OptionalExtension, params};
 use serde::Serialize;
 use uuid::Uuid;
 
+use crate::accounts::settings::Consent;
 use crate::conversations;
 use crate::documents::quarto;
 use crate::error::{AppError, AppResult};
@@ -29,10 +30,6 @@ const CANARY_DATA_FOLDER_NAME: &str = "Mini-Me Data (Canary)";
 const MAX_NAME_CHARS: usize = 100;
 /// How long a read-only read waits while the Project's own connection is writing.
 const READ_BUSY_TIMEOUT: Duration = Duration::from_millis(500);
-const WINDOWS_RESERVED: &[&str] = &[
-    "CON", "PRN", "AUX", "NUL", "COM1", "COM2", "COM3", "COM4", "COM5", "COM6", "COM7", "COM8",
-    "COM9", "LPT1", "LPT2", "LPT3", "LPT4", "LPT5", "LPT6", "LPT7", "LPT8", "LPT9",
-];
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct ProjectSummary {
@@ -79,27 +76,6 @@ pub fn validate_name(name: &str) -> AppResult<String> {
     Ok(trimmed.to_string())
 }
 
-/// A name valid for a file or folder on Windows, macOS and Linux; documents are named this way too.
-pub fn folder_name(name: &str) -> String {
-    let replaced: String = name
-        .chars()
-        .map(|c| match c {
-            '<' | '>' | ':' | '"' | '/' | '\\' | '|' | '?' | '*' => '-',
-            c if c.is_control() => '-',
-            c => c,
-        })
-        .collect();
-    let mut folder = replaced.trim().trim_end_matches(['.', ' ']).to_string();
-    if folder.is_empty() {
-        folder = "Project".to_string();
-    }
-    let stem = folder.split('.').next().unwrap_or_default().to_ascii_uppercase();
-    if WINDOWS_RESERVED.contains(&stem.as_str()) {
-        folder.push('_');
-    }
-    folder
-}
-
 /// Creates a Project named `name` in a folder named by its ID, so the folder never changes when
 /// the Project is renamed and never collides with another.
 pub fn create(data_root: &Path, name: &str) -> AppResult<ProjectSummary> {
@@ -139,6 +115,11 @@ pub fn wait_until_alone(project: &Arc<Project>, limit: Duration) -> bool {
 /// Running replies must be stopped and the Project closed first.
 pub fn delete(folder: &Path) -> AppResult<()> {
     Ok(std::fs::remove_dir_all(folder)?)
+}
+
+/// False for what a part-finished removal left behind.
+pub fn is_whole(folder: &Path) -> bool {
+    folder.join("project.sqlite").is_file()
 }
 
 /// Reads a folder's Project metadata without migrating or writing anything.
@@ -205,10 +186,15 @@ pub fn read_each<T>(
 }
 
 /// Opens a Project for use: migrates its database and marks interrupted replies as failed.
-pub fn open(summary: &ProjectSummary, origin: Origin) -> AppResult<Project> {
+pub fn open(
+    summary: &ProjectSummary,
+    origin: Origin,
+    consent: Arc<Mutex<Consent>>,
+) -> AppResult<Project> {
     let paths = ProjectPaths::new(&summary.folder)?;
     let conn = db::open(&paths.database())?;
-    let project = Project::new(summary.id, paths, conn, origin);
+    let project = Project::new(summary.id, paths, conn, origin, consent);
+    conversations::usage::recover_interrupted_calls(&project)?;
     conversations::recover_interrupted(&project)?;
     quarto::remove_stale_renders(&project);
     Ok(project)
@@ -230,12 +216,15 @@ pub mod test_support {
         crate::protocol::Author { kind: crate::protocol::AuthorKind::User, id: "u".into() }
     }
 
-    /// A freshly created and opened Project inside a temporary Mini-Me Data folder.
     pub fn temp_project() -> (tempfile::TempDir, Project) {
+        temp_project_sharing(Arc::new(Mutex::new(Consent::default())))
+    }
+
+    pub fn temp_project_sharing(consent: Arc<Mutex<Consent>>) -> (tempfile::TempDir, Project) {
         let dir = tempfile::tempdir().unwrap();
         let root = ensure_data_root(dir.path(), DATA_FOLDER_NAME).unwrap();
         let summary = create(&root, "Test Project").unwrap();
-        let project = open(&summary, origin()).unwrap();
+        let project = open(&summary, origin(), consent).unwrap();
         (dir, project)
     }
 }

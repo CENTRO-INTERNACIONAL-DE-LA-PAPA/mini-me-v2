@@ -311,7 +311,7 @@ mod tests {
                 .map(|(i, id)| Step {
                     id: format!("step-{i}"),
                     label: None,
-                    kind: StepKind::Trait { trait_id: *id, show_results: false },
+                    kind: StepKind::Trait { trait_id: *id },
                 })
                 .collect(),
         };

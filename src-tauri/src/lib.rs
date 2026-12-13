@@ -1,8 +1,11 @@
 mod accounts;
 mod app;
+mod code_runs;
 mod conversations;
 mod documents;
 mod error;
+#[cfg(feature = "eval-loader")]
+pub mod eval_loader;
 mod ipc;
 mod library;
 mod projects;
@@ -56,6 +59,7 @@ pub fn run() {
             ipc::send_message,
             ipc::stop_reply,
             ipc::answer_approval,
+            ipc::answer_code_run,
             ipc::list_paused_approvals,
             ipc::get_message_status,
             ipc::list_project_activity,
@@ -66,6 +70,8 @@ pub fn run() {
             ipc::dataverse_download,
             ipc::import_pasted_image,
             ipc::import_dropped,
+            ipc::resolve_import,
+            ipc::relink_asset,
             ipc::read_image_asset,
             ipc::list_assets,
             ipc::list_project_files,
@@ -75,6 +81,7 @@ pub fn run() {
             ipc::test_model,
             ipc::open_asset,
             ipc::save_table_csv,
+            ipc::save_chart_svg,
             ipc::rename_asset,
             ipc::duplicate_asset,
             ipc::delete_asset,
@@ -122,16 +129,20 @@ pub fn run() {
             ipc::save_api_key,
             ipc::remove_api_key,
             ipc::set_routing_threshold,
-            ipc::set_show_jev_answers,
-            ipc::set_show_jev_asked,
+            ipc::set_show_debug,
             ipc::get_developer_mode,
             ipc::take_whats_new,
+            ipc::get_onboarding_due,
+            ipc::finish_onboarding,
             ipc::set_developer_mode,
-            ipc::set_reply_debug,
+            ipc::get_usage_sharing,
+            ipc::set_share_usage_data,
             ipc::list_feature_flags,
-            ipc::unlock_feature_flag,
-            ipc::lock_feature_flag,
+            ipc::add_feature_flag,
+            ipc::set_feature_flag,
             ipc::get_home_settings,
+            ipc::get_code_approval,
+            ipc::set_code_approval,
             ipc::set_show_home_mini_mes,
             ipc::ai2_start_sign_in,
             ipc::subscribe_ai2_status,

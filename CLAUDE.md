@@ -170,6 +170,8 @@ guarantees (testing how our code uses it is fine); anything that needs a fake AI
 - Rust tests stay inline at the end of each file in `#[cfg(test)] mod tests { … }`. Frontend
   tests are `*.test.ts` files next to the code they test. Sidecar tests use pytest and live in
   `sidecar/tests/` as `test_<module>.py`.
+- Evaluations (`sidecar/evals/`) are not tests: they call real models, cost money and are run by
+  hand, never in CI or with the tests (`docs/development.md`).
 
 ## Comments
 

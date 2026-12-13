@@ -199,7 +199,7 @@ One style for tabs and toggle groups (`ToggleGroup`'s `plain` variant is for ite
 ### Buttons
 - **Default:** ink fill, white text, pill, 13.5/500. Only one ink button per header.
 - **Secondary:** white, 1px hairline, ink text, pill; filled on hover. On a Mini-Me's surface its outline drops and it fills halfway to that Mini-Me's `tint` on hover and with the `tint` when pressed, since its `wash` would hide it. One button serves both places.
-- **Ghost:** no fill; icon buttons are `size-7.5` circles.
+- **Ghost:** no fill, filling on hover halfway to a Mini-Me's `tint` when it sits on that Mini-Me's surface; icon buttons are `size-7.5` circles.
 - **Toggle:** any of these with `aria-pressed`. On, it is pressed in: `--well-hover` fill (a Mini-Me's `tint` on its surface), no outline. Never ink, which is kept for the main action.
 - **Destructive:** red text only, no fill.
 - **Link:** text only, normal weight, underlined on hover; for links inside text and table cells.
@@ -211,7 +211,8 @@ Inputs, text areas and selects: `--well` fill, no visible border, `rounded-xl`, 
 - **Mini-Me name tag:** the Mini-Me's `tint` with its `ink` text and avatar; 16px avatar inline, 24px under a title, where it can add a status after a gap at 80% opacity.
 - **Origin badge:** "Built-in" or "Yours", an outline badge in the Mini-Me's `ink`.
 - **Your initials:** the shadcn `Avatar`, `size="sm"`: a grey circle with the initials in `text-meta`.
-- **Reference chip:** one chip for every file, table and chart, wherever it appears: white, outlined, an optional 13px leading icon, and a button when it opens what it names.
+- **Reference chip:** one chip for every file, table and chart named in text or a list: white, outlined, led by a 13px icon of its kind in its maker's `ink` (`ink-2` for yours), named without `#`, and a button when it opens what it names.
+- **File card:** an attached file, in the composer and in messages: a 256px white card with an 18px icon of its kind in its maker's `ink` (an image's thumbnail), its name over its size and type; a row of them scrolls sideways.
 
 ### Sheets and headers
 Every sheet, tool sheet, page header, section heading and editor header comes from one shared set: a serif title, an optional meta line, actions on the right, and a close button on a tool sheet. A page's actions sit at the end of its title's line (`HeaderActions`), 32px from the sheet's edge, on every page.
@@ -252,6 +253,8 @@ Steps share one set of marks everywhere: done is an ink circle with a check; run
 Hover hints are tooltips (`Hint`), never the browser's `title`: white, 1px `--border`, `rounded-xl`, `text-meta`, after a 400ms first delay; an icon button's hint repeats its `aria-label`. A disabled control's hint sits on a wrapper (`Hint disabled`). The navigation's rows show theirs only when it is collapsed to icons.
 
 White, 1px `--border`, `rounded-xl`, no shadow. Items `rounded-lg`; the highlighted item is `--accent`, never black. A confirmation is a popover under its button, aligned to its right edge: the question, a ghost Keep holding the focus, and a destructive action (`ConfirmButton`, or `ConfirmActions` inside a popover that already exists). Nothing asks inline. A popover that reports a result holds one solid button to act on it.
+
+A question with more than one answer, such as a file name already taken, is a wider popover (`w-sm`) under its button, aligned to its right edge: a title, a muted line, and its answers on the right, a ghost Cancel holding the focus, then a secondary choice, then one solid button. Escape or a click outside cancels.
 
 ---
 

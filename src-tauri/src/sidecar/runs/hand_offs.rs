@@ -7,11 +7,9 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 use uuid::Uuid;
 
-use crate::conversations::history::results;
 use crate::conversations::{self, NewComponent};
 use crate::error::{AppError, AppResult};
-use crate::library::PROMPT_ADAPTER;
-use crate::projects::assets;
+use crate::library::{CODE_ADAPTER, PROMPT_ADAPTER};
 use crate::projects::store::Project;
 use crate::protocol::Message;
 use crate::sidecar::link::{CallModel, RunFile};
@@ -82,10 +80,12 @@ impl Runs {
         }
     }
 
-    /// Routing's recommended hand-off for a Mini-Me without a prompt Trait, shown on its reply.
+    /// Routing's recommended hand-off for a Mini-Me without a prompt or code Trait, shown on its
+    /// reply.
     pub(super) fn hand_off_for(&self, run: &Run) -> Option<HandOff> {
         let mini_me_id = run.spec.hand_off.as_ref()?.mini_me_id;
-        if run.spec.traits.iter().any(|t| t.adapter == PROMPT_ADAPTER) {
+        let has_model = |adapter: &str| matches!(adapter, PROMPT_ADAPTER | CODE_ADAPTER);
+        if run.spec.traits.iter().any(|t| has_model(&t.adapter)) {
             return None;
         }
         let message = run.project.lock().load_message_with(run.answers, false).ok()??.1;
@@ -110,11 +110,8 @@ impl Runs {
         let file = match params.asset_id {
             None => None,
             Some(id) => {
-                let messages = state.conversation_messages(place.conversation_id)?;
-                let found = results(&messages, place.answers, place.reply, &library, |id| {
-                    assets::find_with_hidden(&state, id).ok()
-                });
-                let asset = found
+                let asset = place
+                    .conversation_results(&state, &library)?
                     .assets
                     .into_iter()
                     .find(|a| a.asset.id == id)

@@ -5,6 +5,7 @@ import { CheckIcon } from "lucide-react";
 import type { Component, MessageStatus, MessageStep } from "../../protocol/types";
 import { approvalState } from "../interactive/approval";
 import { InteractiveComponent } from "../interactive/InteractiveComponent";
+import { ShowCode } from "../interactive/show-code";
 
 type StepState = "done" | "running" | "waiting" | "pending";
 
@@ -62,8 +63,8 @@ export function approvalAnswers(
 
 /** Where a reply's components go, so text still arriving never pushes one down: each shows
  * with its done Step run, under `byStep` at its index in `steps`. Once the reply ended, those no
- * Step added, those of Step runs that show their results, and a one-Step Workflow's are also
- * the reply's own, below its text, as is an approval while the reply waits on it. */
+ * Step added and a one-Step Workflow's are also the reply's own, below its text, as is an
+ * approval while the reply waits on it. */
 export function componentPlaces(
   steps: MessageStep[],
   components: Component[],
@@ -79,15 +80,29 @@ export function componentPlaces(
       own.push(component);
       continue;
     }
+    if (isAskingCodeRun(component, replyStatus)) {
+      own.push(component);
+      continue;
+    }
     const step = index == null ? undefined : steps[index];
     if (index != null && step?.done) {
       byStep.set(index, [...(byStep.get(index) ?? []), component]);
     }
-    if (ended && (index == null || step?.show_results || (oneStep && index === 0))) {
+    if (ended && (index == null || (oneStep && index === 0))) {
       own.push(component);
     }
   }
   return { own, byStep };
+}
+
+function isAskingCodeRun(component: Component, replyStatus: MessageStatus): boolean {
+  const preview = component.preview as { approval?: string } | null;
+  return (
+    component.kind === "code-run" &&
+    preview?.approval === "ask" &&
+    component.answer == null &&
+    replyStatus === "streaming"
+  );
 }
 
 interface Props {
@@ -204,16 +219,21 @@ export function StepComponents({
   replyStatus: MessageStatus;
   color?: string;
 }) {
-  return components.map((component) => (
-    <InteractiveComponent
-      key={component.id}
-      component={component}
-      projectId={projectId}
-      messageId={messageId}
-      replyStatus={replyStatus}
-      color={color}
-    />
-  ));
+  const shared = { projectId, messageId, replyStatus, color };
+  const folded = (component: Component) =>
+    (component.kind === "code-run" || component.kind === "code-output") &&
+    !isAskingCodeRun(component, replyStatus);
+  const code = components.filter(folded);
+  return (
+    <>
+      {components
+        .filter((component) => !folded(component))
+        .map((component) => (
+          <InteractiveComponent key={component.id} component={component} {...shared} />
+        ))}
+      {code.length > 0 && <ShowCode components={code} {...shared} />}
+    </>
+  );
 }
 
 export function StepMark({ state, color }: { state: StepState; color?: string }) {

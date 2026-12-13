@@ -2,7 +2,7 @@ import { ComponentCard } from "./ComponentCard";
 import { ArrowRightIcon } from "lucide-react";
 import { useMiniMes } from "../../hooks/useMiniMes";
 import type { MiniMe } from "../../protocol/types";
-import { ReferenceChip } from "../chat/ReferenceChip";
+import { FileChip } from "../chat/FileChip";
 import { useOpenFile } from "../documents/openDocument";
 import { isDocument } from "../files/files";
 import { MiniMePill } from "../minime/MiniMePill";
@@ -20,13 +20,13 @@ function HandOffCard({
   miniMe,
   name,
   request,
-  fileName,
+  file,
   onOpenFile,
 }: {
   miniMe?: MiniMe;
   name: string;
   request: string;
-  fileName?: string;
+  file?: { asset_id?: string; name?: string } | null;
   onOpenFile?: () => void;
 }) {
   return (
@@ -37,11 +37,9 @@ function HandOffCard({
           Handed to <MiniMePill miniMe={miniMe}>@{name}</MiniMePill>
         </span>
         <span className="text-foreground">{request}</span>
-        {fileName && (
+        {file?.name && (
           <span>
-            <ReferenceChip title="Open file" onOpen={onOpenFile}>
-              #{fileName}
-            </ReferenceChip>
+            <FileChip id={file.asset_id ?? null} name={file.name} onOpen={onOpenFile} />
           </span>
         )}
       </span>
@@ -65,7 +63,7 @@ function HandOffV1({ preview, projectId }: RendererProps) {
       miniMe={miniMe}
       name={miniMe?.name ?? "a Mini-Me"}
       request={request ?? ""}
-      fileName={fileName}
+      file={file}
       onOpenFile={openFile}
     />
   );

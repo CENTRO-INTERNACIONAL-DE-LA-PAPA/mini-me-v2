@@ -45,7 +45,7 @@ from asta.literature.client import AstaPaperFinder
 from asta.utils.config import get_api_config
 from asta_agent.a2a.client import A2AClient
 import pandas, pointblank, openpyxl, scipy.stats, sklearn.cluster, sklearn.ensemble
-import statsmodels.api, statsmodels.formula.api
+import statsmodels.api, statsmodels.formula.api, matplotlib.pyplot
 """
 
 LAUNCH_PY = '''\

@@ -1,0 +1,9 @@
+cff-version: 1.2.0
+message: "If you use Mini-Me in your project, or in a report made with it, please cite it as below."
+type: software
+title: "Mini-Me"
+authors:
+  - name: "International Potato Center (CIP)"
+    website: "https://cipotato.org"
+repository-code: "https://github.com/CENTRO-INTERNACIONAL-DE-LA-PAPA/mini-me-v2"
+license: GPL-3.0-or-later

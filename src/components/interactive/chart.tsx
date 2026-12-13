@@ -1,9 +1,14 @@
 import { ComponentCard } from "./ComponentCard";
-import { lazy, Suspense, useMemo, useReducer } from "react";
+import { lazy, Suspense, useMemo, useReducer, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 import type { Renderers, RendererProps } from "./catalogue";
 import { FeatureButton } from "./featuring";
+import { ComponentLogicBand, ComponentLogicToggle } from "./logic";
+import { api } from "../../api";
+import { useHeaderNotice } from "./HeaderNotice";
+import { announceFilesChanged } from "../../hooks/useFilesChanged";
+import { ItemMenu, type MenuAction } from "../shell/ItemMenu";
 import {
   chartReducer,
   initialState,
@@ -26,19 +31,49 @@ function ChartView({
   preview,
   color,
   componentId,
-}: Pick<RendererProps, "preview" | "color" | "componentId">) {
+  projectId,
+}: Pick<RendererProps, "preview" | "color" | "componentId" | "projectId">) {
   const chart = useMemo(() => parseChart(preview), [preview]);
   const legend = useMemo(() => legendOf(chart), [chart]);
   const [state, dispatch] = useReducer(chartReducer(legend), initialState);
   const sample = sampleOf(chart);
   const first = chart.description.colour ?? color ?? "var(--primary)";
+  const notice = useHeaderNotice();
+  const [logicOpen, setLogicOpen] = useState(false);
+
+  const actions: MenuAction[] = projectId
+    ? [
+        {
+          label: "Save to Files",
+          onSelect: async () => {
+            // Plot loads only when a chart is drawn or saved.
+            const { chartImage } = await import("./chart-image");
+            const svg = chartImage(chart, state, color);
+            const saved = await api.saveChartSvg(projectId, chart.title ?? "", svg);
+            announceFilesChanged(projectId);
+            notice.tell(`Saved as ${saved.name}`);
+          },
+        },
+      ]
+    : [];
 
   return (
     <ComponentCard
       render={<section />}
       aria-label={chart.title || "Chart"}
       title={chart.title}
-      actions={<FeatureButton componentId={componentId} />}
+      actions={
+        <>
+          {notice.shown}
+          <ComponentLogicToggle
+            componentId={componentId}
+            open={logicOpen}
+            onToggle={() => setLogicOpen((open) => !open)}
+          />
+          <FeatureButton componentId={componentId} />
+          {actions.length > 0 && <ItemMenu name={chart.title || "this chart"} actions={actions} />}
+        </>
+      }
       footer={
         sample && (
           <p>
@@ -48,6 +83,7 @@ function ChartView({
         )
       }
     >
+      {logicOpen && <ComponentLogicBand componentId={componentId} />}
       <div className="px-4 pt-3 pb-2">
         <Suspense fallback={<div className="min-h-[300px]" />}>
           <ChartFigure chart={chart} state={state} color={color} />
@@ -86,7 +122,7 @@ function ChartView({
 }
 
 export const renderers: Renderers = {
-  2: ({ preview, color, componentId }) => (
-    <ChartView preview={preview} color={color} componentId={componentId} />
+  2: ({ preview, color, componentId, projectId }) => (
+    <ChartView preview={preview} color={color} componentId={componentId} projectId={projectId} />
   ),
 };

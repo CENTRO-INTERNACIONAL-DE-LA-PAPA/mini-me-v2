@@ -28,11 +28,10 @@ Picking an entry SHALL open its editor.
 - **THEN** *Document* and the other placeholder Traits are not listed
 
 #### Scenario: Flagged entries are hidden
-- **WHEN** the experimental-traits flag is off and the user opens the Library view
-- **THEN** the Mini-Mes section lists no Exploratory Data Analysis and no Diagnostic
-  Analytics, and the Traits section lists none of *Describe Variables*, *Find
-  Correlations*, *Detect Outliers*, *Find Clusters*, *Compare Groups*, *Find Drivers*,
-  *Check Confounders* or *Analyze Trends*
+- **WHEN** a built-in Mini-Me and a built-in Trait name a flag that is off, and the user opens
+  the Library view
+- **THEN** the Mini-Mes section does not list that Mini-Me, and the Traits section does not list
+  that Trait
 
 ### Requirement: Mini-Mes can be filtered by group
 In the Mini-Mes section, each Mini-Me SHALL show its group, and filter chips SHALL offer All

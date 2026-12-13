@@ -57,7 +57,20 @@ export interface MessageStep {
   name: string;
   output: string | null;
   done: boolean;
-  show_results: boolean;
+}
+
+export type LogicKind = "action" | "assumption";
+
+/** One plain-language action or assumption recorded while a Mini-Me produced a reply. */
+export interface LogicEntry {
+  kind: LogicKind;
+  text: string;
+  /** Editable follow-up draft for an assumption, when the Trait supplied one. */
+  correction?: string | null;
+  /** Components of the same reply this entry contributed to, or empty for reply-only logic. */
+  component_ids: Uuid[];
+  /** Index in the reply's `steps` of the Step run that recorded it; absent otherwise. */
+  step_index?: number | null;
 }
 
 export interface Message {
@@ -110,7 +123,6 @@ export type KnownEvent = Envelope &
           step_id: string;
           type: MessageStep["type"];
           name: string;
-          show_results: boolean;
         };
       }
     | {
@@ -123,6 +135,7 @@ export type KnownEvent = Envelope &
       }
     | { type: "attachment.added"; payload: { message_id: Uuid; asset: AssetRef } }
     | { type: "component.added"; payload: { message_id: Uuid; component: Component } }
+    | { type: "logic.added"; payload: { message_id: Uuid; entry: LogicEntry } }
     | { type: "reaction.added"; payload: { message_id: Uuid; emoji: string; by: Author } }
     | { type: "reaction.removed"; payload: { message_id: Uuid; emoji: string; by: Author } }
   );
@@ -134,8 +147,8 @@ export interface JevAnswer {
   probabilities: Record<string, number>;
 }
 
-/** A message's `jev` debug record. Each part is null while its developer setting was off;
- * `answers` is also null, and `error` set, when Jev did not answer. */
+/** A message's `jev` debug record. `asked` is null when no request reached Jev; `answers` is
+ * null, and `error` set, when Jev did not answer. */
 export interface JevRecord {
   /** What was sent to Jev: the state, and each question's instructions and option texts. */
   asked: {
@@ -277,12 +290,25 @@ export interface DatasetFile {
   asset: AssetRef | null;
 }
 
-/** What became of one file of a download: the Asset it is now, or why it failed. */
+/** What became of one file of a download: the Asset it is now, a taken name, or why it failed. */
 export interface Downloaded {
   file_id: number;
   asset?: AssetRef;
+  taken?: TakenName;
   error?: string;
 }
+
+export interface TakenName {
+  pending_id: Uuid;
+  name: string;
+}
+
+export interface Imported {
+  assets: AssetRef[];
+  taken: TakenName[];
+}
+
+export type TakenChoice = "replace" | "keep_both" | "cancel";
 
 /** A comment thread on a document passage: a Conversation shown only in the document view.
  * `start`/`end` are UTF-16 offsets in the source; `quote` is the passage when last anchored. */
@@ -392,7 +418,7 @@ export type ApprovalAnswer = { approved: boolean } | { text: string } | { skippe
 
 /** A node of a Workflow: a Trait Step or a control Step. */
 export type WorkflowStep = { id: string; label?: string } & (
-  | { type: "trait"; trait: Uuid; show_results?: boolean }
+  | { type: "trait"; trait: Uuid }
   | { type: "approval"; prompt: string; answer?: "text"; questions_by?: "model" }
   | { type: "condition"; question: string; branches: WorkflowBranch[] }
   | { type: "loop"; question: string; max_iterations: number; steps: WorkflowStep[] }
@@ -506,17 +532,41 @@ export interface RunningReply {
   mini_me: { id: Uuid; name: string };
 }
 
+export type CodeApproval = "ask" | "automatic";
+
 /** How Home looks, from the app's settings. */
 export interface HomeSettings {
   /** Whether the Mini-Mes appear on Home on their own. */
   show_mini_mes: boolean;
 }
 
-/** A feature flag that is on: an experimental feature turned on by its key. */
+export type Trouble =
+  | "unconfigured"
+  | "insecure"
+  | "keychain"
+  | "offline"
+  | "unwritable"
+  | "unanswerable";
+
+export interface UsageSharing {
+  share_usage_data: boolean;
+  /** CIP revoked this installation, so turning the switch on shares nothing. */
+  unavailable: boolean;
+  identity: Uuid | null;
+  trouble: Trouble | null;
+}
+
+/** A listed feature flag: an experimental feature with its switch. */
 export interface FeatureFlag {
   id: string;
   name: string;
   description: string;
+  on: boolean;
+}
+
+export interface FeatureFlags {
+  flags: FeatureFlag[];
+  entering_ids: boolean;
 }
 
 /** The app-wide profile in `user-profile.json`. */
@@ -532,20 +582,11 @@ export interface AiSettings {
   model: string;
   custom: CustomEndpoint;
   saved_keys: KeyAccount[];
+  providers: { id: ProviderId; name: string }[];
+  accounts: { id: KeyAccount; name: string }[];
   /** Below this confidence in Jev's choice, the user is asked to mention a Mini-Me; 0 to 1. */
   threshold: number;
-  /** Developer setting: store and show Jev's answers under each message. */
-  show_answers: boolean;
-  /** Developer setting: store and show what was sent to Jev under each message. */
-  show_asked: boolean;
-  /** Developer settings: the parts of each reply's debug records to store and show. */
-  debug: ReplyDebugSettings;
-}
-
-export interface ReplyDebugSettings {
-  reply_input: boolean;
-  reply_details: boolean;
-  reply_tools: boolean;
+  show_debug: boolean;
 }
 
 /** The third-party software a release build ships (`scripts/third-party.mjs`). */
@@ -575,7 +616,7 @@ export interface DebugMessage {
   tool_call_id?: string;
 }
 
-/** A model call of a reply. Each part is null when its switch was off. */
+/** A model call of a reply. */
 export interface ModelCallRecord {
   type: "model_call";
   id: string;
@@ -585,10 +626,10 @@ export interface ModelCallRecord {
   /** The model call whose whole input this call's input starts with; `messages` then holds
    * only the messages after it. */
   continues: string | null;
-  messages: DebugMessage[] | null;
-  provider: string | null;
-  model: string | null;
-  duration_ms: number | null;
+  messages: DebugMessage[];
+  provider: string;
+  model: string;
+  duration_ms: number;
   tokens_in: number | null;
   tokens_out: number | null;
 }

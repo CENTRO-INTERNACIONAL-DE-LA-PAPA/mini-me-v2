@@ -4,7 +4,7 @@ import { getCurrentWebview } from "@tauri-apps/api/webview";
 import { cn } from "@/lib/utils";
 import { NotebookPenIcon, SummaryIcon, PaperclipIcon } from "lucide-react";
 import { api } from "../../api";
-import type { Uuid } from "../../protocol/types";
+import type { MiniMe, Uuid } from "../../protocol/types";
 import { chatColumn, Composer, type ComposerHandle } from "./Composer";
 import { MessageItem } from "./MessageItem";
 import type { MessageView } from "../../protocol/eventStore";
@@ -13,6 +13,7 @@ import { ConversationMenu } from "../shell/ItemMenu";
 import { ExistingFilesProvider } from "./existingFiles";
 import { MainSheet, SheetHeader, ToolSwitch, type ToolOption } from "../shell/Sheet";
 import { FeaturingProvider } from "../interactive/featuring";
+import { ComposerDraftContext } from "../interactive/logic";
 import { OpenDocumentProvider } from "../documents/openDocument";
 import { ReportPanel } from "../documents/ReportPanel";
 import { OutlinePanel, StepsPanel, type Panel } from "./SidePanels";
@@ -78,6 +79,12 @@ export function ChatView({
   const replying = state.messages.some((m) => m.status === "streaming" || m.status === "paused");
 
   const composer = useRef<ComposerHandle>(null);
+  const prefillComposer = useCallback(
+    (miniMe: MiniMe | undefined, text: string) => {
+      composer.current?.prefill(miniMe, text);
+    },
+    [],
+  );
   const used = useMemo(() => outline(state.messages), [state.messages]);
   // Stable across renders, so the memoized messages that read it do not re-render with every
   // streamed event.
@@ -163,6 +170,7 @@ export function ChatView({
     <FeaturingProvider projectId={projectId}>
       <ExistingFilesProvider projectId={projectId} refreshKey={filesKey}>
       <OpenDocumentProvider open={openDocument}>
+      <ComposerDraftContext.Provider value={prefillComposer}>
           <div className="flex min-h-0 min-w-0 flex-1 gap-3">
             <MainSheet>
               {draggingFiles && (
@@ -280,6 +288,7 @@ export function ChatView({
             )}
             {stepsOf && <StepsPanel message={stepsOf} onClose={() => setPanel(null)} />}
           </div>
+      </ComposerDraftContext.Provider>
       </OpenDocumentProvider>
       </ExistingFilesProvider>
     </FeaturingProvider>

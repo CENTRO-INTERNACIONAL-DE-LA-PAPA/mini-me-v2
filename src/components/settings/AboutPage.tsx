@@ -1,3 +1,5 @@
+import { useEffect } from "react";
+
 import { PageTitle } from "../shell/Sheet";
 
 import { Button } from "@/components/ui/button";
@@ -13,10 +15,22 @@ import cipLogo from "../../assets/logos/cip-logo.png";
 import { openLink } from "../interactive/links";
 
 import { refreshDeveloperMode, useDeveloperMode } from "../../hooks/useDeveloperMode";
+import { reloadUsageSharing, showUsageSharing, useUsageSharing } from "../../hooks/useUsageSharing";
 
 import { SettingRow, SwitchRow } from "./SettingRows";
 
 const REPOSITORY_URL = "https://github.com/CENTRO-INTERNACIONAL-DE-LA-PAPA/mini-me-v2";
+
+const TROUBLE: Record<string, string | undefined> = {
+  keychain:
+    "Mini-Me can't use this computer's keychain, so it can't connect to CIP. Nothing is sent.",
+  insecure: "This build's CIP address isn't secure (https), so nothing is sent.",
+  unconfigured: "This build has no CIP address, so nothing is sent.",
+  offline: "Can't reach CIP right now. Mini-Me keeps trying; nothing is sent until it connects.",
+  unwritable: "Mini-Me can't save its settings, so it can't connect to CIP. Nothing is sent.",
+  unanswerable:
+    "CIP sent an answer this version doesn't understand. Update Mini-Me; nothing is sent until then.",
+};
 
 export function AboutPage({
   onOpenWhatsNew,
@@ -32,10 +46,9 @@ export function AboutPage({
       <PageTitle className="mb-7" title="About" description="What Mini-Me is, who makes it, and which version is running." />
       <div className="grid gap-3 text-body text-foreground">
         <p>
-          Mini-Me is a local-first research tool for scientists at the International Potato
-          Center. Instead of asking you to adopt a new way of working, it lets you build
-          Mini-Mes: small versions of yourself that carry out research the way you already
-          would, from ideas and hypothesis validation to experiments and results.
+          Mini-Me is a local-first desktop app for building Mini-Mes: small versions of yourself
+          that work the way you do. Instead of asking you to adopt a new way of working, it lets
+          you build Mini-Mes around yours, from your first ideas to your finished results.
         </p>
       </div>
       <div className="mt-6">
@@ -70,10 +83,35 @@ export function AboutPage({
             Show
           </Button>
         </SettingRow>
+        <UsageSharingRow />
         <DeveloperModeRow />
       </div>
       <Collaboration />
     </>
+  );
+}
+
+function UsageSharingRow() {
+  const sharing = useUsageSharing();
+  // A revocation reaches only the core, during a background drain.
+  useEffect(reloadUsageSharing, []);
+  const status = sharing.unavailable
+    ? "CIP has stopped sharing from this computer, so nothing is sent, even with the switch on."
+    : !sharing.share_usage_data
+      ? "Off. Nothing is sent to CIP, except to delete conversations it already has."
+      : (TROUBLE[sharing.trouble ?? "none"] ??
+        (sharing.identity
+          ? "Connected to CIP. Shared anonymously, never linked to your account."
+          : "Connecting to CIP. Nothing is sent until then."));
+  return (
+    <SwitchRow
+      id="share-usage-data"
+      label="Share usage data with CIP"
+      description="Send CIP the conversations you start while this is on, to help improve Mini-Me."
+      status={status}
+      checked={sharing.share_usage_data}
+      onChange={async (checked) => showUsageSharing(await api.setShareUsageData(checked))}
+    />
   );
 }
 

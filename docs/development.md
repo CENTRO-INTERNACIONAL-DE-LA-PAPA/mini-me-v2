@@ -83,6 +83,102 @@ cd src-tauri && cargo test                        # Rust core
 CI ([`ci.yml`](../.github/workflows/ci.yml)) runs the frontend, sidecar and Rust tests on
 every pull request into `dev` or `main`.
 
+## Evaluating the data Mini-Mes
+
+[`sidecar/evals/`](../sidecar/evals) runs Exploratory Data Analysis and Diagnostic Analytics, as
+`builtin.json` defines them, on the cases in [`sidecar/evals/cases/`](../sidecar/evals/cases),
+with [promptfoo](https://www.promptfoo.dev) pinned to 0.127.0. It calls real Anthropic models, so
+it is run by hand, never in CI or with the tests. Runs use Claude Sonnet 5.5 and the grader uses
+Claude Opus 5.5.
+
+Each variant is a provider entry in `promptfooconfig.yaml` with a label and the feature flags it
+turns on (`config.flags`); the evaluation reports those flags to the sidecar as on. Only `code`,
+with no flags, is listed. To compare a flag, add an entry with that flag and run both.
+
+From the repository root, in PowerShell, after running `uv sync` in `sidecar/` once:
+
+```powershell
+$env:ANTHROPIC_API_KEY = "<your key>"         # or set it once as a user environment variable
+$env:PROMPTFOO_PYTHON = "$PWD\sidecar\.venv\Scripts\python.exe"
+$env:PROMPTFOO_DISABLE_TELEMETRY = "1"
+npx.cmd promptfoo@0.127.0 eval -c sidecar/evals/promptfooconfig.yaml --no-cache -o sidecar/evals/results/<name>.json
+sidecar\.venv\Scripts\python.exe sidecar/evals/report.py sidecar/evals/results/<name>.json
+```
+
+On Windows use `npx.cmd`, not `npx`: PowerShell's execution policy blocks `npx.ps1`. On macOS
+and Linux, use `export` for the variables, `npx`, and `sidecar/.venv/bin/python`.
+
+- **One variant:** add `--filter-providers "^code$"`, with the variant's label.
+- **One Mini-Me or case:** add `--filter-pattern "Diagnostic"`, or part of a case's description.
+- **Compare with an earlier run:** pass its output as a second file to `report.py`.
+
+Before the first case it prints how many runs and graded answers it will bill, and it stops if
+the key is missing or the sidecar's protocol version is not the one the stand-in speaks. Each
+run's files, code and `result.json` are kept in `sidecar/evals/results/runs/`; the report is
+`results/<name>.html`. `results/` is ignored by git.
+
+**Cost:** about $0.10–0.40 per answer and about $0.01 per graded answer, so roughly $1.5–5 for a
+full run of every case with one variant.
+
+Results stay on your computer. Do not use `promptfoo share` or upload results anywhere: the
+answers can contain CIP data.
+
+### Seeing an evaluation in Mini-Me Canary
+
+Each run also keeps `frames.json`, everything the sidecar and the stand-in sent each other
+(without the API key). From `src-tauri/`, this loads an evaluation into Mini-Me Canary as a new
+Project, "Eval · <name> · <date>", with one Conversation per answer, titled with its case,
+variant and score:
+
+```powershell
+cargo run --features eval-loader --bin load_eval -- ..\sidecar\evals\results\<name>.json
+```
+
+The recorded frames go through the core's own run handling, so charts, tables, code runs and
+questions show as they would have in the app; no model is called. The command only creates a new
+Project in `<Documents>/Mini-Me Data (Canary)`. It never opens another Project, and it refuses
+any data folder with another name (pass `--data-folder <path>` to use a Canary folder elsewhere).
+The Project appears when Canary next lists Projects. A loaded reply that stopped at a question is
+a record: answering it in Canary fails, as no run is waiting for it. Runs recorded before
+`frames.json` existed are skipped with a note.
+
+## Driving the app
+
+On Windows, [`scripts/app-driver/drive.mjs`](../scripts/app-driver/drive.mjs) opens the debug
+build of Mini-Me Canary and clicks, types, reads and takes screenshots in its window, so a change
+can be checked in the running app by a developer or by Claude. It runs only when started by hand:
+never in CI or the test suites. Everything it installs or writes goes to the gitignored `.tools/`.
+
+Set it up once, and run `setup` again whenever WebView2 updates (`start` says when):
+
+```powershell
+cargo install tauri-driver --locked --root .tools   # Tauri's WebDriver server
+npm.cmd run drive -- setup                          # Edge's driver for the installed WebView2
+```
+
+`setup` reads the WebView2 Runtime's version and downloads the matching `msedgedriver` from
+`msedgedriver.microsoft.com` into `.tools/msedgedriver/<version>/`; the two must match exactly.
+
+The driver opens the debug build that `npm.cmd run tauri:dev` leaves in `src-tauri/target/debug`
+(a plain `cargo build` writes Mini-Me there instead, which `start` refuses), and loads the UI from
+Vite. So build with `tauri:dev` once, close it, keep only Vite running, and drive:
+
+```powershell
+npm.cmd run dev                                  # in another terminal
+npm.cmd run drive -- start                       # opens Mini-Me Canary and keeps the session
+npm.cmd run drive -- click "Settings"
+npm.cmd run drive -- type "Model ID" claude-haiku-5-5
+npm.cmd run drive -- read                        # prints the window's visible text
+npm.cmd run drive -- screenshot                  # saves a PNG under .tools/app-driver/screenshots
+npm.cmd run drive -- flow test-model             # Settings → Models & keys → Test model
+npm.cmd run drive -- stop
+```
+
+`click` and `type` find elements by the text a user sees or the accessible name, and fail
+without acting when nothing or several elements match. `npm.cmd run drive` lists the commands.
+Claude follows [`.claude/skills/drive-mini-me/SKILL.md`](../.claude/skills/drive-mini-me/SKILL.md)
+to use it.
+
 ## Canary builds
 
 Every push to `dev` that changes more than Markdown files, `docs/` or `openspec/` builds Mini-Me

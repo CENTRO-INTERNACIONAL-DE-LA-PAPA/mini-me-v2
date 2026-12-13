@@ -9,6 +9,8 @@ import { announceFilesChanged } from "../../hooks/useFilesChanged";
 import { ItemMenu, type MenuAction } from "../shell/ItemMenu";
 import type { RendererProps, Renderers } from "./catalogue";
 import { FeatureButton } from "./featuring";
+import { useHeaderNotice } from "./HeaderNotice";
+import { ComponentLogicBand, ComponentLogicToggle } from "./logic";
 
 type Cell = string | number | boolean | null;
 
@@ -88,17 +90,13 @@ function TableView({
 }: Pick<RendererProps, "preview" | "sourceAssetId" | "componentId" | "projectId">) {
   const { columns, rows, title, total_rows, source } = preview as TableData;
   /** What the last action did, or why it failed, shown in the header for a moment. */
-  const [notice, setNotice] = useState<string | null>(null);
+  const notice = useHeaderNotice();
+  const [logicOpen, setLogicOpen] = useState(false);
   const [sorting, setSorting] = useState<Sorting | null>(null);
   const sorted = useMemo(
     () => sortRows(rows, columns[sorting?.column ?? 0]?.type === "number", sorting),
     [rows, columns, sorting],
   );
-
-  function tell(text: string) {
-    setNotice(text);
-    setTimeout(() => setNotice((current) => (current === text ? null : current)), 3000);
-  }
 
   // Both act on the rows shown, in their current order.
   const actions: MenuAction[] = [
@@ -106,7 +104,7 @@ function TableView({
       label: "Copy table",
       onSelect: async () => {
         await navigator.clipboard.writeText(tableText(columns, sorted, "tsv"));
-        tell("Copied");
+        notice.tell("Copied");
       },
     },
   ];
@@ -117,7 +115,7 @@ function TableView({
         const csv = tableText(columns, sorted, "csv");
         const saved = await api.saveTableCsv(projectId, title ?? "", csv);
         announceFilesChanged(projectId);
-        tell(`Saved as ${saved.name}`);
+        notice.tell(`Saved as ${saved.name}`);
       },
     });
   }
@@ -127,7 +125,7 @@ function TableView({
     try {
       await api.openAsset(projectId, sourceAssetId);
     } catch (e) {
-      tell(errorMessage(e));
+      notice.tell(errorMessage(e));
     }
   }
 
@@ -138,11 +136,12 @@ function TableView({
       title={title}
       actions={
         <>
-          {notice && (
-            <span role="status" className="truncate text-meta text-muted-foreground">
-              {notice}
-            </span>
-          )}
+          {notice.shown}
+          <ComponentLogicToggle
+            componentId={componentId}
+            open={logicOpen}
+            onToggle={() => setLogicOpen((open) => !open)}
+          />
           <FeatureButton componentId={componentId} />
           <ItemMenu name={title ?? "this table"} actions={actions} />
         </>
@@ -173,6 +172,7 @@ function TableView({
         )
       }
     >
+      {logicOpen && <ComponentLogicBand componentId={componentId} />}
       {/* Wide tables scroll sideways inside the card instead of widening the reply. */}
       <Table
         containerClassName="max-h-[420px] overflow-auto overscroll-contain"

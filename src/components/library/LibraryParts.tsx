@@ -1,10 +1,12 @@
 import { ListRow } from "../shell/ListRow";
 import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
+import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { BackLink, HeaderActions } from "../shell/Sheet";
 import { Card } from "@/components/ui/card";
 import { cn } from "@/lib/utils";
 import { ArrowRightIcon, ChevronRightIcon } from "lucide-react";
-import type { ReactNode } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import type { MiniMe } from "../../protocol/types";
 import { count } from "../../lib/format";
 import { traitIcon } from "../../lib/traitIcons";
@@ -177,5 +179,35 @@ export function MiniMeCard({
         </span>
       </MiniMeSurface>
     </li>
+  );
+}
+
+export function SaveButton({
+  saved,
+  savedAt,
+  disabled,
+  onSave,
+}: {
+  saved: string;
+  savedAt?: number;
+  disabled: boolean;
+  onSave: () => void;
+}) {
+  const [open, setOpen] = useState(false);
+  useEffect(() => {
+    if (!savedAt) return;
+    setOpen(true);
+    const timer = window.setTimeout(() => setOpen(false), 3000);
+    return () => window.clearTimeout(timer);
+  }, [savedAt]);
+  return (
+    <Popover open={open} onOpenChange={(next) => !next && setOpen(false)}>
+      <PopoverTrigger render={<Button disabled={disabled} />} onClick={onSave}>
+        Save
+      </PopoverTrigger>
+      <PopoverContent align="end" className="w-auto">
+        <p>{saved}</p>
+      </PopoverContent>
+    </Popover>
   );
 }

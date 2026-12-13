@@ -4,8 +4,9 @@ import asyncio
 import base64
 import time
 import uuid
+from collections.abc import Sequence
 from dataclasses import dataclass
-from typing import Any, TypedDict, cast
+from typing import Any, Literal, TypedDict, cast
 
 from mini_me_sidecar.link import REDACTED, Link
 
@@ -174,6 +175,46 @@ class CallContext:
             if self._stream:
                 self._link.send({"type": "run.delta", "run_id": self.run_id, "text": text})
 
+    def model_call_started(self, model: Model) -> tuple[str, float]:
+        invocation_id = str(uuid.uuid7())
+        began = time.monotonic()
+        self._link.send(
+            {
+                "type": "model_call.started",
+                "run_id": self.run_id,
+                "id": invocation_id,
+                "call_id": self.call_id,
+                "provider": model.provider,
+                "model": model.model,
+            }
+        )
+        return invocation_id, began
+
+    def model_call_finished(
+        self,
+        invocation_id: str,
+        began: float,
+        *,
+        status: str,
+        error_code: str | None = None,
+        tokens_in: int | None = None,
+        tokens_out: int | None = None,
+        ttft_ms: int | None = None,
+    ) -> None:
+        self._link.send(
+            {
+                "type": "model_call.finished",
+                "run_id": self.run_id,
+                "id": invocation_id,
+                "status": status,
+                "error_code": error_code,
+                "tokens_in": tokens_in,
+                "tokens_out": tokens_out,
+                "duration_ms": round((time.monotonic() - began) * 1000),
+                "ttft_ms": ttft_ms,
+            }
+        )
+
     def progress(self, label: str, fraction: float | None = None) -> None:
         """`fraction` is 0 to 1 or None; calls within the interval coalesce, latest wins."""
         if self.ended:
@@ -196,6 +237,30 @@ class CallContext:
         self._link.send(
             {"type": "run.progress", "run_id": self.run_id, "label": label, "fraction": fraction}
         )
+
+    def logic(
+        self,
+        kind: Literal["action", "assumption"],
+        text: str,
+        *,
+        component_ids: Sequence[str] = (),
+        correction: str | None = None,
+    ) -> None:
+        """Records a plain-language action or assumption for this reply while the call is active."""
+        cleaned = text.strip()
+        if self.ended or not cleaned:
+            return
+        frame: dict[str, Any] = {
+            "type": "run.logic",
+            "run_id": self.run_id,
+            "call_id": self.call_id,
+            "kind": kind,
+            "text": cleaned,
+            "component_ids": list(dict.fromkeys(cid for cid in component_ids if cid)),
+        }
+        if correction:
+            frame["correction"] = correction
+        self._link.send(frame)
 
     async def read_asset(self, asset_id: str) -> bytes:
         """The whole content of an Asset of this call's Project."""
@@ -287,6 +352,20 @@ class CallContext:
         )
         self._results = None
         return result["asset"]
+
+    async def write_document(self, title: str, body: str) -> dict[str, Any]:
+        result = await self._requests.send(
+            self.call_id, "document.write", {"title": title, "body": body}
+        )
+        self._results = None
+        return result["asset"]
+
+    async def run_code(self, code: str, inputs: list[str]) -> dict[str, Any]:
+        result = await self._requests.send(
+            self.call_id, "code.run", {"code": code, "inputs": inputs}
+        )
+        self._results = None
+        return result
 
     async def feature_on(self, feature_id: str) -> bool:
         result = await self._requests.send(self.call_id, "features.active", {})

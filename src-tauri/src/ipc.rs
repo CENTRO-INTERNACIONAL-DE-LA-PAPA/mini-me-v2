@@ -1,7 +1,7 @@
 //! Tauri commands and the per-Conversation event channel.
 
 use std::collections::{HashMap, HashSet};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard, mpsc};
 use std::time::Duration;
 
@@ -16,11 +16,17 @@ use uuid::Uuid;
 use crate::accounts::ai2::{Ai2, Ai2Status, AppSecrets};
 use crate::accounts::dataverse::{self, Dataset, DataverseFile, Search, SearchPage};
 use crate::accounts::secrets::{self, KeychainSecrets};
-use crate::accounts::settings::{AiSettings, CustomEndpoint, DebugSettings, HomeSettings, Settings};
+use crate::accounts::settings::{
+    AiSettings, CodeApproval, Consent, CustomEndpoint, HomeSettings, Settings,
+};
+use crate::accounts::telemetry_db;
+use crate::accounts::telemetry_drain;
+use crate::accounts::telemetry_sync::{self, RevokedBy, SyncError};
 use crate::accounts::user_profile::{ProfileStore, UserProfile};
 use crate::app::features::{self, FEATURES, FeatureFlag};
 use crate::app::updates::{UpdateStatus, Updates};
 use crate::conversations::history::HISTORY_BUDGET_CHARS;
+use crate::conversations::outbox;
 use crate::conversations::{self, ConversationSummary, SendMessageInput};
 use crate::documents::comments;
 use crate::documents::quarto;
@@ -30,7 +36,7 @@ use crate::error::{AppError, AppResult};
 use crate::library::user_library::{LibraryStore, Skipped, TraitDraft};
 use crate::library::{MiniMe, MiniMeSummary, TraitSummary};
 use crate::projects::approvals::{self, PausedApproval};
-use crate::projects::assets::{self, AssetOrigin};
+use crate::projects::assets::{self, Added, AssetOrigin, Incoming, TakenChoice};
 use crate::projects::overview;
 use crate::projects::project_activity::{self, ProjectActivity};
 use crate::projects::store::{EventSink, Project};
@@ -39,10 +45,11 @@ use crate::protocol::{
     AssetRef, Author, AuthorKind, Event, Message, MessageStatus, OpenedConversation, new_id,
     now_ms,
 };
-use crate::sidecar::link::{ApiFormat, SummaryKind};
+use crate::sidecar::link::{ApiFormat, CallModel, SummaryKind};
 use crate::sidecar::routing::{REACTION_CHANCE, ROUTE_TIMEOUT, Routing};
 use crate::sidecar::runs::asks::DraftEvent;
 use crate::sidecar::runs::{self, CANCEL_TIMEOUT, RouteSettings, RunningReply, Runs};
+use crate::code_runs::on_device::OnDevice;
 use crate::sidecar::{LOG_FILE, Launch, SidecarLog, SidecarState, SidecarStatus, Supervisor, Timing};
 use crate::sync::locked;
 
@@ -59,6 +66,20 @@ const MODEL_TEST_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(6
 /// How long a draft may go without new text before it is stopped.
 const DRAFT_IDLE: std::time::Duration = std::time::Duration::from_secs(90);
 
+/// Also the retry backoff. Each request wakes the service's database, billed by the time awake.
+const DRAIN_EVERY: Duration = Duration::from_secs(5 * 60);
+
+/// Caps a `Retry-After`; a day matches the service's longest quota window.
+const DRAIN_BACKOFF: Duration = Duration::from_secs(24 * 60 * 60);
+
+/// Extra time for a Custom provider, often a local server that loads the model into its GPU on
+/// the first request after unloading it (about four minutes measured).
+const CUSTOM_LOAD_ALLOWANCE: std::time::Duration = std::time::Duration::from_secs(300);
+
+fn model_wait(model: &CallModel, cloud_wait: std::time::Duration) -> std::time::Duration {
+    if model.provider == "custom" { cloud_wait + CUSTOM_LOAD_ALLOWANCE } else { cloud_wait }
+}
+
 /// The key account Jev's routing uses.
 
 pub struct AppState {
@@ -69,6 +90,11 @@ pub struct AppState {
     app_version: String,
     data_root: PathBuf,
     settings: Mutex<Settings>,
+    /// Shared with every open Project so a toggle reaches it without reopening.
+    consent: Arc<Mutex<Consent>>,
+    /// Two concurrent registrations could leave a credential the saved identity never presented.
+    enrolling: Mutex<()>,
+    trouble: Mutex<Option<Trouble>>,
     /// The last Quarto lookup, shared with the check that gates a running Mini-Me's document tools.
     quarto: Arc<quarto::Known>,
     open_projects: Mutex<HashMap<Uuid, Arc<Project>>>,
@@ -81,6 +107,12 @@ pub struct AppState {
     ai2: Arc<Ai2>,
     /// The latest drop's paths, as the operating system reported them.
     dropped: Mutex<Vec<PathBuf>>,
+    pending_imports: Mutex<HashMap<Uuid, PendingImport>>,
+}
+
+struct PendingImport {
+    project_id: Uuid,
+    incoming: Incoming,
 }
 
 impl AppState {
@@ -105,6 +137,13 @@ impl AppState {
                 .resource_dir()
                 .map_err(|e| AppError::storage(e.to_string()))?;
             Launch::release(&resources)
+        };
+        let home = path.home_dir().map_err(|e| AppError::storage(e.to_string()))?;
+        let runner = if cfg!(debug_assertions) {
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("runner").join("run_code.py")
+        } else {
+            let resources = path.resource_dir().map_err(|e| AppError::storage(e.to_string()))?;
+            resources.join("runner").join("run_code.py")
         };
         let log = Arc::new(SidecarLog::new(&log_dir));
         let data_root =
@@ -133,9 +172,10 @@ impl AppState {
             Arc::clone(&library),
             Arc::new(move || gate.require().map(|_| ())),
             hand_offs,
+            Box::new(OnDevice::new(&launch, runner, home, data_root.clone())),
         ));
-        runs.set_active_features(active_feature_ids(&settings, is_canary));
-        runs.set_debug(settings.reply_debug(is_canary));
+        runs.set_active_features(settings.active_features(is_canary));
+        runs.set_code_approval(settings.code_approval);
         let routing = Routing::new(
             Arc::clone(&library),
             KeychainSecrets::saved().iter().any(|k| k == secrets::TYPESAFE),
@@ -154,9 +194,14 @@ impl AppState {
         if !cfg!(debug_assertions) {
             updates.spawn(app.clone());
         }
+        let draining = app.clone();
+        std::thread::spawn(move || Self::drain_periodically(&draining));
         Ok(Self {
             is_canary,
             app_version,
+            consent: Arc::new(Mutex::new(settings.consent())),
+            enrolling: Mutex::new(()),
+            trouble: Mutex::new(None),
             settings: Mutex::new(settings),
             quarto,
             data_root,
@@ -170,7 +215,100 @@ impl AppState {
             updates,
             ai2,
             dropped: Mutex::new(Vec::new()),
+            pending_imports: Mutex::new(HashMap::new()),
         })
+    }
+
+    /// Returns how long the service asked to be left alone for.
+    fn drain_usage_data(&self) -> Option<Duration> {
+        let settings = self.settings();
+        if settings.admin_revoked() {
+            return None;
+        }
+        let sharing = settings.share_usage_data;
+        let Some(identity) = settings.telemetry_installation_id else {
+            // One the app revoked itself waits for the sharing switch to go off and on.
+            if sharing && settings.telemetry_revoked.is_none() {
+                self.enroll(None);
+            }
+            return None;
+        };
+        // The keychain's credential proves only the identity being registered.
+        if !telemetry_sync::credential_proves(identity, settings.telemetry_enrolling) {
+            if sharing {
+                self.enroll(Some(identity));
+            }
+            return None;
+        }
+        let service = telemetry_sync::Http::configured().ok()?;
+        let token = match telemetry_sync::held_credential() {
+            Ok(token) => token,
+            Err(SyncError::CredentialLost) => {
+                if sharing {
+                    self.enroll(Some(identity));
+                }
+                return None;
+            }
+            Err(_) => return None,
+        };
+        let sender = telemetry_drain::Sender { service: &service, token: &token };
+
+        let projects: Vec<Arc<Project>> = locked(&self.open_projects).values().cloned().collect();
+        for project in projects {
+            let _ = outbox::discard_before(&project.lock().conn, settings.sharing_cutoff());
+            let batch = telemetry_drain::batch(&project.lock().conn, project.id, identity);
+            let Ok(batch) = batch else { continue };
+            if batch.is_empty() {
+                continue;
+            }
+            let rebuild = |operation_id| {
+                telemetry_drain::rebuild(&project.lock().conn, project.id, identity, operation_id)
+            };
+            let drained = telemetry_drain::send(&sender, batch, &rebuild);
+            let _ = telemetry_drain::settle(&project.lock().conn, &drained);
+            if let Some(wait) = self.stop_draining(&drained) {
+                return wait;
+            }
+        }
+
+        if let Ok(conn) = telemetry_db::open(&self.config_dir)
+            && let Ok(batch) = telemetry_drain::owed_batch(&conn, identity)
+            && !batch.is_empty()
+        {
+            let drained =
+                telemetry_drain::send(&sender, batch, &|_| telemetry_drain::Rebuilt::Unchanged);
+            let _ = telemetry_db::remove(&conn, &drained.settled);
+            if let Some(wait) = self.stop_draining(&drained) {
+                return wait;
+            }
+        }
+        None
+    }
+
+    fn stop_draining(&self, drained: &telemetry_drain::Drained) -> Option<Option<Duration>> {
+        match drained.revoked {
+            Some(RevokedBy::Administrator) => {
+                let _ = self.change_consent(|settings| settings.telemetry_revoked = Some(RevokedBy::Administrator));
+                Some(None)
+            }
+            Some(RevokedBy::Itself) => {
+                let _ = self.change_consent(Settings::forget_identity);
+                Some(None)
+            }
+            None => drained.retry_after.map(Some),
+        }
+    }
+
+    /// Waits first: the state it needs is only managed once `init` has returned.
+    fn drain_periodically(app: &AppHandle) {
+        loop {
+            std::thread::sleep(DRAIN_EVERY);
+            if let Some(state) = app.try_state::<AppState>()
+                && let Some(wait) = state.drain_usage_data()
+            {
+                std::thread::sleep(wait.min(DRAIN_BACKOFF));
+            }
+        }
     }
 
     /// Replaces the previous drop's paths.
@@ -178,15 +316,118 @@ impl AppState {
         *locked(&self.dropped) = paths;
     }
 
+    fn start_import(&self) {
+        locked(&self.pending_imports).clear();
+    }
+
+    fn hold(&self, project_id: Uuid, incoming: Incoming) -> TakenName {
+        let pending_id = new_id();
+        let name = incoming.name().to_string();
+        locked(&self.pending_imports).insert(pending_id, PendingImport { project_id, incoming });
+        TakenName { pending_id, name }
+    }
+
+    fn sort_added(&self, project_id: Uuid, added: Vec<Added>) -> Imported {
+        let mut imported = Imported::default();
+        for added in added {
+            match added {
+                Added::Stored(asset) => imported.assets.push(asset),
+                Added::Taken(incoming) => imported.taken.push(self.hold(project_id, incoming)),
+            }
+        }
+        imported
+    }
+
     /// Whether developer options and the web inspector are available.
     pub fn developer_mode(&self) -> bool {
         self.settings().developer_mode(self.is_canary)
     }
 
+    fn channel(&self) -> &'static str {
+        match (cfg!(debug_assertions), self.is_canary) {
+            (true, _) => "dev",
+            (false, true) => "canary",
+            (false, false) => "production",
+        }
+    }
+
+    /// Registers in place of `replacing`, unless another registration already did.
+    fn enroll(&self, replacing: Option<Uuid>) {
+        let _one_at_a_time = locked(&self.enrolling);
+        let settings = self.settings();
+        if settings.telemetry_installation_id != replacing {
+            return;
+        }
+        let channel = self.channel();
+        let admin_revoked = settings.admin_revoked();
+        let pending = settings.telemetry_enrolling;
+        // Saved before its credential is minted, so every credential has a saved identity.
+        let record_pending = |identity: Uuid| {
+            self.updated_settings(|settings| settings.telemetry_enrolling = Some(identity))
+                .map(drop)
+                .map_err(|_| SyncError::Unrecorded)
+        };
+        let attempt = self.off_the_runtime(|service| {
+            telemetry_sync::ensure_identity(service, pending, channel, admin_revoked, &record_pending)
+        });
+        match attempt {
+            Ok(attempt) => {
+                *locked(&self.trouble) = attempt.confirmed.as_ref().err().and_then(Trouble::of);
+                self.record_enrollment(attempt);
+            }
+            Err(error) => *locked(&self.trouble) = Trouble::of(&error),
+        }
+    }
+
+    fn sharing(&self, settings: &Settings) -> UsageSharing {
+        UsageSharing {
+            share_usage_data: settings.share_usage_data,
+            unavailable: settings.admin_revoked(),
+            identity: settings.telemetry_installation_id,
+            // Read here, not remembered, so it still answers after a restart.
+            trouble: telemetry_sync::Http::configured()
+                .err()
+                .as_ref()
+                .and_then(Trouble::of)
+                .or(*locked(&self.trouble)),
+        }
+    }
+
+    fn record_enrollment(&self, attempt: telemetry_sync::Attempt) {
+        let identity = attempt.installation_id;
+        let _ = match attempt.confirmed {
+            Ok(()) => self.change_consent(|settings| settings.enrolled(identity)),
+            Err(SyncError::Revoked(by @ RevokedBy::Administrator)) => {
+                self.change_consent(|settings| settings.telemetry_revoked = Some(by))
+            }
+            Err(SyncError::Revoked(RevokedBy::Itself)) => {
+                self.change_consent(Settings::forget_identity)
+            }
+            Err(_) => return,
+        };
+    }
+
+    /// `reqwest`'s blocking client must not run inside the async runtime.
+    fn off_the_runtime<T: Send>(
+        &self,
+        call: impl FnOnce(&dyn telemetry_sync::Service) -> Result<T, SyncError> + Send,
+    ) -> Result<T, SyncError> {
+        std::thread::scope(|threads| {
+            threads.spawn(|| call(&telemetry_sync::Http::configured()?)).join()
+        })
+        .unwrap_or(Err(SyncError::Unreachable))
+    }
+
+    fn change_consent(&self, change: impl FnOnce(&mut Settings)) -> AppResult<Settings> {
+        let settings = self.updated_settings(change)?;
+        *locked(&self.consent) = settings.consent();
+        Ok(settings.clone())
+    }
+
     /// Saves the flags, then tells running Traits which are on.
     fn change_features(&self, change: impl FnOnce(&mut Settings)) -> AppResult<()> {
         let settings = self.updated_settings(change)?;
-        self.runs.set_active_features(active_feature_ids(&settings, self.is_canary));
+        self.runs.set_active_features(settings.active_features(self.is_canary));
         Ok(())
     }
 
@@ -238,7 +479,8 @@ impl AppState {
             return Ok(Arc::clone(project));
         }
         let summary = self.find_summary(project_id)?;
-        let project = Arc::new(projects::open(&summary, self.settings().origin())?);
+        let project =
+            Arc::new(projects::open(&summary, self.settings().origin(), Arc::clone(&self.consent))?);
         open.insert(project_id, Arc::clone(&project));
         Ok(project)
     }
@@ -301,8 +543,9 @@ pub async fn name_conversation(
         return Ok(None);
     };
     let runs = Arc::clone(&state.runs);
+    let wait = model_wait(&model, TITLE_TIMEOUT);
     let written = blocking("title_failed", move || {
-        runs.summarize(model, material, SummaryKind::Title, TITLE_TIMEOUT)
+        runs.summarize(model, material, SummaryKind::Title, wait)
     })
     .await?;
     let Ok(title) = written else {
@@ -371,8 +614,20 @@ pub async fn delete_project(state: State<'_, AppState>, project_id: Uuid) -> App
             "The Project is still stopping its replies, so it was not deleted. Try again in a moment.",
         ));
     }
+    // Shared conversations, not only queued deletions: an acknowledged operation leaves no row.
+    let owed = outbox::owed_deletes(&project.lock().conn)?;
     drop(project);
-    projects::delete(&summary.folder)?;
+    // Kept before the folder goes, sendable only once it is gone: a tombstone is permanent.
+    if !owed.is_empty() {
+        telemetry_db::keep(&telemetry_db::open(&state.config_dir)?, &summary.folder, &owed)?;
+    }
+    if let Err(not_deleted) = projects::delete(&summary.folder) {
+        if projects::is_whole(&summary.folder) {
+            let _ = telemetry_db::open(&state.config_dir)
+                .and_then(|conn| telemetry_db::forget(&conn, &summary.folder));
+        }
+        return Err(not_deleted);
+    }
     state.update_settings(|settings| {
         settings.recent_projects.remove(&project_id);
     })
@@ -438,9 +693,6 @@ pub async fn send_message(
         model: settings.ai.model(),
         threshold: settings.routing.threshold,
         timeout: ROUTE_TIMEOUT,
-        // Jev's debug record is a developer aid, kept only while Developer mode is on.
-        show_answers: settings.routing.show_answers && state.developer_mode(),
-        show_asked: settings.routing.show_asked && state.developer_mode(),
         reaction_chance: REACTION_CHANCE,
     };
     state.routing.send(
@@ -461,13 +713,8 @@ pub async fn set_routing_threshold(state: State<'_, AppState>, threshold: f64) -
 }
 
 #[tauri::command(rename_all = "snake_case")]
-pub async fn set_show_jev_answers(state: State<'_, AppState>, show: bool) -> AppResult<()> {
-    state.update_settings(|settings| settings.routing.show_answers = show)
-}
-
-#[tauri::command(rename_all = "snake_case")]
-pub async fn set_show_jev_asked(state: State<'_, AppState>, show: bool) -> AppResult<()> {
-    state.update_settings(|settings| settings.routing.show_asked = show)
+pub async fn set_show_debug(state: State<'_, AppState>, show: bool) -> AppResult<()> {
+    state.update_settings(|settings| settings.show_debug = show)
 }
 
 /// True once per new app version, never in Mini-Me Canary.
@@ -482,53 +729,102 @@ pub async fn take_whats_new(state: State<'_, AppState>) -> AppResult<bool> {
 }
 
 #[tauri::command(rename_all = "snake_case")]
+pub async fn get_onboarding_due(state: State<'_, AppState>) -> AppResult<bool> {
+    Ok(!state.settings().onboarding_done)
+}
+
+#[tauri::command(rename_all = "snake_case")]
+pub async fn finish_onboarding(state: State<'_, AppState>) -> AppResult<()> {
+    state.update_settings(|settings| settings.onboarding_done = true)
+}
+
+#[tauri::command(rename_all = "snake_case")]
 pub async fn get_developer_mode(state: State<'_, AppState>) -> AppResult<bool> {
     Ok(state.developer_mode())
 }
 
 #[tauri::command(rename_all = "snake_case")]
 pub async fn set_developer_mode(state: State<'_, AppState>, on: bool) -> AppResult<()> {
-    let settings = state.updated_settings(|settings| settings.developer_mode = Some(on))?;
-    state.runs.set_debug(settings.reply_debug(state.is_canary));
-    Ok(())
+    state.update_settings(|settings| settings.developer_mode = Some(on))
 }
 
-/// Applies to runs started from now on.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct UsageSharing {
+    pub share_usage_data: bool,
+    pub unavailable: bool,
+    pub identity: Option<Uuid>,
+    pub trouble: Option<Trouble>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Trouble {
+    Unconfigured,
+    Insecure,
+    Keychain,
+    Offline,
+    Unwritable,
+    Unanswerable,
+}
+
+impl Trouble {
+    fn of(error: &SyncError) -> Option<Self> {
+        match error {
+            SyncError::NotConfigured => Some(Trouble::Unconfigured),
+            SyncError::Insecure => Some(Trouble::Insecure),
+            SyncError::Keychain => Some(Trouble::Keychain),
+            SyncError::Unrecorded => Some(Trouble::Unwritable),
+            SyncError::Unreachable => Some(Trouble::Offline),
+            SyncError::Unexpected => Some(Trouble::Unanswerable),
+            SyncError::CredentialLost | SyncError::Revoked(_) | SyncError::AlreadyEnrolled => None,
+        }
+    }
+}
+
 #[tauri::command(rename_all = "snake_case")]
-pub async fn set_reply_debug(state: State<'_, AppState>, debug: DebugSettings) -> AppResult<()> {
-    let settings = state.updated_settings(|settings| settings.debug = debug)?;
-    state.runs.set_debug(settings.reply_debug(state.is_canary));
-    Ok(())
+pub async fn get_usage_sharing(state: State<'_, AppState>) -> AppResult<UsageSharing> {
+    Ok(state.sharing(&state.settings()))
 }
 
-fn active_feature_ids(settings: &Settings, is_canary: bool) -> Vec<String> {
-    let active = settings.active_features(is_canary);
-    active.iter().map(|feature| feature.id.to_string()).collect()
+#[tauri::command(rename_all = "snake_case")]
+pub async fn set_share_usage_data(
+    state: State<'_, AppState>,
+    on: bool,
+) -> AppResult<UsageSharing> {
+    let settings = state.change_consent(|settings| settings.set_share_usage_data(on))?;
+    Ok(state.sharing(&settings))
 }
 
 fn active_flags(settings: &Settings, is_canary: bool) -> HashSet<String> {
-    active_feature_ids(settings, is_canary).into_iter().collect()
+    settings.active_features(is_canary).into_iter().collect()
+}
+
+#[derive(serde::Serialize)]
+pub struct FeatureFlags {
+    flags: Vec<FeatureFlag>,
+    entering_ids: bool,
 }
 
 #[tauri::command(rename_all = "snake_case")]
-pub async fn list_feature_flags(state: State<'_, AppState>) -> AppResult<Vec<FeatureFlag>> {
-    let active = state.settings().active_features(state.is_canary);
-    Ok(active.into_iter().map(FeatureFlag::from).collect())
+pub async fn list_feature_flags(state: State<'_, AppState>) -> AppResult<FeatureFlags> {
+    Ok(FeatureFlags {
+        flags: state.settings().feature_flags(state.is_canary),
+        entering_ids: !state.is_canary,
+    })
 }
 
 /// Fails with `wrong_id` when `id` is no flag's.
 #[tauri::command(rename_all = "snake_case")]
-pub async fn unlock_feature_flag(state: State<'_, AppState>, id: String) -> AppResult<FeatureFlag> {
+pub async fn add_feature_flag(state: State<'_, AppState>, id: String) -> AppResult<()> {
     let feature = features::matching(FEATURES, &id)
         .ok_or_else(|| AppError::new("wrong_id", "This ID doesn't match any feature flag."))?;
-    state.change_features(|settings| settings.unlock_feature(feature.id))?;
-    Ok(FeatureFlag::from(feature))
+    state.change_features(|settings| settings.add_feature(feature.id))
 }
 
-/// Only its key turns it on again.
 #[tauri::command(rename_all = "snake_case")]
-pub async fn lock_feature_flag(state: State<'_, AppState>, id: String) -> AppResult<()> {
-    state.change_features(|settings| settings.lock_feature(&id))
+pub async fn set_feature_flag(state: State<'_, AppState>, id: String, on: bool) -> AppResult<()> {
+    let is_canary = state.is_canary;
+    state.change_features(|settings| settings.set_feature(&id, on, is_canary))
 }
 
 #[tauri::command(rename_all = "snake_case")]
@@ -539,6 +835,18 @@ pub async fn get_home_settings(state: State<'_, AppState>) -> AppResult<HomeSett
 #[tauri::command(rename_all = "snake_case")]
 pub async fn set_show_home_mini_mes(state: State<'_, AppState>, show: bool) -> AppResult<()> {
     state.update_settings(|settings| settings.home.show_mini_mes = show)
+}
+
+#[tauri::command(rename_all = "snake_case")]
+pub async fn get_code_approval(state: State<'_, AppState>) -> AppResult<CodeApproval> {
+    Ok(state.settings().code_approval)
+}
+
+#[tauri::command(rename_all = "snake_case")]
+pub async fn set_code_approval(state: State<'_, AppState>, approval: CodeApproval) -> AppResult<()> {
+    state.update_settings(|settings| settings.code_approval = approval)?;
+    state.runs.set_code_approval(approval);
+    Ok(())
 }
 
 #[tauri::command(rename_all = "snake_case")]
@@ -631,10 +939,10 @@ pub struct AiSettingsView {
     model: String,
     custom: CustomEndpoint,
     saved_keys: Vec<String>,
+    providers: Vec<secrets::AccountName>,
+    accounts: Vec<secrets::AccountName>,
     threshold: f64,
-    show_answers: bool,
-    show_asked: bool,
-    debug: DebugSettings,
+    show_debug: bool,
 }
 
 #[tauri::command(rename_all = "snake_case")]
@@ -656,10 +964,10 @@ pub async fn get_ai_settings(state: State<'_, AppState>) -> AppResult<AiSettings
         model: settings.ai.model,
         custom: settings.ai.custom,
         saved_keys: KeychainSecrets::saved(),
+        providers: secrets::providers(),
+        accounts: secrets::key_accounts(),
         threshold: settings.routing.threshold,
-        show_answers: settings.routing.show_answers,
-        show_asked: settings.routing.show_asked,
-        debug: settings.debug,
+        show_debug: settings.show_debug,
     })
 }
 
@@ -676,8 +984,9 @@ pub async fn test_model(
         .model()
         .ok_or_else(|| AppError::invalid_input("Type a model ID first."))?;
     let runs = Arc::clone(&state.runs);
+    let wait = model_wait(&model, MODEL_TEST_TIMEOUT);
     blocking("summary_failed", move || {
-        runs.summarize(model, String::new(), SummaryKind::Test, MODEL_TEST_TIMEOUT)
+        runs.summarize(model, String::new(), SummaryKind::Test, wait)
     })
     .await??;
     Ok(())
@@ -756,6 +1065,18 @@ pub async fn stop_reply(
     conversation_id: Uuid,
 ) -> AppResult<()> {
     state.stop_replies(&*state.project(project_id)?, conversation_id)
+}
+
+#[tauri::command(rename_all = "snake_case")]
+pub async fn answer_code_run(
+    state: State<'_, AppState>,
+    project_id: Uuid,
+    message_id: Uuid,
+    component_id: Uuid,
+    approved: bool,
+) -> AppResult<()> {
+    let project = state.project(project_id)?;
+    state.runs.answer_code_run(&project, message_id, component_id, approved)
 }
 
 /// Rejecting ends the reply with the output so far; every other answer resumes the run.
@@ -916,6 +1237,8 @@ pub struct Downloaded {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub asset: Option<AssetRef>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    pub taken: Option<TakenName>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub error: Option<String>,
 }
 
@@ -929,6 +1252,7 @@ pub async fn dataverse_download(
 ) -> AppResult<Vec<Downloaded>> {
     let project = state.project(project_id)?;
     let user = state.user();
+    state.start_import();
     let mut results = Vec::new();
     for file in files {
         let origin = AssetOrigin::Dataverse {
@@ -939,14 +1263,20 @@ pub async fn dataverse_download(
         };
         // Downloaded outside the Project first, so a failed download leaves nothing in it.
         let temporary = std::env::temp_dir().join(format!("mini-me-dataverse-{}", new_id()));
-        let stored = dataverse::download(file.id, &temporary).and_then(|()| {
-            assets::import_downloaded(&project, &temporary, &file.name, &user, &origin)
-        });
-        let _ = std::fs::remove_file(&temporary);
-        results.push(match stored {
-            Ok(asset) => Downloaded { file_id: file.id, asset: Some(asset), error: None },
-            Err(error) => Downloaded { file_id: file.id, asset: None, error: Some(error.message) },
-        });
+        let added = match dataverse::download(file.id, &temporary) {
+            Ok(()) => assets::import_downloaded(&project, temporary, &file.name, &user, origin),
+            Err(error) => {
+                let _ = std::fs::remove_file(&temporary);
+                Err(error)
+            }
+        };
+        let mut result = Downloaded { file_id: file.id, asset: None, taken: None, error: None };
+        match added {
+            Ok(Added::Stored(asset)) => result.asset = Some(asset),
+            Ok(Added::Taken(incoming)) => result.taken = Some(state.hold(project_id, incoming)),
+            Err(error) => result.error = Some(error.message),
+        }
+        results.push(result);
     }
     Ok(results)
 }
@@ -957,7 +1287,7 @@ pub async fn import_assets(
     app: AppHandle,
     state: State<'_, AppState>,
     project_id: Uuid,
-) -> AppResult<Vec<AssetRef>> {
+) -> AppResult<Imported> {
     let project = state.project(project_id)?;
     let picked = blocking("storage", move || {
         app.dialog().file().blocking_pick_files()
@@ -965,14 +1295,41 @@ pub async fn import_assets(
     .await?
     .unwrap_or_default();
 
-    let mut imported = Vec::new();
+    state.start_import();
+    let mut added = Vec::new();
     for file in picked {
         let path = file
             .into_path()
             .map_err(|e| AppError::invalid_input(e.to_string()))?;
-        imported.push(assets::import(&project, &path, &state.user())?);
+        added.push(assets::import(&project, &path, &state.user())?);
     }
-    Ok(imported)
+    Ok(state.sort_added(project_id, added))
+}
+
+#[derive(Debug, Default, Serialize)]
+pub struct Imported {
+    pub assets: Vec<AssetRef>,
+    pub taken: Vec<TakenName>,
+}
+
+#[derive(Debug, Serialize)]
+pub struct TakenName {
+    pub pending_id: Uuid,
+    pub name: String,
+}
+
+#[tauri::command(rename_all = "snake_case")]
+pub async fn resolve_import(
+    state: State<'_, AppState>,
+    project_id: Uuid,
+    pending_id: Uuid,
+    choice: TakenChoice,
+) -> AppResult<Option<AssetRef>> {
+    let pending = locked(&state.pending_imports)
+        .remove(&pending_id)
+        .filter(|pending| pending.project_id == project_id)
+        .ok_or_else(|| AppError::not_found("This file is no longer waiting to be added."))?;
+    assets::resolve_taken(&*state.project(project_id)?, pending.incoming, choice)
 }
 
 /// Raw body bytes; headers carry `project-id`, `media-type` and a percent-encoded `name`.
@@ -1002,12 +1359,14 @@ pub async fn import_dropped(
     state: State<'_, AppState>,
     project_id: Uuid,
     paths: Vec<PathBuf>,
-) -> AppResult<Vec<AssetRef>> {
+) -> AppResult<Imported> {
     let dropped = locked(&state.dropped).clone();
-    assets::import_dropped(&*state.project(project_id)?, &paths, &dropped, &state.user())
+    state.start_import();
+    let added = assets::import_dropped(&*state.project(project_id)?, &paths, &dropped, &state.user())?;
+    Ok(state.sort_added(project_id, added))
 }
 
-/// The bytes of an image Asset, for its thumbnail in the composer.
+/// The bytes of an image Asset, for its thumbnail in the composer or an `image` component.
 #[tauri::command(rename_all = "snake_case")]
 pub async fn read_image_asset(
     state: State<'_, AppState>,
@@ -1072,8 +1431,9 @@ pub async fn update_overview_summary(
         return Err(AppError::invalid_input("There are no messages to summarise yet."));
     }
     let runs = Arc::clone(&state.runs);
+    let wait = model_wait(&model, SUMMARY_TIMEOUT);
     let text = blocking("summary_failed", move || {
-        runs.summarize(model, material, SummaryKind::Overview, SUMMARY_TIMEOUT)
+        runs.summarize(model, material, SummaryKind::Overview, wait)
     })
     .await??;
     overview::save_summary(&project, &text, now_ms())?;
@@ -1146,7 +1506,7 @@ pub async fn create_document(
 ) -> AppResult<AssetRef> {
     require_quarto(&state).await?;
     let author = state.profile.current().name;
-    documents::create(&*state.project(project_id)?, &title, author.as_deref(), &state.user())
+    documents::create(&*state.project(project_id)?, &title, author.as_deref(), "", &state.user())
 }
 
 /// Streams text to `on_event`; what was written is saved after the header however the draft ends.
@@ -1178,8 +1538,9 @@ pub async fn draft_document(
     }
     let header = documents::read(&project, asset_id)?;
     let runs = Arc::clone(&state.runs);
+    let idle = model_wait(&model, DRAFT_IDLE);
     let (body, ending) = blocking("draft_failed", move || {
-        runs.draft(draft_id, model, title, material, DRAFT_IDLE, |event| {
+        runs.draft(draft_id, model, title, material, idle, |event| {
             let _ = on_event.send(event.clone());
         })
     })
@@ -1204,6 +1565,7 @@ pub async fn preview_document(
 ) -> AppResult<Vec<String>> {
     let program = require_quarto(&state).await?;
     let project = state.project(project_id)?;
+    documents::keep_references(&project, &source, &state.user())?;
     let known = Arc::clone(&state.quarto);
     blocking("preview_failed", move || {
         looked_again(&known, quarto::preview_pages(&project, &program, &source))
@@ -1222,6 +1584,7 @@ pub async fn export_document_pdf(
     let project = state.project(project_id)?;
     let name = assets::find(&project.lock(), asset_id)?.name;
     let source = documents::read(&project, asset_id)?;
+    documents::keep_references(&project, &source, &state.user())?;
     let rendered = Arc::clone(&project);
     let known = Arc::clone(&state.quarto);
     let pdf = blocking("export_failed", move || {
@@ -1260,6 +1623,24 @@ pub async fn rename_asset(
     name: String,
 ) -> AppResult<AssetRef> {
     assets::rename(&*state.project(project_id)?, asset_id, &name)
+}
+
+#[tauri::command(rename_all = "snake_case")]
+pub async fn relink_asset(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    project_id: Uuid,
+    asset_id: Uuid,
+) -> AppResult<Option<AssetRef>> {
+    let project = state.project(project_id)?;
+    let assets_folder = project.paths.resolve("assets")?;
+    let picked = blocking("storage", move || {
+        app.dialog().file().set_directory(assets_folder).blocking_pick_file()
+    })
+    .await?;
+    let Some(file) = picked else { return Ok(None) };
+    let path = file.into_path().map_err(|e| AppError::invalid_input(e.to_string()))?;
+    assets::relink(&project, asset_id, &path).map(Some)
 }
 
 /// Adds a copy of the file `asset_id` named "<name> copy".
@@ -1363,6 +1744,18 @@ pub async fn save_table_csv(
     let project = state.project(project_id)?;
     let name = assets::table_file_name(&title);
     assets::import_bytes(&project, &name, "text/csv", csv.as_bytes(), &state.user())
+}
+
+#[tauri::command(rename_all = "snake_case")]
+pub async fn save_chart_svg(
+    state: State<'_, AppState>,
+    project_id: Uuid,
+    title: String,
+    svg: String,
+) -> AppResult<AssetRef> {
+    let project = state.project(project_id)?;
+    let name = assets::chart_file_name(&title);
+    assets::import_bytes(&project, &name, "image/svg+xml", svg.as_bytes(), &state.user())
 }
 
 /// On `start..end`, which reads `quote`; comments go through `send_message` on its Conversation.

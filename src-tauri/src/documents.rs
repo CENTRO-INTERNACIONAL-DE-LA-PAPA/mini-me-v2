@@ -15,48 +15,131 @@ use crate::library::SCRIBE;
 use crate::projects::assets;
 use crate::projects::paths::write_atomic;
 use crate::projects::store::Project;
-use crate::projects;
-use crate::protocol::{AssetRef, Author, AuthorKind};
+use crate::protocol::{AssetRef, Author, AuthorKind, now_ms};
 
 pub const EXTENSION: &str = ".qmd";
 const MEDIA_TYPE: &str = "text/markdown";
 /// In bytes; the same limit as for text files a Mini-Me saves.
 const MAX_BYTES: usize = 2 * 1024 * 1024;
+const REFERENCES: &str = "references.bib";
+pub const MINI_ME_KEY: &str = "mini_me";
 
 pub fn is_document(name: &str) -> bool {
     name.to_lowercase().ends_with(EXTENSION)
 }
 
-/// `title` with characters no file system allows replaced, plus `.qmd`.
 pub fn file_name(title: &str) -> String {
-    format!("{}{EXTENSION}", projects::folder_name(title))
+    assets::generated_name(&format!("{title}{EXTENSION}"))
 }
 
-/// A YAML header with `title` and, when given, `author`. Values are JSON strings, which YAML
-/// reads as quoted strings, so any title is safe.
-pub fn header(title: &str, author: Option<&str>) -> String {
+/// A YAML header with `title`, `author` when given, and the `references` file listing Mini-Me.
+/// Values are JSON strings, which YAML reads as quoted strings, so any title is safe.
+pub fn header(title: &str, author: Option<&str>, references: &str) -> String {
     let quote = |value: &str| serde_json::to_string(value).unwrap_or_else(|_| "\"\"".into());
     let mut header = format!("---\ntitle: {}\n", quote(title));
     if let Some(author) = author.map(str::trim).filter(|a| !a.is_empty()) {
         header.push_str(&format!("author: {}\n", quote(author)));
     }
-    header.push_str("---\n\n");
+    header.push_str(&format!(
+        "bibliography: {}\nciteproc: true\nnocite: |\n  @{MINI_ME_KEY}\n---\n\n",
+        quote(references)
+    ));
     header
 }
 
-/// Creates an empty document with `author` in its header.
+pub fn mini_me_entry() -> String {
+    format!(
+        "@software{{{MINI_ME_KEY},\n  title = {{Mini-Me}},\n  \
+         author = {{{{International Potato Center (CIP)}}}},\n  year = {{{}}},\n  \
+         url = {{https://github.com/CENTRO-INTERNACIONAL-DE-LA-PAPA/mini-me-v2}}\n}}\n",
+        year_of_unix_days(now_ms().div_euclid(86_400_000))
+    )
+}
+
+fn year_of_unix_days(days: i64) -> i64 {
+    let shifted = days + 719_468;
+    let era = shifted.div_euclid(146_097);
+    let day_of_era = shifted - era * 146_097;
+    let year_of_era =
+        (day_of_era - day_of_era / 1460 + day_of_era / 36_524 - day_of_era / 146_096) / 365;
+    let day_of_year = day_of_era - (365 * year_of_era + year_of_era / 4 - year_of_era / 100);
+    let march_month = (5 * day_of_year + 2) / 153;
+    year_of_era + era * 400 + i64::from(march_month >= 10)
+}
+
+/// Stores the document `title` with `body` and its references file, both added by `by`: the
+/// user's files are `upload`s, a Mini-Me's `generated`.
 pub fn create(
     project: &Project,
     title: &str,
     author: Option<&str>,
-    user: &Author,
+    body: &str,
+    by: &Author,
 ) -> AppResult<AssetRef> {
     let title = title.trim();
     if title.is_empty() {
         return Err(AppError::invalid_input("A document needs a title."));
     }
-    let header = header(title, author);
-    assets::import_bytes(project, &file_name(title), MEDIA_TYPE, header.as_bytes(), user)
+    if body.len() > MAX_BYTES {
+        return Err(AppError::invalid_input("A document can be at most 2 MiB."));
+    }
+    let references = store(project, REFERENCES, mini_me_entry().as_bytes(), by)?;
+    let mut text = header(title, author, &references.name);
+    if !body.trim().is_empty() {
+        text.push_str(&format!("{}\n", body.trim()));
+    }
+    store(project, &file_name(title), text.as_bytes(), by).inspect_err(|_| {
+        let _ = assets::remove(project, references.id);
+    })
+}
+
+fn store(project: &Project, name: &str, bytes: &[u8], by: &Author) -> AppResult<AssetRef> {
+    let media_type = if is_document(name) { MEDIA_TYPE } else { "" };
+    match by.kind {
+        AuthorKind::User => assets::import_bytes(project, name, media_type, bytes, by),
+        _ => assets::write_generated(project, name, media_type, bytes, by, false),
+    }
+}
+
+pub fn keep_references(project: &Project, source: &str, user: &Author) -> AppResult<()> {
+    let Some(name) = bibliography_name(source) else { return Ok(()) };
+    let wanted = name.to_lowercase();
+    let present = assets::list(project, None)?.into_iter().find(|a| a.name.to_lowercase() == wanted);
+    let Some(asset) = present else {
+        assets::import_bytes(project, &name, "", mini_me_entry().as_bytes(), user)?;
+        return Ok(());
+    };
+    let path = assets::file_path(project, asset.id)?;
+    let Ok(text) = String::from_utf8(std::fs::read(&path)?) else { return Ok(()) };
+    if has_mini_me_entry(&text) {
+        return Ok(());
+    }
+    let text = format!("{}\n\n{}", text.trim_end(), mini_me_entry());
+    let state = project.lock();
+    write_atomic(&path, text.as_bytes())?;
+    assets::keep_size(&state, asset.id, text.len() as i64)?;
+    Ok(())
+}
+
+fn bibliography_name(source: &str) -> Option<String> {
+    let header = source.trim_start().strip_prefix("---\n")?.split("\n---").next()?;
+    let value = header.lines().find_map(|line| line.strip_prefix("bibliography:"))?.trim();
+    let name = value.trim_matches(|c| c == '"' || c == '\'');
+    let plain = !name.is_empty()
+        && !value.starts_with('[')
+        && !name.contains(['/', '\\'])
+        && assets::check_name(name).is_ok();
+    plain.then(|| name.to_string())
+}
+
+fn has_mini_me_entry(text: &str) -> bool {
+    text.split('@').skip(1).any(|entry| {
+        entry.split_once('{').is_some_and(|(_, rest)| {
+            rest.trim_start()
+                .strip_prefix(MINI_ME_KEY)
+                .is_some_and(|after| after.trim_start().starts_with(','))
+        })
+    })
 }
 
 /// A document's text and when its file last changed (Unix ms), as the document view opens it.
@@ -167,10 +250,11 @@ fn only_header(text: &str) -> bool {
 /// The name of the PDF exported from the document `name`: `report.qmd` gives `report.pdf`.
 pub fn pdf_name(name: &str) -> String {
     let stem = if is_document(name) { &name[..name.len() - EXTENSION.len()] } else { name };
-    format!("{stem}.pdf")
+    assets::generated_name(&format!("{stem}.pdf"))
 }
 
-/// Stores it as a generated Asset added by whoever added the document, else by `user`.
+/// Stores it as a generated Asset added by whoever added the document, else by `user`, replacing an
+/// earlier PDF of the same name.
 pub fn store_pdf(
     project: &Project,
     id: Uuid,
@@ -179,14 +263,7 @@ pub fn store_pdf(
     user: &Author,
 ) -> AppResult<AssetRef> {
     let author = assets::added_by(project, id)?.unwrap_or_else(|| user.clone());
-    assets::write_generated(
-        project,
-        &pdf_name(name),
-        "application/pdf",
-        pdf,
-        &author,
-        false,
-    )
+    assets::replace_or_write_generated(project, &pdf_name(name), "application/pdf", pdf, &author)
 }
 
 /// The file of the Asset `id`, which must be a document of this Project.
@@ -221,7 +298,7 @@ mod tests {
     #[test]
     fn a_blank_draft_keeps_the_text() {
         let (_dir, project) = temp_project();
-        let asset = create(&project, "Trial design", None, &user()).unwrap();
+        let asset = create(&project, "Trial design", None, "", &user()).unwrap();
         let header = read(&project, asset.id).unwrap();
         save_draft(&project, asset.id, &header, "\n# Summary\n\nYield fell.\n\n").unwrap();
         save_draft(&project, asset.id, &header, "   ").unwrap();
@@ -231,11 +308,11 @@ mod tests {
     #[test]
     fn a_failed_save_leaves_the_document_whole() {
         let (_dir, project) = temp_project();
-        let asset = create(&project, "Report", None, &user()).unwrap();
+        let asset = create(&project, "Report", None, "", &user()).unwrap();
         let path = assets::file_path(&project, asset.id).unwrap();
         // A directory where the temporary file would go makes the write fail.
         std::fs::create_dir(path.with_extension("qmd.tmp")).unwrap();
         assert!(save(&project, asset.id, "# New", &Anchors::default()).is_err());
-        assert_eq!(read(&project, asset.id).unwrap(), "---\ntitle: \"Report\"\n---\n\n");
+        assert_eq!(read(&project, asset.id).unwrap(), header("Report", None, "references.bib"));
     }
 }

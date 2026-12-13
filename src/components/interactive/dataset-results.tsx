@@ -3,7 +3,8 @@ import { Empty, EmptyDescription } from "@/components/ui/empty";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import { ChevronDownIcon, ChevronRightIcon, DownloadIcon, LockIcon } from "lucide-react";
-import { useState } from "react";
+import { useRef, useState } from "react";
+import { useTakenNames } from "../files/TakenNames";
 import { api, errorMessage } from "../../api";
 import { useLoad } from "../../hooks/useLoad";
 import { announceFilesChanged } from "../../hooks/useFilesChanged";
@@ -51,6 +52,22 @@ function DatasetFiles({ projectId, dataset }: { projectId: string; dataset: Data
   );
   const [ticked, setTicked] = useState<Set<number>>(new Set());
   const [downloading, setDownloading] = useState(false);
+  const waiting = useRef(new Map<string, number>());
+  const downloadButton = useRef<HTMLButtonElement>(null);
+  const takenNames = useTakenNames({
+    projectId,
+    anchor: downloadButton,
+    onAnswered: (taken, asset) => {
+      const fileId = waiting.current.get(taken.pending_id);
+      waiting.current.delete(taken.pending_id);
+      if (!asset) return;
+      announceFilesChanged(projectId);
+      setFiles((current) =>
+        current?.map((f) => (f.file.id === fileId ? { file: { ...f.file, asset } } : f)),
+      );
+    },
+    onError: setError,
+  });
   const openFile = useOpenFile(projectId);
 
   const open = (asset: AssetRef) => openFile(asset.id, isDocument(asset.name));
@@ -71,6 +88,9 @@ function DatasetFiles({ projectId, dataset }: { projectId: string; dataset: Data
         }),
       );
       setTicked(new Set());
+      const taken = results.flatMap((r) => (r.taken ? [r.taken] : []));
+      for (const r of results) if (r.taken) waiting.current.set(r.taken.pending_id, r.file_id);
+      takenNames.ask(taken);
     } catch (e) {
       setError(errorMessage(e));
     } finally {
@@ -131,6 +151,7 @@ function DatasetFiles({ projectId, dataset }: { projectId: string; dataset: Data
         ))}
       </ul>
       <Button
+        ref={downloadButton}
         variant="secondary"
         className="self-start"
         disabled={ticked.size === 0 || downloading}
@@ -139,6 +160,7 @@ function DatasetFiles({ projectId, dataset }: { projectId: string; dataset: Data
         <DownloadIcon />
         {downloading ? "Downloading…" : ticked.size > 0 ? `Download (${ticked.size})` : "Download"}
       </Button>
+      {takenNames.question}
     </div>
   );
 }

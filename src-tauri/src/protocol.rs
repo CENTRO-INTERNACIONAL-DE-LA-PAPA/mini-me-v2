@@ -84,8 +84,6 @@ pub enum EventKind {
         #[serde(rename = "type")]
         step_type: String,
         name: String,
-        #[serde(default)]
-        show_results: bool,
     },
     /// The latest started run of `step_id` ended. `output` is a Trait Step's text, a
     /// condition's chosen branch, a loop's `repeat` or `stop`, or `null`.
@@ -94,6 +92,11 @@ pub enum EventKind {
         message_id: Uuid,
         step_id: String,
         output: Option<String>,
+    },
+    #[serde(rename = "logic.added")]
+    LogicAdded {
+        message_id: Uuid,
+        entry: LogicEntry,
     },
     #[serde(rename = "reaction.added")]
     ReactionAdded {
@@ -223,7 +226,6 @@ pub struct MessageStep {
     pub name: String,
     pub output: Option<String>,
     pub done: bool,
-    pub show_results: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -275,6 +277,43 @@ pub struct TextComponent {
     pub end: u32,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum LogicKind {
+    Action,
+    Assumption,
+}
+
+impl LogicKind {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            LogicKind::Action => "action",
+            LogicKind::Assumption => "assumption",
+        }
+    }
+
+    pub fn parse(value: &str) -> Option<Self> {
+        match value {
+            "action" => Some(LogicKind::Action),
+            "assumption" => Some(LogicKind::Assumption),
+            _ => None,
+        }
+    }
+}
+
+/// One plain-language action or assumption recorded while producing a reply.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LogicEntry {
+    pub kind: LogicKind,
+    pub text: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub correction: Option<String>,
+    #[serde(default)]
+    pub component_ids: Vec<Uuid>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub step_index: Option<u32>,
+}
+
 /// A message as the UI shows it, folded from its Conversation's events in order. The same shape
 /// is built by `src/protocol/eventStore.ts`; `src-tauri/fixtures/replay.json` checks both.
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -283,6 +322,7 @@ pub struct MessageView {
     pub message: Message,
     /// Its `message.created` event's `ts`, in milliseconds.
     pub created_at: i64,
+    pub logic: Vec<LogicEntry>,
     pub reactions: Vec<Reaction>,
     /// The latest progress of a streaming reply; `null` once it has ended or paused.
     pub progress: Option<Progress>,

@@ -1,7 +1,7 @@
 import pytest
 
-from mini_me_sidecar.adapters.providers import provider_error
-from mini_me_sidecar.context import Model
+from mini_me_sidecar.adapters.providers import _reported, provider_error
+from mini_me_sidecar.context import CallContext, Model, Requests
 
 MODEL = Model(provider="openrouter", model="some/model")
 
@@ -24,3 +24,15 @@ class StatusError(Exception):
 def test_no_message_carries_provider_text(text):
     assert "sk-secret123" not in str(provider_error(StatusError(400, text), MODEL))
 
+
+def test_every_model_invocation_is_reported_in_frames_the_core_reads(link) -> None:
+    ctx = CallContext(link, Requests(link), "call-1", {}, "run-1")
+    with _reported(ctx, MODEL) as outcome:
+        outcome.usage = {"input_tokens": 5, "output_tokens": 2}
+    with pytest.raises(StatusError), _reported(ctx, MODEL):
+        raise StatusError(429, "slow down, key sk-secret123")
+
+    finished = [f for f in link.sent if f["type"] == "model_call.finished"]
+    assert [f["status"] for f in finished] == ["success", "failed"]
+    assert finished[0]["tokens_in"] == 5
+    assert "sk-secret123" not in str(link.sent)

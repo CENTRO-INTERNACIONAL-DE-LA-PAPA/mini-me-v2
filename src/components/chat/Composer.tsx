@@ -1,5 +1,5 @@
 import { Hint } from "../shell/Hint";
-import { Extension } from "@tiptap/core";
+import { Extension, type JSONContent } from "@tiptap/core";
 import Document from "@tiptap/extension-document";
 import HardBreak from "@tiptap/extension-hard-break";
 import Paragraph from "@tiptap/extension-paragraph";
@@ -15,17 +15,21 @@ import {
   fold,
   miniMeSuggestions,
   miniMeTarget,
+  unsigned,
   type ReferenceKind,
   type ReferenceTarget,
 } from "../../protocol/references";
-import type { AssetRef, FileEntry, Message, MiniMe } from "../../protocol/types";
+import type { AssetRef, FileEntry, Imported, Message, MiniMe } from "../../protocol/types";
+import { useTakenNames } from "../files/TakenNames";
+import { fileIcon } from "../files/files";
 import { AttachmentTray } from "./AttachmentTray";
 import { surfaceStyle } from "../minime/miniMeColors";
 import { MiniMePill } from "../minime/MiniMePill";
+import { ReferenceChip } from "./ReferenceChip";
 import { ReferenceNode } from "./ReferenceNode";
 import { sidecarReady, useSidecarStatus } from "../shell/SidecarStatusLine";
 import { useMiniMes } from "../../hooks/useMiniMes";
-import { fileDetail } from "./fileDetail";
+import { fileDetail, fileMaker } from "./fileDetail";
 import { Button } from "@/components/ui/button";
 import {
   ArrowUpIcon,
@@ -33,6 +37,7 @@ import {
   FileSearchIcon,
   PaperclipIcon,
   SquareIcon,
+  type LucideIcon,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { ErrorText } from "../shell/ErrorText";
@@ -67,12 +72,17 @@ export function chatColumn(narrow: boolean, part: "composer" | "messages"): stri
 export interface ComposerHandle {
   /** Imports the files of a drop on the window and attaches them to the message. */
   attachDropped: (paths: string[]) => void;
+  /** Replaces the draft with an optional `@Mini-Me` mention and editable text, focusing the
+   * editor while keeping any prior draft on the undo stack. */
+  prefill: (miniMe: MiniMe | undefined, text: string) => void;
 }
 
 /** An entry in the `@` or `#` list. */
 interface Suggestion {
   target: ReferenceTarget;
   miniMe?: MiniMe;
+  maker?: MiniMe;
+  icon?: LucideIcon;
   /** For a `#` entry, when and by whom the file was added. */
   detail?: string;
 }
@@ -90,7 +100,7 @@ const SIGNS: Array<[string, ReferenceKind]> = [
 ];
 
 /** A pasted image without the name browsers give any pasted bitmap (`image.png`), so the
- * core names it `Pasted image`; a copied file keeps its own name. */
+ * core names it `pasted_image`; a copied file keeps its own name. */
 function pastedFile(image: File): File {
   return /^image\.[a-z]+$/i.test(image.name) ? new File([image], "", { type: image.type }) : image;
 }
@@ -110,6 +120,17 @@ export function Composer({
   const [files, setFiles] = useState<FileEntry[]>([]);
   const [highlight, setHighlight] = useState(0);
   const [error, setError] = useState<string | null>(null);
+  const attachButton = useRef<HTMLButtonElement>(null);
+  const takenNames = useTakenNames({
+    projectId,
+    anchor: attachButton,
+    onAnswered: (_, asset) => asset && setAttachments((current) => [...current, asset]),
+    onError: setError,
+  });
+  const attachImported = (imported: Imported) => {
+    setAttachments((current) => [...current, ...imported.assets]);
+    takenNames.ask(imported.taken);
+  };
   const sidecar = useSidecarStatus();
   const ready = sidecarReady(sidecar);
   const miniMes = useMiniMes();
@@ -214,6 +235,8 @@ export function Composer({
               heading: "",
               entries: assetSuggestions.map((a) => ({
                 target: assetTarget(a),
+                maker: fileMaker(a, miniMes),
+                icon: fileIcon(a.media_type, a.name),
                 detail: fileDetail(a, miniMes),
               })),
             },
@@ -265,8 +288,26 @@ export function Composer({
       attachDropped(paths) {
         api
           .importDropped(projectId, paths)
-          .then((imported) => setAttachments((current) => [...current, ...imported]))
+          .then(attachImported)
           .catch((e) => setError(errorMessage(e)));
+      },
+      prefill(miniMe, text) {
+        if (!editor) return;
+        const body = miniMe ? ` ${text.trimStart()}` : text;
+        const nodes: JSONContent[] = miniMe
+          ? [
+              { type: "reference", attrs: miniMeTarget(miniMe) },
+              { type: "text", text: body },
+            ]
+          : body.length > 0
+            ? [{ type: "text", text: body }]
+            : [];
+        if (nodes.length === 0) {
+          editor.chain().focus().selectAll().deleteSelection().run();
+          return;
+        }
+        // Replacing the selection via `insertContent` keeps any prior draft on TipTap's undo stack.
+        editor.chain().focus().selectAll().insertContent(nodes).run();
       },
     }),
     [editor, projectId],
@@ -274,8 +315,7 @@ export function Composer({
 
   async function attach() {
     try {
-      const imported = await api.importAssets(projectId);
-      setAttachments((current) => [...current, ...imported]);
+      attachImported(await api.importAssets(projectId));
     } catch (e) {
       setError(errorMessage(e));
     }
@@ -390,6 +430,7 @@ export function Composer({
         </div>
       )}
       {error && <ErrorText className="mb-2">{error}</ErrorText>}
+      {takenNames.question}
       {!ready && sidecar && (
         <p role="status" className="mb-2 text-meta text-muted-foreground">
           {sidecar.detail}
@@ -445,6 +486,7 @@ export function Composer({
             </Hint>
             <Hint label="Attach files">
               <Button
+                ref={attachButton}
                 variant="ghost"
                 size="icon"
                 aria-label="Attach files"
@@ -511,7 +553,9 @@ function SuggestionRow({
         </>
       ) : (
         <>
-          <span className="text-ui">{suggestion.target.label}</span>
+          <ReferenceChip icon={suggestion.icon} miniMe={suggestion.maker}>
+            <span className="min-w-0 truncate">{unsigned(suggestion.target.label)}</span>
+          </ReferenceChip>
           {suggestion.detail && (
             <span className="text-meta text-muted-foreground">{suggestion.detail}</span>
           )}

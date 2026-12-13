@@ -2,9 +2,12 @@ import type { ComponentType } from "react";
 import type { MessageStatus } from "../../protocol/types";
 import * as approval from "./approval";
 import * as chart from "./chart";
+import * as codeOutput from "./code-output";
+import * as codeRun from "./code-run";
 import * as datasetResults from "./dataset-results";
 import * as document from "./document";
 import * as handOff from "./hand-off";
+import * as image from "./image";
 import * as paperSources from "./paper-sources";
 import * as table from "./table";
 import * as theories from "./theories";
@@ -41,6 +44,9 @@ const catalogue = new Map<string, Renderers>([
   ["document", document.renderers],
   ["hand-off", handOff.renderers],
   ["dataset-results", datasetResults.renderers],
+  ["code-run", codeRun.renderers],
+  ["code-output", codeOutput.renderers],
+  ["image", image.renderers],
 ]);
 
 /** The renderer for a kind and version, or null when this version of the app has none. */

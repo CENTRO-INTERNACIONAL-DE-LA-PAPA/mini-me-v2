@@ -11,7 +11,7 @@ const buttonVariants = cva(
         secondary:
           "border-card-edge bg-card text-foreground hover:bg-press-hover aria-expanded:bg-press-hover aria-pressed:border-transparent aria-pressed:bg-pressed",
         ghost:
-          "text-ink-2 hover:bg-accent hover:text-foreground aria-expanded:bg-accent aria-expanded:text-foreground aria-pressed:bg-well-hover aria-pressed:text-foreground",
+          "text-ink-2 hover:bg-press-hover hover:text-foreground aria-expanded:bg-press-hover aria-expanded:text-foreground aria-pressed:bg-well-hover aria-pressed:text-foreground",
         destructive: "bg-transparent text-destructive hover:opacity-70",
         link: "h-auto! px-0! font-normal text-foreground underline-offset-4 hover:underline",
       },

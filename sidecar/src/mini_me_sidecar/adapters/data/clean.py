@@ -37,6 +37,7 @@ class Applied:
     column: str
     changed: int | None
     note: str = ""
+    held_back: bool = False
 
 
 def apply_actions(
@@ -56,7 +57,7 @@ def apply_actions(
         if rows_before and dropped / rows_before > MAX_DROPPED_SHARE:
             share = round(100 * dropped / rows_before)
             note = f"Held back: it would drop {share}% of the rows"
-            log.append(Applied(label, column, None, note))
+            log.append(Applied(label, column, None, note, held_back=True))
             continue
         frame = cleaned
         log.append(Applied(label, column, changed))

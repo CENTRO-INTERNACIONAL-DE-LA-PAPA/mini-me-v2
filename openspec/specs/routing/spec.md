@@ -101,7 +101,7 @@ with the message as the state and these Choice questions:
 #### Scenario: Tool options
 - **WHEN** the user sends any message in a Conversation
 - **THEN** the `tools` question offers read-a-file, read-a-component, save-a-file,
-  show-a-table, write-a-document, suggest and `none`, and not hand-off
+  show-a-table, show-an-image, write-a-document, suggest and `none`, and not hand-off
 
 ### Requirement: What is sent to Jev
 The state sent to Jev SHALL be `{ message, files, recent }`:
@@ -306,7 +306,7 @@ is. A reply that answers a comment thread SHALL have `context.file: null`.
 - **THEN** the reply's `run.start` carries `context.file` with that Asset's ID and name
 
 ### Requirement: The hand-off tool
-A prompt-based Trait's model SHALL hand off with the hand-off tool, whose arguments are
+A prompt-based or code Trait's model SHALL hand off with the hand-off tool, whose arguments are
 `mini_me`, a Mini-Me's name; `request`, what to ask; and `file`, optionally the ID of one of
 the Conversation's files. The prompt SHALL list the call's `mini_mes` by name, description and
 the names of their Traits under "Mini-Mes you can hand off to". The sidecar SHALL send the
@@ -440,7 +440,7 @@ without one.
 - **THEN** Researcher's `run.start` carries `context.hand_off: null`
 
 ### Requirement: The model is told Jev's recommendation
-When a call's `context.hand_off` names a Mini-Me, a prompt-based Trait's request SHALL tell the
+When a call's `context.hand_off` names a Mini-Me, a prompt-based or code Trait's request SHALL tell the
 model that Mini-Me should handle the part of the request it does not cover, and to hand off to
 it with the hand-off tool. The model SHALL decide whether to hand off; without
 `context.hand_off` the request SHALL say nothing about a recommended Mini-Me.
@@ -466,10 +466,10 @@ SHALL be told nothing about later Traits.
 
 ### Requirement: The core hands off for a Mini-Me without a model
 When a reply completes with a recommended hand-off and without an accepted one, and none of its
-Mini-Me's Workflow's Traits uses the prompt adapter, the core SHALL hand off as if the reply
+Mini-Me's Workflow's Traits uses the prompt or code adapter, the core SHALL hand off as if the reply
 had called the hand-off tool: to the recommended Mini-Me, with the reply's input as the
 request and, as the file, the message's first referenced or attached file, or else the reply's
-`context.file`. A Mini-Me with a prompt-based Trait SHALL hand off only through its model.
+`context.file`. A Mini-Me with a prompt-based or code Trait SHALL hand off only through its model.
 
 #### Scenario: Researcher hands off
 - **WHEN** the user sends "find papers on late blight and write a report", Researcher, whose
@@ -480,6 +480,12 @@ request and, as the file, the message's first referenced or attached file, or el
 
 #### Scenario: A model that does not hand off
 - **WHEN** Assistant's reply has `context.hand_off` naming Plotter and its model calls no tool
+- **THEN** no other reply starts
+
+#### Scenario: Coder already drew the plot
+- **WHEN** the user sends "@Coder #field-trial.csv what is the mean yield per variety? Make a plot
+  showing it", Coder's reply has `context.hand_off` naming Plotter, and its model shows its own
+  plot and calls no hand-off
 - **THEN** no other reply starts
 
 ### Requirement: Each reply may hand off once

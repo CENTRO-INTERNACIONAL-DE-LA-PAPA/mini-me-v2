@@ -80,3 +80,14 @@ SHALL NOT be formatted again unless its content changes.
 - **WHEN** a streaming reply has received "the **main"
 - **THEN** it shows "the **main" as typed, and "main" turns bold once the closing `**`
   arrives
+
+### Requirement: File chips show their file's kind and maker
+A file chip (references, the `#` picker, files a Step saved, hand-offs) SHALL be white and outlined, led by the icon of the file's kind, showing its name without `#`. An attached file SHALL be a small white card with that icon (an image's thumbnail), its name, size and type. The icon SHALL be in the `ink` of the Mini-Me that created the Asset, named in the tooltip; for a user-uploaded Asset, neutral.
+
+#### Scenario: Referencing a Mini-Me file in the composer
+- **WHEN** the user picks `#trial_data_clusters.csv` (created by Exploratory Data Analysis) in the composer
+- **THEN** the `#` picker, the composer and the sent message show a white chip "trial_data_clusters.csv" led by a data-file icon in Exploratory Data Analysis's `ink`
+
+#### Scenario: Referencing a user-uploaded file in the composer
+- **WHEN** the user picks `#trial_data.csv` (uploaded by the user) in the composer
+- **THEN** the chip is led by a neutral data-file icon

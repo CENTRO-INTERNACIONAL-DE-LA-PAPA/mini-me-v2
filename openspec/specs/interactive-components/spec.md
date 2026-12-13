@@ -9,18 +9,20 @@ the UI shows them below a reply's text.
 ## Requirements
 
 ### Requirement: Kinds of Interactive Components
-Each Interactive Component kind SHALL be hand-coded in the UI, with a kebab-case `kind` name
-and a renderer for each of its versions (positive integers). Component previews SHALL come only
-from a Trait's adapter, through show-a-table, Plot's show-a-chart, write-a-document or the
-provider adapter that owns the kind, or, for the `approval`, `hand-off` and `document` kinds,
-from the Rust core, which adds a `document` card for a reply that made suggestions. Adding a
-kind SHALL NOT need a change to the event protocol, the link protocol or the Project database.
+Each Interactive Component kind SHALL be hand-coded in the UI, with a kebab-case `kind` name and a
+renderer for each of its versions (positive integers). Component previews SHALL come only from a
+Trait's adapter, through show-a-table, Plot's show-a-chart, show-an-image, write-a-document or the
+provider adapter that owns the kind, or, for the `approval`, `hand-off`, `document`, `code-run` and
+`code-output` kinds, from the Rust core, which adds a `document` card for a reply that made
+suggestions. Adding a kind SHALL NOT need a change to the event protocol, the link protocol or the
+Project database.
 
 #### Scenario: Kinds in this version
 - **WHEN** the app starts
 - **THEN** the UI renders `paper-sources` version 1, `theories` version 1, `table`
   version 1, `approval` version 1, `chart` version 2, `document` version 1, `hand-off`
-  version 1 and `dataset-results` version 1
+  version 1, `dataset-results` version 1, `code-run` version 1, `code-output` version 1 and
+  `image` version 1
 
 #### Scenario: Every listed kind is rendered
 - **WHEN** the app is built
@@ -36,6 +38,10 @@ kind SHALL NOT need a change to the event protocol, the link protocol or the Pro
 
 #### Scenario: No Trait adds a hand-off
 - **WHEN** a Trait call sends `component.add` with kind `hand-off`
+- **THEN** the request fails with `component_not_allowed`
+
+#### Scenario: No Trait adds a code run or its output
+- **WHEN** a Trait call sends `component.add` with kind `code-run` or `code-output`
 - **THEN** the request fails with `component_not_allowed`
 
 ### Requirement: Adding a component to a reply
@@ -77,9 +83,9 @@ Trait Step added.
 The UI SHALL show a message's Interactive Components only once the Step that added each one has
 finished, whatever the reply's status, so that text still arriving does not push them down.
 Until the reply ends, each SHALL show with its Step in the Workflow progress. Once it has
-ended, those without a `step_index` and those of the Steps whose `show_results` is set SHALL
-show below its text and above its attachments, in order, and so SHALL those of the last Trait
-Step run of a one-Step Workflow; every Step's components SHALL also stay with their Step. An approval
+ended, those without a `step_index` SHALL show below its text and above its attachments, in
+order, and so SHALL those of the last Trait Step run of a one-Step Workflow. In a multi-Step
+Workflow, every Step's components SHALL show only with their Step, never below the summary. An approval
 SHALL show below the text while the reply waits on it. Each component SHALL be drawn by its
 kind's renderer for its version, with the app's theme tokens.
 
@@ -103,14 +109,14 @@ kind's renderer for its version, with the app's theme tokens.
 - **WHEN** a one-Step Workflow's Trait Step adds a chart and the reply completes
 - **THEN** the chart shows under the reply's text
 
-#### Scenario: Results shown in the reply
-- **WHEN** an Exploratory Data Analysis run ends, its *Describe Variables* Step having
-  `show_results` set
-- **THEN** *Describe Variables*' tables and charts show under the summary, and also when the
-  user selects *Describe Variables*
+#### Scenario: A multi-Step reply shows only its summary
+- **WHEN** an Exploratory Data Analysis run ends, its *Describe Variables* Step having added
+  tables and charts
+- **THEN** only the summary shows under the reply's header, and *Describe Variables*' tables
+  and charts show when the user selects *Describe Variables*
 
-#### Scenario: Last Step without show_results
-- **WHEN** a multi-Step Workflow's last Trait Step, without `show_results`, adds a chart
+#### Scenario: Last Step of a multi-Step Workflow
+- **WHEN** a multi-Step Workflow's last Trait Step adds a chart
 - **THEN** the chart shows only with its Step
 
 #### Scenario: Earlier Step's component while running
@@ -218,9 +224,10 @@ a Project, clicking the name SHALL open that file in the system's default app.
 A `table` component SHALL have a "…" menu in its header with "Copy table", which puts its
 header and the rows it shows, in their current order, on the clipboard as tab-separated text,
 and, when it belongs to a Project, "Save to Files", which saves the same rows as a CSV file of
-the Project, named after the table's title (or `Table`) and added by the user. Values SHALL be
-written as stored, without the display's thousands separators. The header SHALL say briefly
-what happened ("Copied", "Saved as <name>") or why it failed.
+the Project, named after the table's title in the generated file name format (`table.csv`
+without a title), with the suffix when taken, and added by the user. Values SHALL be written as
+stored, without the display's thousands separators. The header SHALL say briefly what happened
+("Copied", "Saved as <name>") or why it failed.
 
 #### Scenario: Pasting into a spreadsheet
 - **WHEN** the user picks "Copy table" on a table sorted by `yield` and pastes into Excel
@@ -228,8 +235,8 @@ what happened ("Copied", "Saved as <name>") or why it failed.
 
 #### Scenario: Saving a preview
 - **WHEN** the user picks "Save to Files" on "Yield by variety", a preview of 500 of 12,340 rows
-- **THEN** `Yield by variety.csv` with those 500 rows is added to the Project's Files, and the
-  header says "Saved as Yield by variety.csv"
+- **THEN** `yield_by_variety.csv` with those 500 rows is added to the Project's Files, and the
+  header says "Saved as yield_by_variety.csv"
 
 ### Requirement: Approval component
 The preview of `approval` version 1 SHALL be `{ step_id, prompt, answer? }`, with `prompt` the
@@ -356,8 +363,8 @@ persisted, and the call SHALL continue.
 - **THEN** the request fails with `invalid_component`, and nothing is persisted
 
 ### Requirement: Featuring a component on the Overview
-A chart or table component in a reply SHALL have a "Feature on Overview" button. Featuring it
-SHALL make it the Project's featured component, replacing any other, and the button SHALL
+A chart, table or image component in a reply SHALL have a "Feature on Overview" button. Featuring
+it SHALL make it the Project's featured component, replacing any other, and the button SHALL
 show it is featured while it is. Clicking it again SHALL remove it from the Overview. Other
 kinds SHALL NOT have the button.
 
@@ -370,6 +377,10 @@ kinds SHALL NOT have the button.
 - **WHEN** a table is featured and the user features a chart in another reply
 - **THEN** the chart replaces the table on the Overview, and the table's button no longer
   shows it as featured
+
+#### Scenario: Featuring a figure
+- **WHEN** the user clicks "Feature on Overview" on the image card of Coder's box plot
+- **THEN** that image becomes the Project's featured output
 
 #### Scenario: Paper sources
 - **WHEN** a reply holds a paper sources component
@@ -438,3 +449,123 @@ dataset.
   mean and a log `y` scale
 - **THEN** its text names the bar template, `variety`, `yield`, the mean and the log `y`
   scale
+
+### Requirement: Code run component
+The Rust core SHALL add a `code-run` version 1 component for each run a code Trait asks for,
+with preview `{ code, approval }`, where `approval` is `ask` or `automatic`. It SHALL show the
+code as a code block. While it asks, it SHALL offer Run and Don't run; its answer
+`{ approved }` SHALL be accepted once, SHALL let the waiting run go on, and SHALL show as Approved
+or Not run.
+
+#### Scenario: Waiting for approval
+- **WHEN** a run asks for approval
+- **THEN** the reply shows its code with Run and Don't run
+
+#### Scenario: Answered
+- **WHEN** the user chooses Don't run
+- **THEN** the component shows its code marked Not run, and offers no buttons
+
+#### Scenario: Reply ended first
+- **WHEN** the reply ends while the component still asks
+- **THEN** it shows its code with no buttons
+
+### Requirement: Code output component
+After a run, the Rust core SHALL add a `code-output` version 1 component below its `code-run`,
+with preview `{ printed, error, saved: [{ asset_id, name }], dropped: [{ name, reason }] }`. Printed text
+longer than 20,000 characters SHALL be cut to its start and its end in the preview, and the full
+text saved as a hidden file the component links to.
+
+#### Scenario: Output with a file
+- **WHEN** a run prints a summary and saves `yield.png`
+- **THEN** the component shows the summary and `yield.png` as a file chip
+
+#### Scenario: Long output
+- **WHEN** a run prints 1 MB of text
+- **THEN** the component shows its start and end, and opens the full text on request
+
+### Requirement: Code runs fold into one card
+A reply SHALL show all its `code-run` and `code-output` components as one card after its other
+components, titled "Show code" with the number of runs. It SHALL start collapsed unless the
+reply's last run failed, and SHALL expand and collapse from its header to show each run's code
+and output, in order, with a line between runs and none under their headers. A `code-run` asking
+for Run or Don't run SHALL show outside the card, in its place.
+
+#### Scenario: Three runs
+- **WHEN** a code Step makes three runs that do not fail, then shows a table
+- **THEN** the reply shows the table, then one collapsed "Show code · 3 runs" card
+
+#### Scenario: Runs around a table
+- **WHEN** a code Step runs code, shows a table, then runs code again
+- **THEN** the reply shows the table, then one "Show code · 2 runs" card holding both runs
+
+#### Scenario: Expanding
+- **WHEN** the user expands the "Show code" card
+- **THEN** it shows each run's code and its output, in order, with a line between runs
+
+#### Scenario: The last run failed
+- **WHEN** a code Step's last run fails with `KeyError: 'Yield'`
+- **THEN** its "Show code" card starts expanded, showing that error
+
+#### Scenario: Waiting for approval
+- **WHEN** a run asks for Run or Don't run
+- **THEN** its code shows with the buttons, outside the "Show code" card
+
+### Requirement: Saving a chart as an image
+A `chart` component of a Project SHALL have a "…" menu in its header with "Save to Files", which
+saves the chart as the card shows it, at the width of a document page in light colours, with its
+legend and without its title, as an SVG file added by the user and named after the title in the
+generated file name format (`chart.svg` without one). The header SHALL say "Saved as <name>" or
+why it failed.
+
+#### Scenario: Saving a chart
+- **WHEN** the user picks "Save to Files" on the chart "Yield by site", coloured by `variety`
+- **THEN** `yield_by_site.svg` is added to the Project's Files, showing the chart and its
+  `variety` legend, and the header says "Saved as yield_by_site.svg"
+
+#### Scenario: Saved again
+- **WHEN** the Project holds `yield_by_site.svg` and the user saves the same chart again
+- **THEN** the new file is `yield_by_site-1.svg`
+
+### Requirement: Image component
+The UI SHALL draw an `image` version 1 component, preview `{ name, media_type }`, as a card titled
+with its file's name, holding its source file's image at the card's width and at most its own
+size. Clicking the image SHALL open the file. Its menu SHALL offer Open, Show in folder and Copy
+image, which copies the picture to the clipboard as PNG. When the file cannot be read, the card
+SHALL say the image could not be shown.
+
+#### Scenario: A figure
+- **WHEN** a reply holds an `image` of `yield_by_site.png`
+- **THEN** the reply shows a card `yield_by_site.png` with the figure
+
+#### Scenario: Copying an SVG
+- **WHEN** the user picks Copy image on the card of `layout.svg`
+- **THEN** the clipboard holds the picture as PNG
+
+#### Scenario: Missing file
+- **WHEN** the image's file was deleted
+- **THEN** the card says the image could not be shown
+
+### Requirement: Showing a table's or chart's logic
+When a Conversation reply has logic entries whose `component_ids` include a `table` or `chart`
+component's ID, that component's `ComponentCard` SHALL show a `"Show logic"` / `"Hide logic"`
+toggle in its header actions, collapsed by default. Expanding it SHALL reveal `"How <Mini-Me>
+got here"` with only that component's numbered entries and stated assumption(s) (each with
+`"Change"`). Cards with no linked entries or outside a Conversation SHALL show no toggle.
+
+#### Scenario: Chart card with logic and an assumption
+- **WHEN** Plotter draws a bar chart from `harvest.csv` using the default `mean` aggregate and
+  dropping 5 rows with missing values
+- **THEN** the chart card's header shows a collapsed `"Show logic"` toggle, and clicking it
+  switches to `"Hide logic"` and shows `"How Plotter got here"` with only the entries and
+  assumptions for that chart, each assumption offering `"Change"`
+
+#### Scenario: Two charts in one reply
+- **WHEN** Plotter draws Chart A (with 12 dropped missing rows) and Chart B (with no dropped
+  rows) from `field_trial.csv` in one reply
+- **THEN** Chart A's `"Show logic"` shows the read of `field_trial.csv` and Chart A's 12
+  dropped rows, while Chart B's `"Show logic"` shows the read of `field_trial.csv` without
+  Chart A's dropped-row assumption
+
+#### Scenario: Card without linked logic
+- **WHEN** a Conversation holds a `table` component with no linked logic entries
+- **THEN** the table card shows no `"Show logic"` button and renders as before
