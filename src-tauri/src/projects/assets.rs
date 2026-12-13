@@ -165,7 +165,7 @@ fn refill_from(
     existing: (AssetRef, String),
     incoming: &Incoming,
 ) -> AppResult<AssetRef> {
-    refill(project, existing, |to| std::fs::copy(&incoming.source, to))
+    refill(project, existing, Content::File(&incoming.source), incoming.kind, &incoming.author)
 }
 
 /// Assets downloaded from CIP's Dataverse, keyed by their file ID there.
@@ -254,6 +254,20 @@ fn missing_named(project: &Project, name: &str, hidden: bool) -> AppResult<Optio
     Ok(named(project, name, hidden)?.filter(|(_, rel_path)| !is_present(project, rel_path)))
 }
 
+enum Content<'a> {
+    Bytes(&'a [u8]),
+    File(&'a Path),
+}
+
+impl Content<'_> {
+    fn keep(&self, project: &Project) -> AppResult<StoredContent> {
+        match self {
+            Content::Bytes(bytes) => versions::keep(project, *bytes),
+            Content::File(path) => versions::keep_file(project, path),
+        }
+    }
+}
+
 pub fn replace_or_write_generated(
     project: &Project,
     name: &str,
@@ -264,24 +278,52 @@ pub fn replace_or_write_generated(
     let name = generated_name(name);
     match named(project, &name, false)? {
         Some(existing) => {
-            refill(project, existing, |to| std::fs::write(to, bytes).map(|()| bytes.len() as u64))
+            refill(project, existing, Content::Bytes(bytes), AssetSource::Generated, author)
         }
         None => write_generated(project, &name, media_type, bytes, author, false),
+    }
+}
+
+fn refill_reason(source: AssetSource, has_versions: bool) -> VersionReason {
+    if !has_versions {
+        return creation_reason(source);
+    }
+    match source {
+        AssetSource::Generated => VersionReason::Saved,
+        AssetSource::Upload | AssetSource::Dataverse => VersionReason::Replaced,
     }
 }
 
 fn refill(
     project: &Project,
     (asset, rel_path): (AssetRef, String),
-    write: impl FnOnce(&Path) -> std::io::Result<u64>,
+    content: Content<'_>,
+    source: AssetSource,
+    author: &Author,
 ) -> AppResult<AssetRef> {
+    versions::check_before_write(project, asset.id)?;
+    let stored = content.keep(project)?;
     let destination = project.paths.resolve(&rel_path)?;
     if let Some(parent) = destination.parent() {
         std::fs::create_dir_all(parent)?;
     }
-    let size_bytes = write(&destination)? as i64;
-    keep_size(&project.lock(), asset.id, size_bytes)?;
-    Ok(AssetRef { size_bytes, ..asset })
+    match content {
+        Content::Bytes(bytes) => std::fs::write(&destination, bytes)?,
+        Content::File(_) => {
+            std::fs::copy(versions::content_path(project, &stored.hash)?, &destination)?;
+        }
+    }
+    let mtime = versions::file_mtime(&destination);
+    let state = project.lock();
+    let tx = state.conn.unchecked_transaction()?;
+    tx.execute(
+        "UPDATE assets SET size_bytes = ?1, checked_modified_at = ?2 WHERE id = ?3",
+        params![stored.size_bytes, mtime, asset.id.to_string()],
+    )?;
+    let reason = refill_reason(source, versions::has_versions(&tx, asset.id)?);
+    versions::record(&tx, asset.id, &stored, Some(author), reason)?;
+    tx.commit()?;
+    Ok(AssetRef { size_bytes: stored.size_bytes, ..asset })
 }
 
 fn rel_path(name: &str, hidden: bool) -> String {
@@ -504,7 +546,7 @@ fn store(
 ) -> AppResult<AssetRef> {
     check_name(name)?;
     if let Some(missing) = missing_named(project, name, hidden)? {
-        return refill(project, missing, |to| std::fs::write(to, bytes).map(|()| bytes.len() as u64));
+        return refill(project, missing, Content::Bytes(bytes), source, author);
     }
     let name = free_name(&project.lock(), name, hidden)?;
     let rel_path = rel_path(&name, hidden);
@@ -1070,5 +1112,136 @@ mod tests {
         let err = import_dropped(&project, &[file, other], &dropped, &user()).unwrap_err();
         assert_eq!(err.code, "invalid_input");
         assert_eq!(list(&project, None).unwrap().len(), 1);
+    }
+
+    #[test]
+    fn replace_keeps_prior_content_including_outside_edits() {
+        #[derive(Debug, PartialEq)]
+        struct Recorded {
+            number: i64,
+            reason: String,
+            author_kind: Option<String>,
+            bytes: Vec<u8>,
+        }
+        struct Row {
+            number: i64,
+            hash: String,
+            reason: String,
+            author_kind: Option<String>,
+        }
+
+        let (dir, project) = temp_project();
+        let history = |asset_id: Uuid| -> Vec<Recorded> {
+            let rows: Vec<Row> = {
+                let state = project.lock();
+                let mut stmt = state
+                    .conn
+                    .prepare(
+                        "SELECT number, hash, reason, author_kind FROM asset_versions \
+                         WHERE asset_id = ?1 ORDER BY number",
+                    )
+                    .unwrap();
+                let mapped = stmt
+                    .query_map(params![asset_id.to_string()], |row| {
+                        Ok(Row {
+                            number: row.get(0)?,
+                            hash: row.get(1)?,
+                            reason: row.get(2)?,
+                            author_kind: row.get(3)?,
+                        })
+                    })
+                    .unwrap();
+                mapped.collect::<Result<_, _>>().unwrap()
+            };
+            rows.into_iter()
+                .map(|row| {
+                    let hash = versions::Hash::parse(&row.hash).unwrap();
+                    let bytes =
+                        std::fs::read(versions::content_path(&project, &hash).unwrap()).unwrap();
+                    Recorded {
+                        number: row.number,
+                        reason: row.reason,
+                        author_kind: row.author_kind,
+                        bytes,
+                    }
+                })
+                .collect()
+        };
+        let expected = |number: i64, reason: &str, author_kind: Option<&str>, bytes: &[u8]| {
+            Recorded {
+                number,
+                reason: reason.into(),
+                author_kind: author_kind.map(str::to_string),
+                bytes: bytes.to_vec(),
+            }
+        };
+
+        let incoming = dir.path().join("field-trial.csv");
+        std::fs::write(&incoming, b"original").unwrap();
+        let Added::Stored(asset) = import(&project, &incoming, &user()).unwrap() else {
+            panic!("expected new asset");
+        };
+
+        let replace_with = |bytes: &[u8]| {
+            std::fs::write(&incoming, bytes).unwrap();
+            let Added::Taken(taken) = import(&project, &incoming, &user()).unwrap() else {
+                panic!("expected taken name");
+            };
+            resolve_taken(&project, taken, TakenChoice::Replace).unwrap().unwrap()
+        };
+
+        replace_with(b"replaced-1");
+        let path = file_path(&project, asset.id).unwrap();
+        assert_eq!(std::fs::read(&path).unwrap(), b"replaced-1");
+        assert_eq!(
+            history(asset.id),
+            vec![
+                expected(1, "added", Some("user"), b"original"),
+                expected(2, "replaced", Some("user"), b"replaced-1"),
+            ]
+        );
+
+        replace_with(b"replaced-1");
+        assert_eq!(history(asset.id).len(), 2);
+
+        // Same byte length as `b"replaced-1"` (10 bytes), written outside Mini-Me without a check.
+        std::fs::write(&path, b"excel-edit").unwrap();
+        replace_with(b"replaced-2");
+        assert_eq!(std::fs::read(&path).unwrap(), b"replaced-2");
+        assert_eq!(
+            history(asset.id),
+            vec![
+                expected(1, "added", Some("user"), b"original"),
+                expected(2, "replaced", Some("user"), b"replaced-1"),
+                expected(3, "changed_outside", None, b"excel-edit"),
+                expected(4, "replaced", Some("user"), b"replaced-2"),
+            ]
+        );
+
+        let pdf = replace_or_write_generated(
+            &project,
+            "report.pdf",
+            "application/pdf",
+            b"%PDF-1",
+            &user(),
+        )
+        .unwrap();
+        let pdf_again = replace_or_write_generated(
+            &project,
+            "report.pdf",
+            "application/pdf",
+            b"%PDF-2",
+            &user(),
+        )
+        .unwrap();
+        assert_eq!(pdf_again.id, pdf.id);
+        assert_eq!(std::fs::read(file_path(&project, pdf.id).unwrap()).unwrap(), b"%PDF-2");
+        assert_eq!(
+            history(pdf.id),
+            vec![
+                expected(1, "saved", Some("user"), b"%PDF-1"),
+                expected(2, "saved", Some("user"), b"%PDF-2"),
+            ]
+        );
     }
 }

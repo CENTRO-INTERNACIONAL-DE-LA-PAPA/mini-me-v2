@@ -322,6 +322,20 @@ fn hash_and_keep_if_missing(project: &Project, path: &Path) -> AppResult<StoredC
 /// Syncs `asset_id` with its file on disk, recording `changed_outside` (or its Original) for
 /// visible Assets; returns `None` when the file is missing.
 pub fn check(project: &Project, asset_id: Uuid) -> AppResult<Option<i64>> {
+    check_asset(project, asset_id, true)
+}
+
+/// Like `check`, but always hashes a present visible file so a same-tick external edit is kept
+/// before overwriting it.
+pub fn check_before_write(project: &Project, asset_id: Uuid) -> AppResult<Option<i64>> {
+    check_asset(project, asset_id, false)
+}
+
+fn check_asset(
+    project: &Project,
+    asset_id: Uuid,
+    skip_if_unchanged: bool,
+) -> AppResult<Option<i64>> {
     let asset = load_checked_asset(&project.lock().conn, asset_id)?;
     let path = project.paths.resolve(&asset.rel_path)?;
     let meta = match std::fs::metadata(&path) {
@@ -339,7 +353,8 @@ pub fn check(project: &Project, asset_id: Uuid) -> AppResult<Option<i64>> {
         }
         return Ok(Some(disk_size));
     }
-    if asset.has_versions
+    if skip_if_unchanged
+        && asset.has_versions
         && asset.size_bytes == disk_size
         && asset.checked_modified_at.is_some()
         && asset.checked_modified_at == disk_mtime
