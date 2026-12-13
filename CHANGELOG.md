@@ -18,6 +18,7 @@
 - Attached files show as small cards with their icon, size and type, in the composer and in messages, and a row of them scrolls sideways. Images show a small preview.
 - "Show logic" has a brain icon and an arrow, and looks the same under a reply and on a table or chart.
 - Inside a Mini-Me's reply, code and the hover on buttons take that Mini-Me's colour instead of grey.
+- Avatars have eight new potato bodies and three new glasses (cat-eye, rectangle and square), many bodies, eyes and accessories are redrawn, and part names in the avatar picker start each word with a capital.
 - Saving a Trait or a Mini-Me shows a short "Saved" confirmation under the Save button.
 - Replies from Mini-Mes that run several Steps now show just their summary. Each Step's tables and charts appear when you select that Step, and the Workflow editor no longer has a "Show its results in the reply" switch.
 - Each file in a Project has its own name. Adding a file whose name is taken asks whether to replace it or keep both, and copies get a number, like `data-1.csv`. A missing file shows "(Missing)" wherever it was used; click it to choose a new file.
