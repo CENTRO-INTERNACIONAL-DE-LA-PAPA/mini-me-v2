@@ -46,7 +46,7 @@ impl AssetSource {
         }
     }
 
-    fn parse(value: &str) -> Option<Self> {
+    pub(crate) fn parse(value: &str) -> Option<Self> {
         [AssetSource::Upload, AssetSource::Generated, AssetSource::Dataverse]
             .into_iter()
             .find(|source| source.as_str() == value)
@@ -202,10 +202,19 @@ fn copy_in(project: &Project, incoming: &Incoming) -> AppResult<AssetRef> {
     std::fs::copy(&incoming.source, &destination)?;
     let result = (|| -> AppResult<AssetRef> {
         let stored = versions::keep_file(project, &destination)?;
+        let mtime = versions::file_mtime(&destination);
         let media_type = media_type_of(&name);
         let asset = AssetRef { id: new_id(), name, media_type, size_bytes: stored.size_bytes };
         let source = (incoming.kind, &incoming.author);
-        register(project, asset, source, &rel_path, incoming.origin.as_ref(), false, &stored)
+        register(
+            project,
+            asset,
+            source,
+            &rel_path,
+            incoming.origin.as_ref(),
+            false,
+            (&stored, mtime),
+        )
     })();
     result.inspect_err(|_| {
         let _ = std::fs::remove_file(&destination);
@@ -505,15 +514,17 @@ fn store(
     }
     let stored = versions::keep(project, bytes)?;
     std::fs::write(&destination, bytes)?;
+    let mtime = versions::file_mtime(&destination);
     let media_type = if media_type.trim().is_empty() {
         media_type_of(&name)
     } else {
         media_type.trim().to_string()
     };
     let asset = AssetRef { id: new_id(), name, media_type, size_bytes: stored.size_bytes };
-    register(project, asset, (source, author), &rel_path, None, hidden, &stored).inspect_err(|_| {
-        let _ = std::fs::remove_file(&destination);
-    })
+    register(project, asset, (source, author), &rel_path, None, hidden, (&stored, mtime))
+        .inspect_err(|_| {
+            let _ = std::fs::remove_file(&destination);
+        })
 }
 
 /// The new name for `current`: its extension stays, whether or not `typed` repeats it.
@@ -587,13 +598,14 @@ pub fn relink(project: &Project, id: Uuid, picked: &Path, user: &Author) -> AppR
     let destination = project.paths.resolve(&rel_path)?;
     let result = (|| -> AppResult<AssetRef> {
         let stored = versions::keep_file(project, &destination)?;
+        let mtime = versions::file_mtime(&destination);
         let media_type = media_type_of(&name);
         let state = project.lock();
         let tx = state.conn.unchecked_transaction()?;
         tx.execute(
-            "UPDATE assets SET name = ?1, rel_path = ?2, media_type = ?3, size_bytes = ?4 \
-             WHERE id = ?5",
-            params![name, rel_path, media_type, stored.size_bytes, id.to_string()],
+            "UPDATE assets SET name = ?1, rel_path = ?2, media_type = ?3, size_bytes = ?4, \
+             checked_modified_at = ?5 WHERE id = ?6",
+            params![name, rel_path, media_type, stored.size_bytes, mtime, id.to_string()],
         )?;
         let reason = if versions::has_versions(&tx, id)? {
             VersionReason::Replaced
@@ -708,7 +720,7 @@ pub fn remove(project: &Project, id: Uuid) -> AppResult<()> {
     Ok(())
 }
 
-fn creation_reason(source: AssetSource) -> VersionReason {
+pub(crate) fn creation_reason(source: AssetSource) -> VersionReason {
     match source {
         AssetSource::Generated => VersionReason::Saved,
         AssetSource::Upload | AssetSource::Dataverse => VersionReason::Added,
@@ -726,15 +738,15 @@ fn register(
     rel_path: &str,
     origin: Option<&AssetOrigin>,
     hidden: bool,
-    stored: &StoredContent,
+    (stored, checked_modified_at): (&StoredContent, Option<i64>),
 ) -> AppResult<AssetRef> {
     let origin = origin.map(serde_json::to_string).transpose()?;
     let state = project.lock();
     let tx = state.conn.unchecked_transaction()?;
     tx.execute(
         "INSERT INTO assets (id, name, media_type, size_bytes, source, rel_path, created_at, \
-         added_by_kind, added_by_id, origin, hidden) \
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)",
+         added_by_kind, added_by_id, origin, hidden, checked_modified_at) \
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)",
         params![
             asset.id.to_string(),
             asset.name,
@@ -746,7 +758,8 @@ fn register(
             author.kind.as_str(),
             author.id,
             origin,
-            hidden
+            hidden,
+            checked_modified_at
         ],
     )?;
     versions::record(&tx, asset.id, stored, Some(author), creation_reason(source))?;
@@ -844,9 +857,9 @@ pub struct ConversationRef {
 /// Every Asset of the Project the user can see, newest first, with who added it and where it is
 /// used.
 pub fn project_files(project: &Project) -> AppResult<Vec<FileEntry>> {
-    let state = project.lock();
-    let mut entries = file_entries(project, &state)?;
-    add_used_in(&state, &mut entries)?;
+    let rows = visible_asset_rows(&project.lock())?;
+    let mut entries = file_entries(project, rows)?;
+    add_used_in(&project.lock(), &mut entries)?;
     Ok(entries)
 }
 
@@ -862,8 +875,7 @@ struct AssetRow {
     origin: Option<String>,
 }
 
-/// Every Asset the user can see whose file exists, newest first, with `used_in` left empty.
-fn file_entries(project: &Project, state: &ProjectState) -> AppResult<Vec<FileEntry>> {
+fn visible_asset_rows(state: &ProjectState) -> AppResult<Vec<AssetRow>> {
     let mut stmt = state.conn.prepare(
         "SELECT id, name, media_type, source, created_at, rel_path, \
          added_by_kind, added_by_id, origin FROM assets WHERE hidden = 0 \
@@ -882,24 +894,28 @@ fn file_entries(project: &Project, state: &ProjectState) -> AppResult<Vec<FileEn
             origin: row.get(8)?,
         })
     })?;
+    Ok(rows.collect::<Result<_, _>>()?)
+}
+
+/// Every Asset the user can see whose file exists, newest first, with `used_in` left empty.
+fn file_entries(project: &Project, rows: Vec<AssetRow>) -> AppResult<Vec<FileEntry>> {
     let mut entries = Vec::new();
     for row in rows {
-        let row = row?;
         let id = parse_id(&row.id, "ID")?;
-        let metadata = project
+        let size_bytes = match versions::check(project, id) {
+            Ok(Some(size_bytes)) => size_bytes,
+            Ok(None) => continue,
+            Err(error) if error.code == "not_found" => continue,
+            Err(error) => return Err(error),
+        };
+        let modified_at = project
             .paths
             .resolve(&row.rel_path)
             .ok()
-            .and_then(|path| std::fs::metadata(path).ok());
-        let modified_at = metadata
-            .as_ref()
+            .and_then(|path| std::fs::metadata(path).ok())
             .and_then(|m| m.modified().ok())
             .and_then(|time| time.duration_since(std::time::UNIX_EPOCH).ok())
             .map(|since| since.as_millis() as i64);
-        let Some(metadata) = metadata else {
-            continue;
-        };
-        let size_bytes = keep_size(state, id, metadata.len() as i64)?;
         entries.push(FileEntry {
             asset: AssetRef {
                 id,
@@ -911,7 +927,7 @@ fn file_entries(project: &Project, state: &ProjectState) -> AppResult<Vec<FileEn
             origin: row.origin.and_then(|o| serde_json::from_str(&o).ok()),
             created_at: row.created_at,
             modified_at,
-            added_by: author(row.added_by_kind, row.added_by_id),
+            added_by: parse_author(row.added_by_kind, row.added_by_id),
             used_in: Vec::new(),
         });
     }
@@ -970,11 +986,11 @@ pub fn added_by(project: &Project, id: Uuid) -> AppResult<Option<Author>> {
         params![id.to_string()],
         |row| Ok((row.get(0)?, row.get(1)?)),
     )?;
-    Ok(author(kind, author_id))
+    Ok(parse_author(kind, author_id))
 }
 
 /// The author stored in an Asset's `added_by_kind` and `added_by_id` columns.
-fn author(kind: Option<String>, id: Option<String>) -> Option<Author> {
+pub(crate) fn parse_author(kind: Option<String>, id: Option<String>) -> Option<Author> {
     Some(Author { kind: AuthorKind::parse(&kind?)?, id: id? })
 }
 

@@ -23,6 +23,7 @@ use crate::error::{AppError, AppResult};
 use crate::projects::assets;
 use crate::library::Library;
 use crate::projects::store::{Project, ProjectState};
+use crate::projects::versions;
 use crate::protocol::{Author, ErrorInfo};
 use crate::sidecar::link::CoreFrame;
 use crate::sync::locked;
@@ -187,11 +188,11 @@ fn add_component(place: &Place, p: ComponentAddParams) -> AppResult<Value> {
 /// Up to one chunk; `assets::file_path` confines the read to this Project's folder.
 fn read_asset(project: &Project, params: AssetReadParams) -> AppResult<Value> {
     let path = assets::file_path(project, params.asset_id)?;
+    if params.offset == 0 {
+        versions::check(project, params.asset_id)?;
+    }
     let mut file = File::open(&path)?;
     let size = file.metadata()?.len();
-    if params.offset == 0 {
-        assets::keep_size(&project.lock(), params.asset_id, size as i64)?;
-    }
     let offset = params.offset.min(size);
     file.seek(SeekFrom::Start(offset))?;
     let mut data = Vec::new();

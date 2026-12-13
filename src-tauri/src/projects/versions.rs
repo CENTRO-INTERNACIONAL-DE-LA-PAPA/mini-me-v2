@@ -10,6 +10,7 @@ use sha2::{Digest, Sha256};
 use uuid::Uuid;
 
 use crate::error::{AppError, AppResult};
+use crate::projects::assets::{self, AssetSource};
 use crate::projects::store::Project;
 use crate::protocol::{Author, new_id, now_ms};
 
@@ -107,8 +108,10 @@ impl Drop for TempFile {
     }
 }
 
-fn write_and_hash(path: &Path, mut content: impl Read) -> AppResult<StoredContent> {
-    let mut file = File::create(path)?;
+fn stream_and_hash(
+    mut content: impl Read,
+    mut sink: Option<&mut File>,
+) -> AppResult<StoredContent> {
     let mut hasher = Sha256::new();
     let mut buf = vec![0u8; CHUNK_BYTES];
     let mut size_bytes: u64 = 0;
@@ -119,17 +122,40 @@ fn write_and_hash(path: &Path, mut content: impl Read) -> AppResult<StoredConten
             Err(err) if err.kind() == io::ErrorKind::Interrupted => continue,
             Err(err) => return Err(err.into()),
         };
-        file.write_all(&buf[..read])?;
+        if let Some(file) = sink.as_deref_mut() {
+            file.write_all(&buf[..read])?;
+        }
         hasher.update(&buf[..read]);
         size_bytes += read as u64;
     }
-    file.flush()?;
+    if let Some(file) = sink {
+        file.flush()?;
+    }
     let size_bytes =
         i64::try_from(size_bytes).map_err(|_| AppError::storage("File is too large."))?;
     Ok(StoredContent {
         hash: Hash::from_digest(hasher.finalize().into()),
         size_bytes,
     })
+}
+
+fn write_and_hash(path: &Path, content: impl Read) -> AppResult<StoredContent> {
+    let mut file = File::create(path)?;
+    stream_and_hash(content, Some(&mut file))
+}
+
+fn hash_file(path: &Path) -> AppResult<StoredContent> {
+    stream_and_hash(File::open(path)?, None)
+}
+
+/// Nanoseconds since the Unix epoch; preserves sub-millisecond precision on NTFS and ext4.
+pub fn file_mtime(path: &Path) -> Option<i64> {
+    modified_ns(&std::fs::metadata(path).ok()?)
+}
+
+fn modified_ns(meta: &std::fs::Metadata) -> Option<i64> {
+    let since = meta.modified().ok()?.duration_since(std::time::UNIX_EPOCH).ok()?;
+    i64::try_from(since.as_nanos()).ok()
 }
 
 /// Streams `content` into `assets/.versions/<hash>` without taking the Project lock.
@@ -246,6 +272,100 @@ pub fn record(
         ],
     )?;
     Ok(Some(number))
+}
+
+struct CheckedAsset {
+    rel_path: String,
+    size_bytes: i64,
+    checked_modified_at: Option<i64>,
+    hidden: bool,
+    source: String,
+    added_by_kind: Option<String>,
+    added_by_id: Option<String>,
+    has_versions: bool,
+}
+
+fn load_checked_asset(conn: &Connection, asset_id: Uuid) -> AppResult<CheckedAsset> {
+    let id = asset_id.to_string();
+    conn.query_row(
+        "SELECT rel_path, size_bytes, checked_modified_at, hidden, source, \
+         added_by_kind, added_by_id, \
+         EXISTS (SELECT 1 FROM asset_versions WHERE asset_id = ?1) \
+         FROM assets WHERE id = ?1",
+        params![id],
+        |row| {
+            Ok(CheckedAsset {
+                rel_path: row.get(0)?,
+                size_bytes: row.get(1)?,
+                checked_modified_at: row.get(2)?,
+                hidden: row.get(3)?,
+                source: row.get(4)?,
+                added_by_kind: row.get(5)?,
+                added_by_id: row.get(6)?,
+                has_versions: row.get(7)?,
+            })
+        },
+    )
+    .optional()?
+    .ok_or_else(|| AppError::not_found("That file is not part of this Project."))
+}
+
+fn hash_and_keep_if_missing(project: &Project, path: &Path) -> AppResult<StoredContent> {
+    let hashed = hash_file(path)?;
+    if content_path(project, &hashed.hash)?.is_file() {
+        Ok(hashed)
+    } else {
+        keep_file(project, path)
+    }
+}
+
+/// Syncs `asset_id` with its file on disk, recording `changed_outside` (or its Original) for
+/// visible Assets; returns `None` when the file is missing.
+pub fn check(project: &Project, asset_id: Uuid) -> AppResult<Option<i64>> {
+    let asset = load_checked_asset(&project.lock().conn, asset_id)?;
+    let path = project.paths.resolve(&asset.rel_path)?;
+    let meta = match std::fs::metadata(&path) {
+        Ok(meta) if meta.is_file() => meta,
+        Ok(_) => return Ok(None),
+        Err(err) if err.kind() == io::ErrorKind::NotFound => return Ok(None),
+        Err(err) => return Err(err.into()),
+    };
+    let disk_size =
+        i64::try_from(meta.len()).map_err(|_| AppError::storage("File is too large."))?;
+    let disk_mtime = modified_ns(&meta);
+    if asset.hidden {
+        if disk_size != asset.size_bytes {
+            assets::keep_size(&project.lock(), asset_id, disk_size)?;
+        }
+        return Ok(Some(disk_size));
+    }
+    if asset.has_versions
+        && asset.size_bytes == disk_size
+        && asset.checked_modified_at.is_some()
+        && asset.checked_modified_at == disk_mtime
+    {
+        return Ok(Some(disk_size));
+    }
+
+    let stored = hash_and_keep_if_missing(project, &path)?;
+    let state = project.lock();
+    let tx = state.conn.unchecked_transaction()?;
+    // Store the pre-hash mtime so an edit made during hashing is caught on the next check.
+    tx.execute(
+        "UPDATE assets SET size_bytes = ?1, checked_modified_at = ?2 WHERE id = ?3",
+        params![stored.size_bytes, disk_mtime, asset_id.to_string()],
+    )?;
+    if has_versions(&tx, asset_id)? {
+        record(&tx, asset_id, &stored, None, VersionReason::ChangedOutside)?;
+    } else {
+        let added_by = assets::parse_author(asset.added_by_kind, asset.added_by_id);
+        let reason = AssetSource::parse(&asset.source)
+            .map(assets::creation_reason)
+            .unwrap_or(VersionReason::Added);
+        record(&tx, asset_id, &stored, added_by.as_ref(), reason)?;
+    }
+    tx.commit()?;
+    Ok(Some(stored.size_bytes))
 }
 
 #[cfg(test)]

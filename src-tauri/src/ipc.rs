@@ -36,6 +36,7 @@ use crate::projects::assets::{self, Added, AssetOrigin, Incoming, TakenChoice};
 use crate::projects::overview;
 use crate::projects::project_activity::{self, ProjectActivity};
 use crate::projects::store::{EventSink, Project};
+use crate::projects::versions;
 use crate::projects::{self, ProjectSummary};
 use crate::protocol::{
     AssetRef, Author, AuthorKind, Event, Message, MessageStatus, OpenedConversation, new_id,
@@ -1149,7 +1150,8 @@ pub async fn list_project_files(
     state: State<'_, AppState>,
     project_id: Uuid,
 ) -> AppResult<Vec<assets::FileEntry>> {
-    assets::project_files(&*state.project(project_id)?)
+    let project = state.project(project_id)?;
+    blocking("storage", move || assets::project_files(&project)).await?
 }
 
 /// The Project Overview: its header, summary, featured component and outputs.
@@ -1464,6 +1466,20 @@ pub async fn get_debug_records(
     state.project(project_id)?.lock().debug_records(message_id, &kind)
 }
 
+async fn checked_asset_path(
+    state: &AppState,
+    project_id: Uuid,
+    asset_id: Uuid,
+) -> AppResult<PathBuf> {
+    let project = state.project(project_id)?;
+    blocking("storage", move || -> AppResult<PathBuf> {
+        let path = assets::file_path(&project, asset_id)?;
+        versions::check(&project, asset_id)?;
+        Ok(path)
+    })
+    .await?
+}
+
 /// In the system's file manager.
 #[tauri::command(rename_all = "snake_case")]
 pub async fn reveal_asset(
@@ -1472,7 +1488,7 @@ pub async fn reveal_asset(
     project_id: Uuid,
     asset_id: Uuid,
 ) -> AppResult<()> {
-    let path = assets::file_path(&*state.project(project_id)?, asset_id)?;
+    let path = checked_asset_path(&state, project_id, asset_id).await?;
     app.opener()
         .reveal_item_in_dir(path)
         .map_err(|e| AppError::new("open_failed", e.to_string()))
@@ -1485,7 +1501,7 @@ pub async fn open_asset(
     project_id: Uuid,
     asset_id: Uuid,
 ) -> AppResult<()> {
-    let path = assets::file_path(&*state.project(project_id)?, asset_id)?;
+    let path = checked_asset_path(&state, project_id, asset_id).await?;
     app.opener()
         .open_path(path.to_string_lossy(), None::<&str>)
         .map_err(|e| AppError::new("open_failed", e.to_string()))
