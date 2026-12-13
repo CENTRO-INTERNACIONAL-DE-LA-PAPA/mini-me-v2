@@ -14,7 +14,8 @@ use crate::error::{AppError, AppResult};
 use crate::library::SCRIBE;
 use crate::projects::assets;
 use crate::projects::paths::write_atomic;
-use crate::projects::store::Project;
+use crate::projects::store::{Project, ProjectState};
+use crate::projects::versions::{self, StoredContent, VersionReason};
 use crate::protocol::{AssetRef, Author, AuthorKind, now_ms};
 
 pub const EXTENSION: &str = ".qmd";
@@ -114,11 +115,13 @@ pub fn keep_references(project: &Project, source: &str, user: &Author) -> AppRes
     if has_mini_me_entry(&text) {
         return Ok(());
     }
+    versions::check_before_write(project, asset.id)?;
     let text = format!("{}\n\n{}", text.trim_end(), mini_me_entry());
+    let stored = versions::keep(project, text.as_bytes())?;
     let state = project.lock();
     write_atomic(&path, text.as_bytes())?;
-    assets::keep_size(&state, asset.id, text.len() as i64)?;
-    Ok(())
+    let mtime = versions::file_mtime(&path);
+    record_saved(&state, asset.id, &stored, mtime, user)
 }
 
 fn bibliography_name(source: &str) -> Option<String> {
@@ -150,8 +153,10 @@ pub struct OpenedDocument {
 }
 
 pub fn open(project: &Project, id: Uuid) -> AppResult<OpenedDocument> {
+    let path = document_path(project, id)?;
+    versions::check(project, id)?;
     let text = read(project, id)?;
-    let modified_at = std::fs::metadata(document_path(project, id)?)
+    let modified_at = std::fs::metadata(&path)
         .and_then(|meta| meta.modified())
         .ok()
         .and_then(|time| time.duration_since(std::time::UNIX_EPOCH).ok())
@@ -190,53 +195,113 @@ pub fn read(project: &Project, id: Uuid) -> AppResult<String> {
 }
 
 /// Replaces the document's text as `write` does and moves its threads and suggestions to
-/// `anchors`.
+/// `anchors`, without recording a version.
 pub fn save(project: &Project, id: Uuid, text: &str, anchors: &Anchors) -> AppResult<()> {
-    write(project, id, text, None, anchors)
+    write(project, id, text, None, anchors, None)
 }
 
-/// Writes through a temporary file, so a failed write leaves the previous version whole; records
-/// `added_by` with the new size when given.
+/// Replaces the document's text as `save` does and records a version authored by `author` if the
+/// content changed.
+pub fn save_version(
+    project: &Project,
+    id: Uuid,
+    text: &str,
+    anchors: &Anchors,
+    author: &Author,
+) -> AppResult<()> {
+    write(project, id, text, None, anchors, Some((author, VersionReason::Saved)))
+}
+
+/// Records the document's present file as a version authored by `author` if its content differs
+/// from the latest version.
+pub fn record_version(project: &Project, id: Uuid, author: &Author) -> AppResult<()> {
+    let path = document_path(project, id)?;
+    let bytes = std::fs::read(&path)?;
+    let stored = versions::keep(project, bytes.as_slice())?;
+    let mtime = versions::file_mtime(&path);
+    record_saved(&project.lock(), id, &stored, mtime, author)
+}
+
+fn record_saved(
+    state: &ProjectState,
+    id: Uuid,
+    stored: &StoredContent,
+    mtime: Option<i64>,
+    author: &Author,
+) -> AppResult<()> {
+    let tx = state.conn.unchecked_transaction()?;
+    tx.execute(
+        "UPDATE assets SET size_bytes = ?1, checked_modified_at = ?2 WHERE id = ?3",
+        params![stored.size_bytes, mtime, id.to_string()],
+    )?;
+    versions::record(&tx, id, stored, Some(author), VersionReason::Saved)?;
+    tx.commit()?;
+    Ok(())
+}
+
+/// Writes through a temporary file, so a failed write leaves the previous content whole; records
+/// `added_by` and a version when given.
 fn write(
     project: &Project,
     id: Uuid,
     text: &str,
     added_by: Option<&Author>,
     anchors: &Anchors,
+    version: Option<(&Author, VersionReason)>,
 ) -> AppResult<()> {
     if text.len() > MAX_BYTES {
         return Err(AppError::invalid_input("A document can be at most 2 MiB."));
     }
     let path = document_path(project, id)?;
+    let stored = match version {
+        Some(_) => Some(versions::keep(project, text.as_bytes())?),
+        None => None,
+    };
     // Held until the size is recorded, so saves that overlap (typing, closing, exporting, a
     // draft ending) take turns with the temporary file instead of writing it at once.
     let state = project.lock();
     write_atomic(&path, text.as_bytes())?;
-    state.conn.execute(
-        "UPDATE assets SET size_bytes = ?1, added_by_kind = COALESCE(?2, added_by_kind), \
-         added_by_id = COALESCE(?3, added_by_id) WHERE id = ?4",
+    let mtime = versions::file_mtime(&path);
+    let tx = state.conn.unchecked_transaction()?;
+    tx.execute(
+        "UPDATE assets SET size_bytes = ?1, checked_modified_at = ?2, \
+         added_by_kind = COALESCE(?3, added_by_kind), \
+         added_by_id = COALESCE(?4, added_by_id) WHERE id = ?5",
         params![
             text.len() as i64,
+            mtime,
             added_by.map(|a| a.kind.as_str()),
             added_by.map(|a| a.id.as_str()),
             id.to_string()
         ],
     )?;
-    comments::move_anchors(&state.conn, id, text, &anchors.threads)?;
-    suggestions::move_anchors(&state.conn, id, text, &anchors.suggestions)
+    comments::move_anchors(&tx, id, text, &anchors.threads)?;
+    suggestions::move_anchors(&tx, id, text, &anchors.suggestions)?;
+    if let (Some((author, reason)), Some(stored)) = (version, stored.as_ref()) {
+        versions::record(&tx, id, stored, Some(author), reason)?;
+    }
+    tx.commit()?;
+    Ok(())
 }
 
 /// Writes `body` after `header`, the document's current text. A document that was only a YAML
 /// header becomes Scribe's in Files; an empty draft changes nothing.
-pub fn save_draft(project: &Project, id: Uuid, header: &str, body: &str) -> AppResult<()> {
+pub fn save_draft(
+    project: &Project,
+    id: Uuid,
+    header: &str,
+    body: &str,
+    user: &Author,
+) -> AppResult<()> {
     let body = body.trim();
     if body.is_empty() {
         return Ok(());
     }
+    record_version(project, id, user)?;
     let scribe = Author { kind: AuthorKind::MiniMe, id: SCRIBE.to_string() };
     let added_by = only_header(header).then_some(&scribe);
     let text = format!("{}\n\n{body}\n", header.trim_end_matches('\n'));
-    write(project, id, &text, added_by, &Anchors::default())
+    write(project, id, &text, added_by, &Anchors::default(), Some((&scribe, VersionReason::Saved)))
 }
 
 /// Whether `text` is a YAML header with nothing after it.
@@ -300,8 +365,8 @@ mod tests {
         let (_dir, project) = temp_project();
         let asset = create(&project, "Trial design", None, "", &user()).unwrap();
         let header = read(&project, asset.id).unwrap();
-        save_draft(&project, asset.id, &header, "\n# Summary\n\nYield fell.\n\n").unwrap();
-        save_draft(&project, asset.id, &header, "   ").unwrap();
+        save_draft(&project, asset.id, &header, "\n# Summary\n\nYield fell.\n\n", &user()).unwrap();
+        save_draft(&project, asset.id, &header, "   ", &user()).unwrap();
         assert!(read(&project, asset.id).unwrap().ends_with("Yield fell.\n"));
     }
 

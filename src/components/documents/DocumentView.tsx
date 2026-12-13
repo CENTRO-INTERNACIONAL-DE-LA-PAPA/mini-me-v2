@@ -146,28 +146,39 @@ export function DocumentView({
   // Whether the text has been loaded into the editor, and whether Quarto blocks the document,
   // which the load reads when it finishes.
   const loaded = useRef(false);
+  // Edited since the last load or versioned save, so closing records a version even after a typing save.
+  const dirty = useRef(false);
+  const closed = useRef(false);
   const blockedRef = useRef(false);
   blockedRef.current = blocked;
 
-  /** Saves the source; resolves false when the save failed, which the view then reports. */
-  const save = useCallback(async () => {
-    if (pending.current !== null) {
-      window.clearTimeout(pending.current);
-      pending.current = null;
-    }
-    const editor = view.current;
-    if (!editor || !editor.state.facet(EditorView.editable)) return true;
-    try {
+  /** Saves the source, recording a version when `recordVersion` is true; resolves false when the
+   * save failed, which the view then reports. */
+  const save = useCallback(
+    async (recordVersion = false) => {
+      if (pending.current !== null) {
+        window.clearTimeout(pending.current);
+        pending.current = null;
+      }
+      const editor = view.current;
+      if (!editor || !editor.state.facet(EditorView.editable)) return true;
       const text = editor.state.doc.toString();
-      await api.saveDocument(projectId, assetId, text, savedAnchors(editor.state));
-      setEditedAt(Date.now());
-      setError(null);
-      return true;
-    } catch (e) {
-      setError(`Not saved: ${errorMessage(e)}`);
-      return false;
-    }
-  }, [projectId, assetId]);
+      const anchors = savedAnchors(editor.state);
+      try {
+        await api.saveDocument(projectId, assetId, text, anchors, recordVersion);
+        if (recordVersion && (!view.current || view.current.state.doc.toString() === text)) {
+          dirty.current = false;
+        }
+        setEditedAt(Date.now());
+        setError(null);
+        return true;
+      } catch (e) {
+        setError(`Not saved: ${errorMessage(e)}`);
+        return false;
+      }
+    },
+    [projectId, assetId],
+  );
   const saveRef = useRef(save);
   saveRef.current = save;
 
@@ -279,6 +290,7 @@ export function DocumentView({
               }
             }
             if (!update.docChanged || loading.current) return;
+            dirty.current = true;
             setText(update.state.doc.toString());
             if (pending.current !== null) window.clearTimeout(pending.current);
             pending.current = window.setTimeout(() => void saveRef.current(), SAVE_DELAY_MS);
@@ -289,7 +301,10 @@ export function DocumentView({
     view.current = editor;
     return () => {
       if (draftId.current) void api.stopDraft(draftId.current);
-      if (pending.current !== null) void saveRef.current();
+      // saveRef reads editor state synchronously before its first await, so running before destroy() is safe.
+      if (!closed.current && (pending.current !== null || dirty.current)) {
+        void saveRef.current(true);
+      }
       editor.destroy();
       view.current = null;
     };
@@ -306,6 +321,7 @@ export function DocumentView({
         threads: placeThreads(source, found),
         suggestions: placeSuggestions(source, waiting),
       });
+      dirty.current = false;
       setThreads(found);
       setSuggestions(waiting);
       if (modified_at !== null) setEditedAt(modified_at);
@@ -431,6 +447,7 @@ export function DocumentView({
       threads: placeThreads(accepted.text, accepted.threads),
       suggestions: placeSuggestions(accepted.text, accepted.suggestions),
     });
+    dirty.current = false;
     setThreads(accepted.threads);
     setSuggestions(accepted.suggestions);
   }
@@ -496,12 +513,16 @@ export function DocumentView({
   }
 
   async function exportPdf() {
+    const savedText = view.current?.state.doc.toString();
     // A PDF made after a failed save would hold the older text; the save's error stays shown.
     if (!(await save())) return;
     setExporting(true);
     setExported(null);
     try {
       setExported(await api.exportDocumentPdf(projectId, assetId));
+      if (savedText !== undefined && view.current?.state.doc.toString() === savedText) {
+        dirty.current = false;
+      }
       setShowExported(true);
       setError(null);
     } catch (e) {
@@ -509,6 +530,13 @@ export function DocumentView({
     } finally {
       setExporting(false);
     }
+  }
+
+  async function handleClose() {
+    if (closed.current) return;
+    closed.current = true;
+    if (dirty.current || pending.current !== null) await save(true);
+    onClose();
   }
 
   const edit = (change: (editor: EditorView) => void) => {
@@ -583,7 +611,7 @@ export function DocumentView({
               </>
             }
             problems={error}
-            onBack={onClose}
+            onBack={() => void handleClose()}
           />
           <div className={cn(BAR, blocked && "hidden")}>
             <SourceButton

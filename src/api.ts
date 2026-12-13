@@ -154,13 +154,14 @@ export const api = {
     invoke<AssetRef>("save_chart_svg", { project_id, title, svg }),
   readDocument: (project_id: Uuid, asset_id: Uuid) =>
     invoke<OpenedDocument>("read_document", { project_id, asset_id }),
-  /** Saves the document's text, and moves its threads and suggestions to `anchors`. */
+  /** Saves the document's text and anchors; records a version when `record_version` is true. */
   saveDocument: (
     project_id: Uuid,
     asset_id: Uuid,
     text: string,
     anchors: Anchors = { threads: [], suggestions: [] },
-  ) => invoke<void>("save_document", { project_id, asset_id, text, anchors }),
+    record_version = false,
+  ) => invoke<void>("save_document", { project_id, asset_id, text, anchors, record_version }),
   /** Starts a comment thread on `start..end` of a document's source, which reads `quote`. Its
    * comments go through `sendMessage` on the thread's `conversation_id`. */
   createThread: (project_id: Uuid, asset_id: Uuid, start: number, end: number, quote: string) =>

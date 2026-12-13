@@ -75,13 +75,14 @@ pub fn list(project: &Project, asset_id: Uuid) -> AppResult<Vec<Suggestion>> {
 }
 
 /// Applies the waiting suggestion as `apply` does and marks it accepted.
-pub fn accept(project: &Project, id: Uuid) -> AppResult<Accepted> {
+pub fn accept(project: &Project, id: Uuid, user: &Author) -> AppResult<Accepted> {
     let suggestion = waiting_where(&project.lock(), "id = ?1", id)?
         .pop()
         .ok_or_else(|| AppError::not_found("No such waiting suggestion."))?;
     let asset_id = suggestion.asset_id;
     let place = (suggestion.start, suggestion.end, suggestion.quote.as_str());
-    let text = apply(project, asset_id, place, &suggestion.base, &suggestion.text)?;
+    let authors = (user, &suggestion.author);
+    let text = apply(project, asset_id, place, &suggestion.base, &suggestion.text, authors)?;
     project.lock().conn.execute(
         "UPDATE suggestions SET state = 'accepted' WHERE id = ?1",
         params![id.to_string()],
@@ -103,6 +104,7 @@ fn apply(
     (start, end, quote): (u32, u32, &str),
     base: &str,
     text: &str,
+    (user, author): (&Author, &Author),
 ) -> AppResult<String> {
     let document = documents::read(project, asset_id)?;
     let ours = passage(&document, start, end).filter(|p| p == quote).ok_or_else(|| {
@@ -147,7 +149,8 @@ fn apply(
             .map(|s| moved(s.id, (s.start, s.end)))
             .collect(),
     };
-    documents::save(project, asset_id, &new_text, &anchors)?;
+    documents::record_version(project, asset_id, user)?;
+    documents::save_version(project, asset_id, &new_text, &anchors, author)?;
     Ok(new_text)
 }
 
@@ -390,14 +393,14 @@ mod tests {
         comments::create(&project, report, (next, next + 10), "Next steps").unwrap();
         let later = add(&project, report, &scribe(), "Next steps.", "Then.").unwrap();
 
-        let accepted = accept(&project, id).unwrap();
+        let accepted = accept(&project, id, &user()).unwrap();
         assert_eq!(accepted.text, "Yield fell above 3,800 m. Next steps.");
         assert_eq!(documents::read(&project, report).unwrap(), accepted.text);
         let thread = &accepted.threads[0];
         assert_eq!((thread.start, thread.end, thread.quote.as_str()), (26, 36, "Next steps"));
         let [waiting] = accepted.suggestions.as_slice() else { panic!("expected one suggestion") };
         assert_eq!((waiting.id, waiting.start, waiting.end), (later, 26, 37));
-        assert_eq!(accept(&project, id).unwrap_err().code, "not_found");
+        assert_eq!(accept(&project, id, &user()).unwrap_err().code, "not_found");
 
         let potato = document(&project, "🥔 Yield fell above 3,800 m.");
         let high = add(&project, potato, &scribe(), "above 3,800 m", "high up").unwrap();
@@ -413,21 +416,21 @@ mod tests {
         let id = add(&project, report, &scribe(), SENTENCE, shorter).unwrap();
         let edited = SENTENCE.replace("Huancayo.", "Huancayo and Junín.");
         edit(&project, report, id, &edited, (0, utf16_len(&edited)));
-        let accepted = accept(&project, id).unwrap();
+        let accepted = accept(&project, id, &user()).unwrap();
         assert_eq!(accepted.text, "Yield fell above 3,800 m, mainly at Huancayo and Junín.");
 
         let report = document(&project, SENTENCE);
         let id = add(&project, report, &scribe(), SENTENCE, shorter).unwrap();
         let edited = SENTENCE.replace("in both 2024 and 2025", "in 2024 only");
         edit(&project, report, id, &edited, (0, utf16_len(&edited)));
-        assert_eq!(accept(&project, id).unwrap_err().code, "suggestion_conflict");
+        assert_eq!(accept(&project, id, &user()).unwrap_err().code, "suggestion_conflict");
         assert_eq!(documents::read(&project, report).unwrap(), edited);
         assert_eq!(list(&project, report).unwrap()[0].id, id);
 
         let report = document(&project, SENTENCE);
         let id = add(&project, report, &scribe(), "Huancayo", "Junín").unwrap();
         std::fs::write(assets::file_path(&project, report).unwrap(), "Rewritten.").unwrap();
-        assert_eq!(accept(&project, id).unwrap_err().code, "suggestion_detached");
+        assert_eq!(accept(&project, id, &user()).unwrap_err().code, "suggestion_detached");
     }
 
 }
