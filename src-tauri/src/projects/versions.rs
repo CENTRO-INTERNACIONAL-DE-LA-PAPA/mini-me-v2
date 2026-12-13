@@ -518,6 +518,106 @@ pub fn summaries(state: &ProjectState) -> AppResult<HashMap<Uuid, VersionSummary
     Ok(found)
 }
 
+fn visible_rel_path(conn: &Connection, asset_id: Uuid) -> AppResult<String> {
+    conn.query_row(
+        "SELECT rel_path FROM assets WHERE id = ?1 AND hidden = 0",
+        params![asset_id.to_string()],
+        |row| row.get(0),
+    )
+    .optional()?
+    .ok_or_else(|| AppError::not_found("That file is not part of this Project."))
+}
+
+struct RestoreTarget {
+    number: i64,
+    hash: String,
+    deleted_at: Option<i64>,
+}
+
+fn load_restore_target(
+    conn: &Connection,
+    asset_id: Uuid,
+    version_id: Uuid,
+) -> AppResult<(RestoreTarget, i64)> {
+    let asset = asset_id.to_string();
+    let target = conn
+        .query_row(
+            "SELECT number, hash, deleted_at FROM asset_versions WHERE id = ?1 AND asset_id = ?2",
+            params![version_id.to_string(), asset],
+            |row| {
+                Ok(RestoreTarget {
+                    number: row.get(0)?,
+                    hash: row.get(1)?,
+                    deleted_at: row.get(2)?,
+                })
+            },
+        )
+        .optional()?
+        .ok_or_else(|| AppError::not_found("That version was not found."))?;
+    let latest: i64 = conn.query_row(
+        "SELECT MAX(number) FROM asset_versions WHERE asset_id = ?1",
+        params![asset],
+        |row| row.get(0),
+    )?;
+    Ok((target, latest))
+}
+
+/// Writes `version_id`'s stored content back to the Asset's file and records a `restored` version.
+pub fn restore(
+    project: &Project,
+    asset_id: Uuid,
+    version_id: Uuid,
+    author: &Author,
+) -> AppResult<AssetVersions> {
+    let rel_path = visible_rel_path(&project.lock().conn, asset_id)?;
+    check_before_write(project, asset_id)?;
+    let (target, latest) = load_restore_target(&project.lock().conn, asset_id, version_id)?;
+    if target.deleted_at.is_some() {
+        return Err(AppError::invalid_input(
+            "That version was deleted and cannot be restored.",
+        ));
+    }
+    if target.number == latest {
+        return Err(AppError::invalid_input("That version is already the current version."));
+    }
+
+    let hash = Hash::parse(&target.hash)?;
+    let blob_path = content_path(project, &hash)?;
+    if !blob_path.is_file() {
+        return Err(AppError::new(
+            "version_missing",
+            "That version's content is no longer in the store.",
+        ));
+    }
+    let destination = project.paths.resolve(&rel_path)?;
+    if let Some(parent) = destination.parent() {
+        std::fs::create_dir_all(parent)?;
+    }
+    let copied = std::fs::copy(&blob_path, &destination)?;
+    let size_bytes =
+        i64::try_from(copied).map_err(|_| AppError::storage("File is too large."))?;
+    let mtime = file_mtime(&destination);
+
+    let stored = StoredContent { hash, size_bytes };
+    {
+        let state = project.lock();
+        let tx = state.conn.unchecked_transaction()?;
+        tx.execute(
+            "UPDATE assets SET size_bytes = ?1, checked_modified_at = ?2 WHERE id = ?3",
+            params![stored.size_bytes, mtime, asset_id.to_string()],
+        )?;
+        record(
+            &tx,
+            asset_id,
+            &stored,
+            Some(author),
+            VersionReason::Restored { from: target.number },
+        )?;
+        tx.commit()?;
+    }
+    list(project, asset_id)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -587,5 +687,93 @@ mod tests {
                 .unwrap(),
             Some(2)
         );
+    }
+
+    #[test]
+    fn restoring_writes_original_bytes_and_adds_a_version_without_changing_others() {
+        let (_dir, project) = temp_project();
+        let author = user();
+        let asset = assets::replace_or_write_generated(
+            &project,
+            "trial.csv",
+            "text/csv",
+            b"original-bytes",
+            &author,
+        )
+        .unwrap();
+        assets::replace_or_write_generated(
+            &project,
+            "trial.csv",
+            "text/csv",
+            b"second-bytes",
+            &author,
+        )
+        .unwrap();
+        assets::replace_or_write_generated(
+            &project,
+            "trial.csv",
+            "text/csv",
+            b"third-bytes",
+            &author,
+        )
+        .unwrap();
+
+        let store_files = || -> Vec<String> {
+            let dir = project.paths.resolve(STORE_DIR).unwrap();
+            let mut names: Vec<String> = std::fs::read_dir(&dir)
+                .unwrap()
+                .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+                .collect();
+            names.sort();
+            names
+        };
+
+        let mut before = list(&project, asset.id).unwrap();
+        assert_eq!(before.versions.len(), 3);
+        let original_id = before.versions[2].id;
+        let second_id = before.versions[1].id;
+        let blobs_before = store_files();
+
+        let after = restore(&project, asset.id, original_id, &author).unwrap();
+        let file = assets::file_path(&project, asset.id).unwrap();
+        assert_eq!(std::fs::read(&file).unwrap(), b"original-bytes");
+        assert_eq!(store_files(), blobs_before);
+        assert_eq!(after.stored_bytes, before.stored_bytes);
+        assert_eq!(after.versions.len(), 4);
+
+        let restored = &after.versions[0];
+        assert_eq!(restored.number, 4);
+        assert!(restored.current);
+        assert!(!restored.deleted);
+        assert_eq!(restored.reason, "restored");
+        assert_eq!(restored.restored_from, Some(1));
+        assert_eq!(restored.author.as_ref(), Some(&author));
+        assert_eq!(restored.size_bytes, b"original-bytes".len() as i64);
+
+        before.versions[0].current = false;
+        assert_eq!(&after.versions[1..], before.versions.as_slice());
+
+        assert_eq!(
+            restore(&project, asset.id, restored.id, &author).unwrap_err().code,
+            "invalid_input"
+        );
+
+        let repeat = restore(&project, asset.id, original_id, &author).unwrap();
+        assert_eq!(repeat.versions.len(), 4);
+        assert_eq!(std::fs::read(&file).unwrap(), b"original-bytes");
+
+        project
+            .lock()
+            .conn
+            .execute(
+                "UPDATE asset_versions SET deleted_at = 1 WHERE id = ?1",
+                params![second_id.to_string()],
+            )
+            .unwrap();
+        assert_eq!(
+            restore(&project, asset.id, second_id, &author).unwrap_err().code,
+            "invalid_input"
+        );
+        assert_eq!(std::fs::read(&file).unwrap(), b"original-bytes");
     }
 }

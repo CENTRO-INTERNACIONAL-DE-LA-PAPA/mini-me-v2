@@ -76,6 +76,7 @@ pub fn run() {
             ipc::list_assets,
             ipc::list_project_files,
             ipc::asset_versions,
+            ipc::restore_asset_version,
             ipc::get_overview,
             ipc::feature_component,
             ipc::update_overview_summary,
