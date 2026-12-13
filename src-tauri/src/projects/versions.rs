@@ -17,8 +17,10 @@ use crate::projects::store::{Project, ProjectState, parse_id};
 use crate::protocol::{Author, new_id, now_ms};
 
 const STORE_DIR: &str = "assets/.versions";
+const OPEN_DIR: &str = "assets/.versions/open";
 const HASH_HEX_LEN: usize = 64;
 const CHUNK_BYTES: usize = 64 * 1024;
+const MAX_OPEN_NAME_CHARS: usize = 255;
 
 /// A SHA-256 digest as 64 lowercase ASCII hex characters; safe to join under `assets/.versions/`.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -528,38 +530,56 @@ fn visible_rel_path(conn: &Connection, asset_id: Uuid) -> AppResult<String> {
     .ok_or_else(|| AppError::not_found("That file is not part of this Project."))
 }
 
-struct RestoreTarget {
+struct VersionTarget {
     number: i64,
     hash: String,
     deleted_at: Option<i64>,
+}
+
+fn load_version_target(
+    conn: &Connection,
+    asset_id: Uuid,
+    version_id: Uuid,
+) -> AppResult<VersionTarget> {
+    conn.query_row(
+        "SELECT number, hash, deleted_at FROM asset_versions WHERE id = ?1 AND asset_id = ?2",
+        params![version_id.to_string(), asset_id.to_string()],
+        |row| {
+            Ok(VersionTarget {
+                number: row.get(0)?,
+                hash: row.get(1)?,
+                deleted_at: row.get(2)?,
+            })
+        },
+    )
+    .optional()?
+    .ok_or_else(|| AppError::not_found("That version was not found."))
 }
 
 fn load_restore_target(
     conn: &Connection,
     asset_id: Uuid,
     version_id: Uuid,
-) -> AppResult<(RestoreTarget, i64)> {
-    let asset = asset_id.to_string();
-    let target = conn
-        .query_row(
-            "SELECT number, hash, deleted_at FROM asset_versions WHERE id = ?1 AND asset_id = ?2",
-            params![version_id.to_string(), asset],
-            |row| {
-                Ok(RestoreTarget {
-                    number: row.get(0)?,
-                    hash: row.get(1)?,
-                    deleted_at: row.get(2)?,
-                })
-            },
-        )
-        .optional()?
-        .ok_or_else(|| AppError::not_found("That version was not found."))?;
+) -> AppResult<(VersionTarget, i64)> {
+    let target = load_version_target(conn, asset_id, version_id)?;
     let latest: i64 = conn.query_row(
         "SELECT MAX(number) FROM asset_versions WHERE asset_id = ?1",
-        params![asset],
+        params![asset_id.to_string()],
         |row| row.get(0),
     )?;
     Ok((target, latest))
+}
+
+fn existing_blob(project: &Project, raw_hash: &str) -> AppResult<(Hash, PathBuf)> {
+    let hash = Hash::parse(raw_hash)?;
+    let blob_path = content_path(project, &hash)?;
+    if !blob_path.is_file() {
+        return Err(AppError::new(
+            "version_missing",
+            "That version's content is no longer in the store.",
+        ));
+    }
+    Ok((hash, blob_path))
 }
 
 /// Writes `version_id`'s stored content back to the Asset's file and records a `restored` version.
@@ -581,14 +601,7 @@ pub fn restore(
         return Err(AppError::invalid_input("That version is already the current version."));
     }
 
-    let hash = Hash::parse(&target.hash)?;
-    let blob_path = content_path(project, &hash)?;
-    if !blob_path.is_file() {
-        return Err(AppError::new(
-            "version_missing",
-            "That version's content is no longer in the store.",
-        ));
-    }
+    let (hash, blob_path) = existing_blob(project, &target.hash)?;
     let destination = project.paths.resolve(&rel_path)?;
     if let Some(parent) = destination.parent() {
         std::fs::create_dir_all(parent)?;
@@ -616,6 +629,120 @@ pub fn restore(
         tx.commit()?;
     }
     list(project, asset_id)
+}
+
+fn open_copy_name(asset_name: &str, number: i64) -> String {
+    let (stem, extension) = assets::split_extension(asset_name);
+    let extension = extension.filter(|ext| !ext.is_empty());
+    let suffix = match extension {
+        Some(ext) => format!(" (Version {number}).{ext}"),
+        None => format!(" (Version {number})"),
+    };
+    let max_stem = MAX_OPEN_NAME_CHARS.saturating_sub(suffix.chars().count());
+    if max_stem == 0 {
+        return format!("Version {number}");
+    }
+    let truncated: String = stem.chars().take(max_stem).collect();
+    let kept = if stem.chars().count() > max_stem {
+        truncated.trim_end_matches([' ', '.'])
+    } else {
+        truncated.as_str()
+    };
+    if kept.is_empty() {
+        match extension {
+            Some(ext) => format!("Version {number}.{ext}"),
+            None => format!("Version {number}"),
+        }
+    } else {
+        format!("{kept}{suffix}")
+    }
+}
+
+fn make_writable(path: &Path) {
+    if let Ok(meta) = std::fs::symlink_metadata(path) {
+        if !meta.file_type().is_symlink() {
+            let mut perms = meta.permissions();
+            if perms.readonly() {
+                perms.set_readonly(false);
+                let _ = std::fs::set_permissions(path, perms);
+            }
+        }
+    }
+}
+
+fn remove_readonly_file(path: &Path) -> io::Result<()> {
+    make_writable(path);
+    std::fs::remove_file(path)
+}
+
+/// Writes a read-only copy of `version_id` under `assets/.versions/open/` without altering the
+/// Asset or its history.
+pub fn open_copy(project: &Project, asset_id: Uuid, version_id: Uuid) -> AppResult<PathBuf> {
+    let (asset_name, target) = {
+        let state = project.lock();
+        let (asset, hidden) = assets::find_with_hidden(&state, asset_id)?;
+        if hidden {
+            return Err(AppError::not_found("That file is not part of this Project."));
+        }
+        let target = load_version_target(&state.conn, asset_id, version_id)?;
+        (asset.name, target)
+    };
+    if target.deleted_at.is_some() {
+        return Err(AppError::invalid_input(
+            "That version was deleted and cannot be opened.",
+        ));
+    }
+
+    let (_, blob_path) = existing_blob(project, &target.hash)?;
+    let open_dir = project.paths.resolve(OPEN_DIR)?;
+    let copy_name = open_copy_name(&asset_name, target.number);
+    let destination = project.paths.resolve(&format!("{OPEN_DIR}/{copy_name}"))?;
+    std::fs::create_dir_all(&open_dir)?;
+    if let Err(err) = remove_readonly_file(&destination) {
+        if err.kind() != io::ErrorKind::NotFound {
+            return Err(err.into());
+        }
+    }
+    std::fs::copy(&blob_path, &destination)?;
+    let mut perms = std::fs::metadata(&destination)?.permissions();
+    perms.set_readonly(true);
+    std::fs::set_permissions(&destination, perms)?;
+    Ok(destination)
+}
+
+fn clear_open_dir(dir: &Path) {
+    let Ok(meta) = std::fs::symlink_metadata(dir) else {
+        return;
+    };
+    if !meta.file_type().is_dir() {
+        return;
+    }
+    make_writable(dir);
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if entry.file_type().is_ok_and(|t| t.is_dir()) {
+            clear_open_dir(&path);
+        } else {
+            let _ = remove_readonly_file(&path);
+        }
+    }
+    let _ = std::fs::remove_dir(dir);
+}
+
+/// Best-effort removal of read-only open copies from an earlier run; a file held open stays until
+/// the next Project open.
+pub fn clear_open_copies(project: &Project) {
+    if let Ok(dir) = project.paths.resolve(OPEN_DIR) {
+        clear_open_dir(&dir);
+    }
+}
+
+/// Clears read-only open copies before deleting a Project folder on Windows.
+pub fn clear_open_copies_in(folder: &Path) {
+    clear_open_dir(&folder.join(OPEN_DIR));
 }
 
 #[cfg(test)]

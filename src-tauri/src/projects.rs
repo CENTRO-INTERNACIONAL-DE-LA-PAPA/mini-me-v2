@@ -114,6 +114,7 @@ pub fn wait_until_alone(project: &Arc<Project>, limit: Duration) -> bool {
 
 /// Running replies must be stopped and the Project closed first.
 pub fn delete(folder: &Path) -> AppResult<()> {
+    versions::clear_open_copies_in(folder);
     Ok(std::fs::remove_dir_all(folder)?)
 }
 
@@ -187,6 +188,7 @@ pub fn open(summary: &ProjectSummary, origin: Origin) -> AppResult<Project> {
     let project = Project::new(summary.id, paths, conn, origin);
     conversations::recover_interrupted(&project)?;
     quarto::remove_stale_renders(&project);
+    versions::clear_open_copies(&project);
     Ok(project)
 }
 

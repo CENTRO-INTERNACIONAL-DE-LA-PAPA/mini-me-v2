@@ -1176,6 +1176,22 @@ pub async fn restore_asset_version(
     blocking("storage", move || versions::restore(&project, asset_id, version_id, &user)).await?
 }
 
+#[tauri::command(rename_all = "snake_case")]
+pub async fn open_asset_version(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    project_id: Uuid,
+    asset_id: Uuid,
+    version_id: Uuid,
+) -> AppResult<()> {
+    let project = state.project(project_id)?;
+    let path =
+        blocking("storage", move || versions::open_copy(&project, asset_id, version_id)).await??;
+    app.opener()
+        .open_path(path.to_string_lossy(), None::<&str>)
+        .map_err(|e| AppError::new("open_failed", e.to_string()))
+}
+
 /// The Project Overview: its header, summary, featured component and outputs.
 #[tauri::command(rename_all = "snake_case")]
 pub async fn get_overview(

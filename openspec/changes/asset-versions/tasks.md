@@ -15,7 +15,7 @@ tasks that name it.
 ## 2. Using versions in the core
 
 - [x] 2.1 Add `versions::list` and the `asset_versions` command, and add the version count to `FileEntry`; verify with `cargo test`.
-- [ ] 2.2 Add `versions::restore` (write the version's content to the file, record `restored` with the number) and the `restore_asset_version` command, with one test that restoring gives the file the Original's bytes and adds a version without changing the others; verify with `cargo test`.
+- [x] 2.2 Add `versions::restore` (write the version's content to the file, record `restored` with the number) and the `restore_asset_version` command, with one test that restoring gives the file the Original's bytes and adds a version without changing the others; verify with `cargo test`.
 - [ ] 2.3 Add `versions::open_copy` (a read-only copy at `assets/.versions/open/<stem> (Version n).<ext>`, opened with the system's application) and the `open_asset_version` command, and empty `assets/.versions/open/` when a Project opens; verify with `cargo test`.
 - [ ] 2.4 Add `versions::delete_version` and `delete_older` (keep the Original, the latest 3 and named versions), removing stored content only when no undeleted version has its hash, and the `delete_asset_version` and `delete_older_asset_versions` commands; one test that the Original and content shared with another version survive; verify with `cargo test`.
 - [ ] 2.5 Add `versions::name` (up to 60 characters, empty removes it) and the `name_asset_version` command; verify with `cargo test`.

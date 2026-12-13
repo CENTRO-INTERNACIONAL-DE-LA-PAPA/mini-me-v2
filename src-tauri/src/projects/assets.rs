@@ -391,7 +391,7 @@ pub fn check_name(name: &str) -> AppResult<()> {
     Ok(())
 }
 
-fn split_extension(name: &str) -> (&str, Option<&str>) {
+pub(crate) fn split_extension(name: &str) -> (&str, Option<&str>) {
     match name.rfind('.') {
         Some(dot) if dot > 0 => (&name[..dot], Some(&name[dot + 1..])),
         _ => (name, None),
