@@ -19,7 +19,7 @@ tasks that name it.
 - [x] 2.3 Add `versions::open_copy` (a read-only copy at `assets/.versions/open/<stem> (Version n).<ext>`, opened with the system's application) and the `open_asset_version` command, and empty `assets/.versions/open/` when a Project opens; verify with `cargo test`.
 - [x] 2.4 Add `versions::delete_version` and `delete_older` (keep the Original, the latest 3 and named versions), removing stored content only when no undeleted version has its hash, and the `delete_asset_version` and `delete_older_asset_versions` commands; one test that the Original and content shared with another version survive; verify with `cargo test`.
 - [x] 2.5 Add `versions::name` (up to 60 characters, empty removes it) and the `name_asset_version` command; verify with `cargo test`.
-- [ ] 2.6 Make `assets::delete` delete the file's versions; verify with `cargo test`.
+- [x] 2.6 Make `assets::delete` delete the file's versions; verify with `cargo test`.
 - [ ] 2.7 Add the limit to `Settings` in `src-tauri/src/accounts/settings.rs` (15, at least 5), `keep_asset_versions` (stores the count at which Keep all was picked), and whether the question is due to `FileEntry`; verify with `cargo test`.
 - [ ] 2.8 Record the version read in `requests::read_asset` at offset 0 and in `runs/code.rs::read_inputs`, and add a `conversation_file_versions` command returning, per reply, the files read whose content is no longer the file's current content; verify with `cargo test`.
 

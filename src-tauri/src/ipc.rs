@@ -17,7 +17,7 @@ use crate::accounts::ai2::{Ai2, Ai2Status, AppSecrets};
 use crate::accounts::dataverse::{self, Dataset, DataverseFile, Search, SearchPage};
 use crate::accounts::secrets::{self, KeychainSecrets};
 use crate::accounts::settings::{
-    AiSettings, CodeApproval, CustomEndpoint, DebugSettings, HomeSettings, Settings,
+    AiSettings, CodeApproval, CustomEndpoint, DebugSettings, FilesSettings, HomeSettings, Settings,
 };
 use crate::accounts::user_profile::{ProfileStore, UserProfile};
 use crate::app::features::{self, FEATURES, FeatureFlag};
@@ -605,6 +605,22 @@ pub async fn set_code_approval(state: State<'_, AppState>, approval: CodeApprova
 }
 
 #[tauri::command(rename_all = "snake_case")]
+pub async fn get_files_settings(state: State<'_, AppState>) -> AppResult<FilesSettings> {
+    Ok(FilesSettings { version_limit: state.settings().files.version_limit() })
+}
+
+#[tauri::command(rename_all = "snake_case")]
+pub async fn set_version_limit(
+    state: State<'_, AppState>,
+    limit: u32,
+) -> AppResult<FilesSettings> {
+    let mut settings = locked(&state.settings);
+    settings.files.set_version_limit(limit)?;
+    settings.save(&state.config_dir)?;
+    Ok(FilesSettings { version_limit: settings.files.version_limit() })
+}
+
+#[tauri::command(rename_all = "snake_case")]
 pub async fn list_mini_mes(state: State<'_, AppState>) -> AppResult<Vec<MiniMeSummary>> {
     let settings = state.settings();
     let on = active_flags(&settings, state.is_canary);
@@ -1151,7 +1167,8 @@ pub async fn list_project_files(
     project_id: Uuid,
 ) -> AppResult<Vec<assets::FileEntry>> {
     let project = state.project(project_id)?;
-    blocking("storage", move || assets::project_files(&project)).await?
+    let limit = state.settings().files.version_limit();
+    blocking("storage", move || assets::project_files(&project, limit)).await?
 }
 
 #[tauri::command(rename_all = "snake_case")]
@@ -1161,7 +1178,8 @@ pub async fn asset_versions(
     asset_id: Uuid,
 ) -> AppResult<versions::AssetVersions> {
     let project = state.project(project_id)?;
-    blocking("storage", move || versions::list(&project, asset_id)).await?
+    let limit = state.settings().files.version_limit();
+    blocking("storage", move || versions::list(&project, asset_id, limit)).await?
 }
 
 #[tauri::command(rename_all = "snake_case")]
@@ -1173,7 +1191,11 @@ pub async fn restore_asset_version(
 ) -> AppResult<versions::AssetVersions> {
     let project = state.project(project_id)?;
     let user = state.user();
-    blocking("storage", move || versions::restore(&project, asset_id, version_id, &user)).await?
+    let limit = state.settings().files.version_limit();
+    blocking("storage", move || {
+        versions::restore(&project, asset_id, version_id, &user, limit)
+    })
+    .await?
 }
 
 #[tauri::command(rename_all = "snake_case")]
@@ -1200,7 +1222,9 @@ pub async fn delete_asset_version(
     version_id: Uuid,
 ) -> AppResult<versions::AssetVersions> {
     let project = state.project(project_id)?;
-    blocking("storage", move || versions::delete_version(&project, asset_id, version_id)).await?
+    let limit = state.settings().files.version_limit();
+    blocking("storage", move || versions::delete_version(&project, asset_id, version_id, limit))
+        .await?
 }
 
 #[tauri::command(rename_all = "snake_case")]
@@ -1210,7 +1234,19 @@ pub async fn delete_older_asset_versions(
     asset_id: Uuid,
 ) -> AppResult<versions::AssetVersions> {
     let project = state.project(project_id)?;
-    blocking("storage", move || versions::delete_older(&project, asset_id)).await?
+    let limit = state.settings().files.version_limit();
+    blocking("storage", move || versions::delete_older(&project, asset_id, limit)).await?
+}
+
+#[tauri::command(rename_all = "snake_case")]
+pub async fn keep_asset_versions(
+    state: State<'_, AppState>,
+    project_id: Uuid,
+    asset_id: Uuid,
+) -> AppResult<versions::AssetVersions> {
+    let project = state.project(project_id)?;
+    let limit = state.settings().files.version_limit();
+    blocking("storage", move || versions::keep_all(&project, asset_id, limit)).await?
 }
 
 #[tauri::command(rename_all = "snake_case")]
@@ -1222,7 +1258,8 @@ pub async fn name_asset_version(
     name: String,
 ) -> AppResult<versions::AssetVersions> {
     let project = state.project(project_id)?;
-    blocking("storage", move || versions::name(&project, asset_id, version_id, &name)).await?
+    let limit = state.settings().files.version_limit();
+    blocking("storage", move || versions::name(&project, asset_id, version_id, &name, limit)).await?
 }
 
 /// The Project Overview: its header, summary, featured component and outputs.

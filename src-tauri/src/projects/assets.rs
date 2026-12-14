@@ -908,6 +908,8 @@ pub struct FileEntry {
     pub version_count: i64,
     /// Highest version number recorded for the Asset, for the `Vn` badge.
     pub current_version: i64,
+    /// True when undeleted versions reached the configured limit since the last Keep-all answer.
+    pub version_limit_due: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -918,16 +920,17 @@ pub struct ConversationRef {
 
 /// Every Asset of the Project the user can see, newest first, with who added it and where it is
 /// used.
-pub fn project_files(project: &Project) -> AppResult<Vec<FileEntry>> {
+pub fn project_files(project: &Project, version_limit: u32) -> AppResult<Vec<FileEntry>> {
     let rows = visible_asset_rows(&project.lock())?;
     let mut entries = file_entries(project, rows)?;
     let state = project.lock();
     add_used_in(&state, &mut entries)?;
-    let summaries = versions::summaries(&state)?;
+    let summaries = versions::summaries(&state, version_limit)?;
     for entry in &mut entries {
         if let Some(summary) = summaries.get(&entry.asset.id) {
             entry.version_count = summary.count;
             entry.current_version = summary.current_number;
+            entry.version_limit_due = summary.limit_due;
         }
     }
     Ok(entries)
@@ -1001,6 +1004,7 @@ fn file_entries(project: &Project, rows: Vec<AssetRow>) -> AppResult<Vec<FileEnt
             used_in: Vec::new(),
             version_count: 0,
             current_version: 0,
+            version_limit_due: false,
         });
     }
     Ok(entries)

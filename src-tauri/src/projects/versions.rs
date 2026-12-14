@@ -11,6 +11,7 @@ use serde::Serialize;
 use sha2::{Digest, Sha256};
 use uuid::Uuid;
 
+use crate::accounts::settings::MIN_VERSION_LIMIT;
 use crate::error::{AppError, AppResult};
 use crate::projects::assets::{self, AssetSource};
 use crate::projects::store::{Project, ProjectState, parse_id};
@@ -421,6 +422,8 @@ pub struct AssetVersions {
     pub asset_name: String,
     /// Distinct undeleted stored content on disk, in bytes.
     pub stored_bytes: i64,
+    /// True when undeleted versions reached the configured limit since the last Keep-all answer.
+    pub limit_due: bool,
     /// Newest first.
     pub versions: Vec<AssetVersion>,
 }
@@ -429,6 +432,34 @@ pub struct AssetVersions {
 pub struct VersionSummary {
     pub count: i64,
     pub current_number: i64,
+    pub limit_due: bool,
+}
+
+fn is_limit_due(active_count: i64, asked_at: Option<i64>, version_limit: u32) -> bool {
+    let limit = i64::from(version_limit.max(MIN_VERSION_LIMIT));
+    match asked_at {
+        None => active_count >= limit,
+        Some(asked) => active_count >= asked.saturating_add(limit),
+    }
+}
+
+fn undeleted_count(conn: &Connection, asset_id: Uuid) -> AppResult<i64> {
+    Ok(conn.query_row(
+        "SELECT COUNT(*) FROM asset_versions WHERE asset_id = ?1 AND deleted_at IS NULL",
+        params![asset_id.to_string()],
+        |row| row.get(0),
+    )?)
+}
+
+fn versions_asked_at(conn: &Connection, asset_id: Uuid) -> AppResult<Option<i64>> {
+    Ok(conn
+        .query_row(
+            "SELECT versions_asked_at FROM assets WHERE id = ?1",
+            params![asset_id.to_string()],
+            |row| row.get(0),
+        )
+        .optional()?
+        .flatten())
 }
 
 struct VersionRow {
@@ -476,13 +507,19 @@ fn stored_blob_size(project: &Project, raw_hash: &str) -> Option<i64> {
     meta.is_file().then(|| i64::try_from(meta.len()).ok()).flatten()
 }
 
-pub fn list(project: &Project, asset_id: Uuid) -> AppResult<AssetVersions> {
+pub fn list(project: &Project, asset_id: Uuid, version_limit: u32) -> AppResult<AssetVersions> {
     let (asset, hidden) = assets::find_with_hidden(&project.lock(), asset_id)?;
     if hidden {
         return Err(AppError::not_found("That file is not part of this Project."));
     }
     check(project, asset_id)?;
-    let rows = load_version_rows(&project.lock().conn, asset_id)?;
+    let (rows, asked_at) = {
+        let state = project.lock();
+        (
+            load_version_rows(&state.conn, asset_id)?,
+            versions_asked_at(&state.conn, asset_id)?,
+        )
+    };
     let mut seen_hashes = HashSet::new();
     let mut stored_bytes: i64 = 0;
     let mut versions = Vec::with_capacity(rows.len());
@@ -509,26 +546,55 @@ pub fn list(project: &Project, asset_id: Uuid) -> AppResult<AssetVersions> {
             current: index == 0,
         });
     }
+    let active_count = versions.iter().filter(|v| !v.deleted).count() as i64;
     Ok(AssetVersions {
         asset_id,
         asset_name: asset.name,
         stored_bytes,
+        limit_due: is_limit_due(active_count, asked_at, version_limit),
         versions,
     })
 }
 
-pub fn summaries(state: &ProjectState) -> AppResult<HashMap<Uuid, VersionSummary>> {
+struct SummaryRow {
+    asset_id: String,
+    asked_at: Option<i64>,
+    count: i64,
+    current_number: i64,
+}
+
+pub fn summaries(
+    state: &ProjectState,
+    version_limit: u32,
+) -> AppResult<HashMap<Uuid, VersionSummary>> {
     let mut stmt = state.conn.prepare(
-        "SELECT asset_id, COUNT(CASE WHEN deleted_at IS NULL THEN 1 END), \
-         COALESCE(MAX(number), 0) FROM asset_versions GROUP BY asset_id",
+        "SELECT a.id, a.versions_asked_at, \
+         COUNT(CASE WHEN v.deleted_at IS NULL THEN 1 END), \
+         COALESCE(MAX(v.number), 0) \
+         FROM assets a \
+         JOIN asset_versions v ON v.asset_id = a.id \
+         GROUP BY a.id, a.versions_asked_at",
     )?;
     let rows = stmt.query_map([], |row| {
-        Ok((row.get::<_, String>(0)?, row.get::<_, i64>(1)?, row.get::<_, i64>(2)?))
+        Ok(SummaryRow {
+            asset_id: row.get(0)?,
+            asked_at: row.get(1)?,
+            count: row.get(2)?,
+            current_number: row.get(3)?,
+        })
     })?;
     let mut found = HashMap::new();
     for row in rows {
-        let (asset_id, count, current_number) = row?;
-        found.insert(parse_id(&asset_id, "ID")?, VersionSummary { count, current_number });
+        let row = row?;
+        let limit_due = is_limit_due(row.count, row.asked_at, version_limit);
+        found.insert(
+            parse_id(&row.asset_id, "ID")?,
+            VersionSummary {
+                count: row.count,
+                current_number: row.current_number,
+                limit_due,
+            },
+        );
     }
     Ok(found)
 }
@@ -601,6 +667,7 @@ pub fn restore(
     asset_id: Uuid,
     version_id: Uuid,
     author: &Author,
+    version_limit: u32,
 ) -> AppResult<AssetVersions> {
     let rel_path = visible_rel_path(&project.lock().conn, asset_id)?;
     check_before_write(project, asset_id)?;
@@ -641,7 +708,7 @@ pub fn restore(
         )?;
         tx.commit()?;
     }
-    list(project, asset_id)
+    list(project, asset_id, version_limit)
 }
 
 fn open_copy_name(asset_name: &str, number: i64) -> String {
@@ -787,6 +854,7 @@ pub fn delete_version(
     project: &Project,
     asset_id: Uuid,
     version_id: Uuid,
+    version_limit: u32,
 ) -> AppResult<AssetVersions> {
     let orphaned = {
         let state = project.lock();
@@ -804,6 +872,13 @@ pub fn delete_version(
                 "UPDATE asset_versions SET deleted_at = ?1 WHERE id = ?2 AND deleted_at IS NULL",
                 params![now_ms(), version_id.to_string()],
             )?;
+            let limit = i64::from(version_limit.max(MIN_VERSION_LIMIT));
+            if undeleted_count(&tx, asset_id)? < limit {
+                tx.execute(
+                    "UPDATE assets SET versions_asked_at = NULL WHERE id = ?1",
+                    params![asset_id.to_string()],
+                )?;
+            }
             unreferenced_hashes(&tx, [target.hash])?
         } else {
             Vec::new()
@@ -812,12 +887,16 @@ pub fn delete_version(
         orphaned
     };
     remove_unused_files(project, &orphaned)?;
-    list(project, asset_id)
+    list(project, asset_id, version_limit)
 }
 
 /// Deletes stored content of every version except the Original, the latest 3 undeleted and named
 /// versions.
-pub fn delete_older(project: &Project, asset_id: Uuid) -> AppResult<AssetVersions> {
+pub fn delete_older(
+    project: &Project,
+    asset_id: Uuid,
+    version_limit: u32,
+) -> AppResult<AssetVersions> {
     let orphaned = {
         let state = project.lock();
         let tx = state.conn.unchecked_transaction()?;
@@ -838,12 +917,40 @@ pub fn delete_older(project: &Project, asset_id: Uuid) -> AppResult<AssetVersion
             )?;
             removed_hashes.push(version.hash);
         }
+        let remaining = undeleted_count(&tx, asset_id)?;
+        let limit = i64::from(version_limit.max(MIN_VERSION_LIMIT));
+        let next_asked_at = (remaining >= limit).then_some(remaining);
+        tx.execute(
+            "UPDATE assets SET versions_asked_at = ?1 WHERE id = ?2",
+            params![next_asked_at, asset_id.to_string()],
+        )?;
         let orphaned = unreferenced_hashes(&tx, removed_hashes)?;
         tx.commit()?;
         orphaned
     };
     remove_unused_files(project, &orphaned)?;
-    list(project, asset_id)
+    list(project, asset_id, version_limit)
+}
+
+/// Records the current undeleted version count so the limit question returns only after another
+/// `version_limit` versions.
+pub fn keep_all(
+    project: &Project,
+    asset_id: Uuid,
+    version_limit: u32,
+) -> AppResult<AssetVersions> {
+    {
+        let state = project.lock();
+        let tx = state.conn.unchecked_transaction()?;
+        visible_rel_path(&tx, asset_id)?;
+        let count = undeleted_count(&tx, asset_id)?;
+        tx.execute(
+            "UPDATE assets SET versions_asked_at = ?1 WHERE id = ?2",
+            params![count, asset_id.to_string()],
+        )?;
+        tx.commit()?;
+    }
+    list(project, asset_id, version_limit)
 }
 
 fn parse_version_name(typed: &str) -> AppResult<Option<&str>> {
@@ -870,6 +977,7 @@ pub fn name(
     asset_id: Uuid,
     version_id: Uuid,
     typed: &str,
+    version_limit: u32,
 ) -> AppResult<AssetVersions> {
     let parsed = parse_version_name(typed)?;
     let target = {
@@ -889,12 +997,13 @@ pub fn name(
     if updated == 0 {
         return Err(AppError::invalid_input("A deleted version cannot be named."));
     }
-    list(project, asset_id)
+    list(project, asset_id, version_limit)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::accounts::settings::DEFAULT_VERSION_LIMIT;
     use crate::projects::test_support::{temp_project, user};
 
     #[test]
@@ -1002,13 +1111,14 @@ mod tests {
             names
         };
 
-        let mut before = list(&project, asset.id).unwrap();
+        let mut before = list(&project, asset.id, DEFAULT_VERSION_LIMIT).unwrap();
         assert_eq!(before.versions.len(), 3);
         let original_id = before.versions[2].id;
         let second_id = before.versions[1].id;
         let blobs_before = store_files();
 
-        let after = restore(&project, asset.id, original_id, &author).unwrap();
+        let after = restore(&project, asset.id, original_id, &author, DEFAULT_VERSION_LIMIT)
+            .unwrap();
         let file = assets::file_path(&project, asset.id).unwrap();
         assert_eq!(std::fs::read(&file).unwrap(), b"original-bytes");
         assert_eq!(store_files(), blobs_before);
@@ -1028,11 +1138,14 @@ mod tests {
         assert_eq!(&after.versions[1..], before.versions.as_slice());
 
         assert_eq!(
-            restore(&project, asset.id, restored.id, &author).unwrap_err().code,
+            restore(&project, asset.id, restored.id, &author, DEFAULT_VERSION_LIMIT)
+                .unwrap_err()
+                .code,
             "invalid_input"
         );
 
-        let repeat = restore(&project, asset.id, original_id, &author).unwrap();
+        let repeat = restore(&project, asset.id, original_id, &author, DEFAULT_VERSION_LIMIT)
+            .unwrap();
         assert_eq!(repeat.versions.len(), 4);
         assert_eq!(std::fs::read(&file).unwrap(), b"original-bytes");
 
@@ -1045,7 +1158,9 @@ mod tests {
             )
             .unwrap();
         assert_eq!(
-            restore(&project, asset.id, second_id, &author).unwrap_err().code,
+            restore(&project, asset.id, second_id, &author, DEFAULT_VERSION_LIMIT)
+                .unwrap_err()
+                .code,
             "invalid_input"
         );
         assert_eq!(std::fs::read(&file).unwrap(), b"original-bytes");
@@ -1091,7 +1206,7 @@ mod tests {
             versions.versions.iter().find(|v| v.number == number).unwrap().id
         };
 
-        let initial = list(&project, asset_a.id).unwrap();
+        let initial = list(&project, asset_a.id, DEFAULT_VERSION_LIMIT).unwrap();
         assert_eq!(initial.versions.len(), 9);
         project
             .lock()
@@ -1103,15 +1218,35 @@ mod tests {
             .unwrap();
 
         assert_eq!(
-            delete_version(&project, asset_a.id, version_id(&initial, 1)).unwrap_err().code,
+            delete_version(
+                &project,
+                asset_a.id,
+                version_id(&initial, 1),
+                DEFAULT_VERSION_LIMIT,
+            )
+            .unwrap_err()
+            .code,
             "invalid_input"
         );
         assert_eq!(
-            delete_version(&project, asset_a.id, version_id(&initial, 9)).unwrap_err().code,
+            delete_version(
+                &project,
+                asset_a.id,
+                version_id(&initial, 9),
+                DEFAULT_VERSION_LIMIT,
+            )
+            .unwrap_err()
+            .code,
             "invalid_input"
         );
 
-        let after_v2 = delete_version(&project, asset_a.id, version_id(&initial, 2)).unwrap();
+        let after_v2 = delete_version(
+            &project,
+            asset_a.id,
+            version_id(&initial, 2),
+            DEFAULT_VERSION_LIMIT,
+        )
+        .unwrap();
         assert_eq!(after_v2.versions.len(), 9);
         let v2_before = initial.versions.iter().find(|v| v.number == 2).unwrap();
         let v2_after = after_v2.versions.iter().find(|v| v.number == 2).unwrap();
@@ -1123,7 +1258,13 @@ mod tests {
         assert_eq!(v2_after.reason, v2_before.reason);
         assert!(!blob(b"unique-2").exists());
 
-        let after_v3 = delete_version(&project, asset_a.id, version_id(&initial, 3)).unwrap();
+        let after_v3 = delete_version(
+            &project,
+            asset_a.id,
+            version_id(&initial, 3),
+            DEFAULT_VERSION_LIMIT,
+        )
+        .unwrap();
         let v3_after = after_v3.versions.iter().find(|v| v.number == 3).unwrap();
         let v8_after = after_v3.versions.iter().find(|v| v.number == 8).unwrap();
         assert!(v3_after.deleted);
@@ -1134,7 +1275,7 @@ mod tests {
         clear_open_copies(&project);
         assert!(!v8_copy.exists());
 
-        let after_older = delete_older(&project, asset_a.id).unwrap();
+        let after_older = delete_older(&project, asset_a.id, DEFAULT_VERSION_LIMIT).unwrap();
         assert_eq!(after_older.versions.len(), 9);
         let mut kept: Vec<i64> =
             after_older.versions.iter().filter(|v| !v.deleted).map(|v| v.number).collect();
@@ -1147,7 +1288,7 @@ mod tests {
 
         assert!(!blob(b"unique-5").exists());
         assert!(blob(b"shared-other").is_file());
-        assert!(!list(&project, asset_b.id).unwrap().versions[0].deleted);
+        assert!(!list(&project, asset_b.id, DEFAULT_VERSION_LIMIT).unwrap().versions[0].deleted);
         for surviving in [b"orig".as_slice(), b"named-4", b"keep-7", b"shared-self", b"keep-9"] {
             assert!(blob(surviving).is_file());
         }

@@ -15,6 +15,8 @@ use crate::protocol::{Origin, new_id};
 use crate::sidecar::link::{ApiFormat, CallModel, DebugParts};
 
 const FILE_NAME: &str = "settings.json";
+pub const DEFAULT_VERSION_LIMIT: u32 = 15;
+pub const MIN_VERSION_LIMIT: u32 = 5;
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Settings {
@@ -50,6 +52,8 @@ pub struct Settings {
     pub locked_features: Vec<String>,
     #[serde(default)]
     pub code_approval: CodeApproval,
+    #[serde(default)]
+    pub files: FilesSettings,
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -58,6 +62,40 @@ pub enum CodeApproval {
     #[default]
     Ask,
     Automatic,
+}
+
+fn default_version_limit() -> u32 {
+    DEFAULT_VERSION_LIMIT
+}
+
+/// Settings for Project files and their version history.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FilesSettings {
+    /// Undeleted versions a file reaches before Mini-Me asks what to keep; at least 5.
+    #[serde(default = "default_version_limit")]
+    pub version_limit: u32,
+}
+
+impl Default for FilesSettings {
+    fn default() -> Self {
+        Self { version_limit: DEFAULT_VERSION_LIMIT }
+    }
+}
+
+impl FilesSettings {
+    pub fn version_limit(&self) -> u32 {
+        self.version_limit.max(MIN_VERSION_LIMIT)
+    }
+
+    pub fn set_version_limit(&mut self, limit: u32) -> AppResult<()> {
+        if limit < MIN_VERSION_LIMIT {
+            return Err(AppError::invalid_input(format!(
+                "The version limit must be at least {MIN_VERSION_LIMIT}."
+            )));
+        }
+        self.version_limit = limit;
+        Ok(())
+    }
 }
 
 /// How Home looks.
@@ -213,6 +251,7 @@ impl Settings {
             unlocked_features: Vec::new(),
             locked_features: Vec::new(),
             code_approval: CodeApproval::Ask,
+            files: FilesSettings::default(),
         };
         settings.save(config_dir)?;
         Ok(settings)
