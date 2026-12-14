@@ -45,7 +45,7 @@ export function ToolSheet({
     >
       <header className="flex items-start gap-4 px-6 pt-6 pb-4">
         <div className="min-w-0 flex-1">
-          <h2 className="font-serif text-tool-title font-medium text-foreground">{title}</h2>
+          <h2 className="truncate font-serif text-tool-title font-medium text-foreground">{title}</h2>
           {meta && <p className="mt-1 text-meta text-muted-foreground">{meta}</p>}
         </div>
         <CloseButton label="Close" onClick={onClose} />

@@ -14,17 +14,19 @@ import type {
   Overview,
   OverviewOutput,
   ProjectSummary,
+  Uuid,
 } from "../../protocol/types";
 import { TextComponentChip } from "../chat/TextComponentChip";
 import { InteractiveComponent } from "../interactive/InteractiveComponent";
 import { FileMark } from "../files/FileMark";
 import { FileMenu } from "../files/FileMenu";
+import { VersionsSheet } from "../files/VersionsSheet";
 import { DOTS_HOVER } from "../shell/ItemMenu";
 import { useOpenFile } from "../documents/openDocument";
 import { isDocument, outputIcon } from "../files/files";
 import { MiniMePill } from "../minime/MiniMePill";
 import { ProjectMenu } from "../shell/ItemMenu";
-import { SheetPage, SheetSection } from "../shell/Sheet";
+import { MainSheet, SheetPage, SheetSection } from "../shell/Sheet";
 import {
   findNamed,
   headerLine,
@@ -61,12 +63,15 @@ export function OverviewView({
   const [writing, setWriting] = useState(false);
   const open = useOpenFile(project.id, { openDocument: onOpenDocument });
   const [all, setAll] = useState(false);
+  const [versionsAssetId, setVersionsAssetId] = useState<Uuid | null>(null);
   const [error, setError] = useState<string | null>(null);
 
   const refresh = useCallback(async () => {
     try {
       setOverview(await api.getOverview(project.id));
-      setFiles(await api.listProjectFiles(project.id));
+      const listed = await api.listProjectFiles(project.id);
+      setFiles(listed);
+      setVersionsAssetId((open) => (open && listed.some((f) => f.id === open) ? open : null));
     } catch (e) {
       setError(errorMessage(e));
     }
@@ -98,7 +103,11 @@ export function OverviewView({
   }
 
   if (!overview) {
-    return error ? <ErrorText className="px-8 pt-6">{error}</ErrorText> : null;
+    return (
+      <MainSheet>
+        {error ? <ErrorText className="px-8 pt-6">{error}</ErrorText> : null}
+      </MainSheet>
+    );
   }
 
   const miniMeOf = (id: string) => miniMes.find((m) => m.id === id);
@@ -108,13 +117,16 @@ export function OverviewView({
   const openFile = (id: string, name: string) => open(id, isDocument(name));
 
   return (
-    <SheetPage
-      title={project.name}
-      titleAction={
-        <ProjectMenu name={project.name} onRename={onRenameProject} onDelete={onDeleteProject} />
-      }
-      description={headerLine(overview)}
-    >
+    <>
+      <MainSheet>
+        <div className="flex min-h-0 flex-1 flex-col overflow-y-auto">
+          <SheetPage
+            title={project.name}
+            titleAction={
+              <ProjectMenu name={project.name} onRename={onRenameProject} onDelete={onDeleteProject} />
+            }
+            description={headerLine(overview)}
+          >
       <div className="grid grid-cols-[minmax(0,1.5fr)_minmax(0,1fr)] items-start gap-4 max-lg:grid-cols-1">
         <div className="flex flex-col gap-4">
           <Card aria-label="Summary" className="gap-3">
@@ -221,6 +233,7 @@ export function OverviewView({
                         DOTS_HOVER,
                       )}
                       onOpen={() => openFile(output.id, output.title)}
+                      onVersions={() => setVersionsAssetId(output.id)}
                       onChanged={() => {
                         void refresh();
                         onChanged();
@@ -238,7 +251,21 @@ export function OverviewView({
           )}
         </SheetSection>
       </div>
-    </SheetPage>
+          </SheetPage>
+        </div>
+      </MainSheet>
+      {versionsAssetId && (
+        <VersionsSheet
+          projectId={project.id}
+          assetId={versionsAssetId}
+          onChanged={() => {
+            void refresh();
+            onChanged();
+          }}
+          onClose={() => setVersionsAssetId(null)}
+        />
+      )}
+    </>
   );
 }
 

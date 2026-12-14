@@ -25,7 +25,7 @@ tasks that name it.
 
 ## 3. UI
 
-- [ ] 3.1 Add the commands and types to `src/api.ts` and `src/protocol/types.ts`; verify with `npx tsc --noEmit`.
+- [x] 3.1 Add the commands and types to `src/api.ts` and `src/protocol/types.ts`; verify with `npx tsc --noEmit`.
 - [ ] 3.2 Add the Versions sheet in `src/components/files/` (the list with named versions titled by their name, Open, Restore with its question, Name, Delete with its confirmation, deleted versions muted) and Versions in `FileMenu.tsx`; verify with `npx tsc --noEmit`.
 - [ ] 3.3 Show the version badge after a file's name in `FilesView.tsx`, opening the Versions sheet without opening the file; verify with `npx tsc --noEmit`.
 - [ ] 3.4 Fold runs of unnamed versions with the same reason and author into one line that opens on a click; verify with `npx tsc --noEmit`.
