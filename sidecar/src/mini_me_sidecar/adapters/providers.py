@@ -175,7 +175,14 @@ def chat_model(model: Model, key: str) -> Any:
 def openai_chat(model: Model, key: str, base_url: str | None, callbacks: Any) -> Any:
     from langchain_openai import ChatOpenAI
 
-    return ChatOpenAI(model=model.model, api_key=key, base_url=base_url, callbacks=callbacks)
+    # langchain-openai asks for streamed usage only on its default URL, so it is asked for here.
+    return ChatOpenAI(
+        model=model.model,
+        api_key=key,
+        base_url=base_url,
+        stream_usage=True,
+        callbacks=callbacks,
+    )
 
 
 def anthropic_chat(model: Model, key: str, base_url: str | None, callbacks: Any) -> Any:
