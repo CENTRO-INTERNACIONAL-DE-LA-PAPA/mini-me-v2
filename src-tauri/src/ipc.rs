@@ -1505,7 +1505,7 @@ pub async fn delete_asset(
     for thread in comments::list(&project, asset_id)? {
         state.stop_replies(&project, thread.conversation_id)?;
     }
-    assets::delete(&project, asset_id)
+    blocking("storage", move || assets::delete(&project, asset_id)).await?
 }
 
 #[tauri::command(rename_all = "snake_case")]

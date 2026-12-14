@@ -718,9 +718,21 @@ pub fn duplicate(project: &Project, id: Uuid, user: &Author) -> AppResult<AssetR
     import_bytes(project, &name, &asset.media_type, &bytes, user)
 }
 
-/// Deletes the file, keeping its record so references show it as missing, and a document's comment
-/// threads; their running replies must be stopped first, as `conversations::stop_reply` does.
+fn present_file_path(project: &Project, id: Uuid) -> AppResult<Option<PathBuf>> {
+    match file_path(project, id) {
+        Ok(path) => Ok(Some(path)),
+        Err(error) if error.code == "asset_missing" => Ok(None),
+        Err(error) => Err(error),
+    }
+}
+
+/// Deletes the file, its versions and a document's comment threads, keeping its record so
+/// references show it as missing; running replies on those threads must be stopped first.
 pub fn delete(project: &Project, id: Uuid) -> AppResult<()> {
+    let path = present_file_path(project, id)?;
+    if let Some(path) = path {
+        std::fs::remove_file(path)?;
+    }
     let threads: Vec<String> = {
         let state = project.lock();
         let mut stmt = state
@@ -733,20 +745,24 @@ pub fn delete(project: &Project, id: Uuid) -> AppResult<()> {
         let thread = Uuid::parse_str(&thread).map_err(|_| AppError::storage("bad thread ID"))?;
         conversations::delete(project, thread)?;
     }
-    match file_path(project, id) {
-        Ok(path) => Ok(std::fs::remove_file(path)?),
-        Err(error) if error.code == "asset_missing" => Ok(()),
-        Err(error) => Err(error),
-    }
+    let orphaned = {
+        let state = project.lock();
+        let tx = state.conn.unchecked_transaction()?;
+        let orphaned = versions::delete_for_asset(&tx, id)?;
+        tx.execute(
+            "UPDATE assets SET checked_modified_at = NULL, versions_asked_at = NULL WHERE id = ?1",
+            params![id.to_string()],
+        )?;
+        tx.commit()?;
+        orphaned
+    };
+    versions::remove_unused_files(project, &orphaned)?;
+    Ok(())
 }
 
 /// Removes a generated Asset that could not be attached to its reply, with its file and versions.
 pub fn remove(project: &Project, id: Uuid) -> AppResult<()> {
-    let path = match file_path(project, id) {
-        Ok(path) => Some(path),
-        Err(error) if error.code == "asset_missing" => None,
-        Err(error) => return Err(error),
-    };
+    let path = present_file_path(project, id)?;
     let orphaned = {
         let state = project.lock();
         let tx = state.conn.unchecked_transaction()?;
