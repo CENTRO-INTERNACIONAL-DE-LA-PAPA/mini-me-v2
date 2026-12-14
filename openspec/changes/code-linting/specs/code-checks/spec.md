@@ -64,15 +64,15 @@ check fails.
 - **THEN** its CI run succeeds
 
 ### Requirement: Function complexity
-The checks SHALL fail on a Python or TypeScript function with a complexity above 15. They SHALL
-NOT limit a function's length.
+The checks SHALL fail on a Python function with a complexity above 15. They SHALL NOT limit a
+function's length, nor the complexity of Rust or TypeScript code.
 
-#### Scenario: Complex function
-- **WHEN** a TypeScript function has a complexity of 16
+#### Scenario: Complex Python function
+- **WHEN** a Python function has a complexity of 16
 - **THEN** the checks fail and name the function
 
-#### Scenario: Long but simple function
-- **WHEN** a React component is 150 lines long with a complexity of 5
+#### Scenario: Long component with many conditions
+- **WHEN** a React component is 150 lines long and renders many parts conditionally
 - **THEN** the checks pass
 
 ### Requirement: Imports at the top

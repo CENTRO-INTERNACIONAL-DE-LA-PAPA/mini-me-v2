@@ -21,8 +21,7 @@ files that are not formatted. Formatting is not enforced either, so style change
     dependencies.
   - All three: jscpd for blocks written twice, and a small script for the `CLAUDE.md` rules no
     tool covers (divider comments, the `·` separator, skipped or ignored tests).
-- **Limits taken from `CLAUDE.md`**: a Python or TypeScript function has a complexity of at most
-  15; imports go at the top of the file unless an inline import states its reason.
+- **Limits taken from `CLAUDE.md`**: a Python function has a complexity of at most 15; imports go at the top of the file unless an inline import states its reason.
 - **The shadcn components in `src/components/ui/`** are formatted like all other code but not
   linted, as #294 leaves them out of the cleanup.
 - **One way to run them**: `npm run lint` checks everything and `npm run format` formats

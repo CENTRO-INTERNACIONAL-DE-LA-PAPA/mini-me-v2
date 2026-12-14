@@ -143,15 +143,15 @@ def cell(answer: Answer | None, earlier: Answer | None, page: Path) -> str:
     was = "" if earlier is None or earlier.score is None else f" (earlier {earlier.score:.2f})"
     end = out.get("end", "no output")
     error = out.get("error")
-    head = f"<b>{score}</b>{was} · {html.escape(end)}"
+    head = f"<b>{score}</b>{was} - {html.escape(end)}"
     if error:
         head += f"<br><span class=error>{html.escape(json.dumps(error, ensure_ascii=False))}</span>"
     usage = (
-        f"{out.get('seconds', '?')} s · {out.get('tokens_in', 0):,} in / "
-        f"{out.get('tokens_out', 0):,} out · ${out.get('cost_usd', 0)}"
+        f"{out.get('seconds', '?')} s - {out.get('tokens_in', 0):,} in / "
+        f"{out.get('tokens_out', 0):,} out - ${out.get('cost_usd', 0)}"
     )
     folder = Path(out["folder"]) if out.get("folder") else None
-    links = " · ".join(folder_links(folder, page)) if folder and folder.exists() else ""
+    links = " - ".join(folder_links(folder, page)) if folder and folder.exists() else ""
     return (
         f"<td>{head}<br><small>{usage}</small><br><small>path: "
         f"{html.escape(' → '.join(out.get('path') or []))}</small>"

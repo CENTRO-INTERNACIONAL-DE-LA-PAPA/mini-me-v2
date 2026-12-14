@@ -5,6 +5,8 @@ import asyncio
 import sys
 import traceback
 import uuid
+from collections.abc import Iterator
+from contextlib import contextmanager
 from typing import Any
 
 from langgraph.types import Command
@@ -108,30 +110,29 @@ class Run:
         return ctx.output
 
     async def decide(self, step: Step, choices: list[str], earlier: list[dict[str, Any]]) -> str:
-        call_id = str(uuid.uuid4())
-        name = self._start(step, call_id)
-        start = {"trait": {"name": name}, "model": self.model, "context": {"steps": earlier}}
-        ctx = self._call(call_id, start, stream=False)
-        try:
-            message = str(self.input.get("text", ""))
-            with recording(self.send_debug, name, None):
-                choice = await decide(ctx, step.question, choices, message, earlier)
-        finally:
-            self._close(ctx)
+        with self._model_step(step, earlier) as ctx:
+            choice = await decide(ctx, step.question, choices, self._message(), earlier)
         self.send({"type": "step.completed", "step_id": step.id, "output": choice})
         return choice
 
     async def questions(self, step: Step, earlier: list[dict[str, Any]]) -> str:
+        with self._model_step(step, earlier) as ctx:
+            return await write_questions(ctx, step.prompt, self._message(), earlier)
+
+    @contextmanager
+    def _model_step(self, step: Step, earlier: list[dict[str, Any]]) -> Iterator[CallContext]:
         call_id = str(uuid.uuid4())
         name = self._start(step, call_id)
         start = {"trait": {"name": name}, "model": self.model, "context": {"steps": earlier}}
         ctx = self._call(call_id, start, stream=False)
         try:
-            message = str(self.input.get("text", ""))
             with recording(self.send_debug, name, None):
-                return await write_questions(ctx, step.prompt, message, earlier)
+                yield ctx
         finally:
             self._close(ctx)
+
+    def _message(self) -> str:
+        return str(self.input.get("text", ""))
 
     def started(self, step: Step) -> None:
         self._start(step, None)

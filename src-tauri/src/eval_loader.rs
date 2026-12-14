@@ -212,8 +212,8 @@ impl Evaluation {
             .file_stem()
             .map(|s| s.to_string_lossy())
             .unwrap_or_default();
-        let name = format!("Eval · {stem} · {}", self.date);
-        name.trim_end_matches([' ', '·'])
+        let name = format!("Eval - {stem} - {}", self.date);
+        name.trim_end_matches([' ', '-'])
             .chars()
             .take(100)
             .collect()
@@ -241,7 +241,7 @@ impl Answer {
         let score = self
             .score
             .map_or("no score".to_string(), |s| format!("{s:.2}"));
-        format!("{} · {} · {score}", self.case, self.variant)
+        format!("{} - {} - {score}", self.case, self.variant)
     }
 }
 

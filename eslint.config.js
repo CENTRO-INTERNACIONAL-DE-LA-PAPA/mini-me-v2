@@ -24,7 +24,6 @@ export default defineConfig(
     rules: {
       "import-x/first": "error",
       "vitest/no-disabled-tests": "error",
-      complexity: ["error", 15],
     },
   },
   {

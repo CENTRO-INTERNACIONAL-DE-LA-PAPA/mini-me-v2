@@ -63,8 +63,7 @@ and Linux with no system-level prerequisites.
   demand a `noqa` marker on each allowed one; `BLE001`, `SIM905` and `S102` are off (see "Rules turned off"). Ruff itself is in the sidecar's `dev`
   dependency group, so `uv.lock` pins it.
 - **UI**: `eslint.config.js` uses `recommendedTypeChecked` (the promise rules need types),
-  `react-hooks` recommended, `import-x/first`, `vitest/no-disabled-tests`,
-  and `complexity` (15).
+  `react-hooks` recommended, `import-x/first` and `vitest/no-disabled-tests`.
   `src/components/ui/` is in ESLint's and knip's ignores. Node scripts get the same rules
   without type information.
 - **Prettier**: `.prettierrc.json` with `printWidth: 100` and `prettier-plugin-tailwindcss`;
@@ -73,8 +72,9 @@ and Linux with no system-level prerequisites.
   lockfiles, `dist`). Prettier formats only the UI and the JS scripts, not Markdown or YAML.
 - **knip**: `knip.json` names the entry points it cannot find itself: `sidecar/evals/cost_count.js`
   (used by `promptfooconfig.yaml`), and the binaries `uv` and `reg` that scripts call.
-- **jscpd**: `.jscpd.json` with a minimum of 8 lines over `.rs`, `.py`, `.ts`, `.tsx`, `.mjs`
-  and `.js`, ignoring `src/components/ui/`. JSON is left out: the `tauri.*.conf.json` files
+- **jscpd**: `.jscpd.json` over `.rs`, `.py`, `.ts`, `.tsx`, `.mjs` and `.js`, ignoring
+  `src/components/ui/`, with a minimum of 8 lines and 90 tokens, so blocks that only share a shape
+  (closing JSX, a struct literal, two similar commands) pass. JSON is left out: the `tauri.*.conf.json` files
   repeat keys by design.
 
 ### Rules turned off
@@ -105,6 +105,10 @@ Measured while fixing, each against the sidecar's own code:
   review.
 - Clippy `cognitive_complexity`: Clippy keeps it in its unreliable "nursery" group, and in Rust it
   flagged only tests, where each `assert!` counts.
+- ESLint `complexity`: it counts every `case`, `&&`, `??` and `?:`, so it flags flat `switch`
+  statements and components that render parts conditionally, not code that is hard to read.
+- jscpd below 90 tokens: at 8 lines alone it flagged similar shapes holding little code, whose
+  merging would add abstractions no one would write by hand.
 
 ### One command, split by language
 

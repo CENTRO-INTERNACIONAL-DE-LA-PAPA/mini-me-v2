@@ -250,31 +250,47 @@ fn is_present(project: &Project, rel_path: &str) -> bool {
         .is_ok_and(|path| path.is_file())
 }
 
+struct StoredAsset {
+    id: String,
+    name: String,
+    media_type: String,
+    size_bytes: i64,
+    rel_path: String,
+}
+
+impl StoredAsset {
+    fn read(row: &rusqlite::Row) -> rusqlite::Result<Self> {
+        Ok(Self {
+            id: row.get(0)?,
+            name: row.get(1)?,
+            media_type: row.get(2)?,
+            size_bytes: row.get(3)?,
+            rel_path: row.get(4)?,
+        })
+    }
+
+    fn into_asset(self) -> AppResult<(AssetRef, String)> {
+        let asset = AssetRef {
+            id: parse_id(&self.id, "ID")?,
+            name: self.name,
+            media_type: self.media_type,
+            size_bytes: self.size_bytes,
+        };
+        Ok((asset, self.rel_path))
+    }
+}
+
 fn named(project: &Project, name: &str, hidden: bool) -> AppResult<Option<(AssetRef, String)>> {
     let state = project.lock();
     let mut stmt = state.conn.prepare(
         "SELECT id, name, media_type, size_bytes, rel_path FROM assets WHERE hidden = ?1",
     )?;
-    let rows = stmt.query_map(params![hidden], |row| {
-        Ok((
-            row.get::<_, String>(0)?,
-            row.get::<_, String>(1)?,
-            row.get::<_, String>(2)?,
-            row.get::<_, i64>(3)?,
-            row.get::<_, String>(4)?,
-        ))
-    })?;
+    let rows = stmt.query_map(params![hidden], StoredAsset::read)?;
     let wanted = name.to_lowercase();
     for row in rows {
-        let (id, name, media_type, size_bytes, rel_path) = row?;
-        if name.to_lowercase() == wanted {
-            let asset = AssetRef {
-                id: parse_id(&id, "ID")?,
-                name,
-                media_type,
-                size_bytes,
-            };
-            return Ok(Some((asset, rel_path)));
+        let row = row?;
+        if row.name.to_lowercase() == wanted {
+            return row.into_asset().map(Some);
         }
     }
     Ok(None)
@@ -860,31 +876,18 @@ pub fn list(project: &Project, query: Option<&str>) -> AppResult<Vec<AssetRef>> 
         "SELECT id, name, media_type, size_bytes, rel_path FROM assets WHERE hidden = 0 \
          ORDER BY created_at DESC",
     )?;
-    let rows = stmt.query_map([], |row| {
-        Ok((
-            row.get::<_, String>(0)?,
-            row.get::<_, String>(1)?,
-            row.get::<_, String>(2)?,
-            row.get::<_, i64>(3)?,
-            row.get::<_, String>(4)?,
-        ))
-    })?;
+    let rows = stmt.query_map([], StoredAsset::read)?;
     let needle = query.map(|q| q.trim().to_lowercase()).unwrap_or_default();
     let mut assets = Vec::new();
     for row in rows {
-        let (id, name, media_type, size_bytes, rel_path) = row?;
-        if !needle.is_empty() && !name.to_lowercase().contains(&needle) {
+        let row = row?;
+        if !needle.is_empty() && !row.name.to_lowercase().contains(&needle) {
             continue;
         }
-        if !is_present(project, &rel_path) {
+        if !is_present(project, &row.rel_path) {
             continue;
         }
-        assets.push(AssetRef {
-            id: parse_id(&id, "ID")?,
-            name,
-            media_type,
-            size_bytes,
-        });
+        assets.push(row.into_asset()?.0);
     }
     Ok(assets)
 }
