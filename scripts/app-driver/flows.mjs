@@ -17,7 +17,9 @@ async function testModel() {
   }
   await click(browser, "Test model");
   const popover = () =>
-    browser.execute(() => document.querySelector('[data-slot="popover-content"]')?.innerText.trim() ?? "");
+    browser.execute(
+      () => document.querySelector('[data-slot="popover-content"]')?.innerText.trim() ?? "",
+    );
   const ended = async () => {
     const text = await popover();
     return text !== "" && !text.startsWith("Testing the model");
@@ -39,7 +41,8 @@ export const flowCommand = {
     summary: `Run a fixed check: ${Object.keys(flows).join(", ")}`,
     run: async ([name]) => {
       const flow = flows[name];
-      if (!flow) throw new Error(`Unknown flow "${name ?? ""}". Flows: ${Object.keys(flows).join(", ")}`);
+      if (!flow)
+        throw new Error(`Unknown flow "${name ?? ""}". Flows: ${Object.keys(flows).join(", ")}`);
       await flow();
     },
   },

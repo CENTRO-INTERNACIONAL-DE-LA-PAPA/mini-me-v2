@@ -43,7 +43,7 @@ function DocumentCard({
 }
 
 /** Whether the document `assetId` is gone from the Project, once its files have been read. */
-export function useRemoved(projectId: string | undefined, assetId: string | undefined) {
+function useRemoved(projectId: string | undefined, assetId: string | undefined) {
   const { value: removed } = useLoad(
     () =>
       projectId && assetId

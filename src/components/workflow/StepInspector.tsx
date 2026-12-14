@@ -84,7 +84,7 @@ export function StepInspector({
               <Select
                 value={step.trait}
                 disabled={!editable}
-                onValueChange={(id) => id && change({ ...step, trait: id as string })}
+                onValueChange={(id) => id && change({ ...step, trait: id })}
               >
                 <SelectTrigger aria-label="Trait" className="w-full">
                   <SelectValue>
@@ -288,7 +288,10 @@ function Branches({
               }
             />
             {editable && (
-              <Hint label={branches.length <= 2 ? "Keeps at least two branches" : undefined} disabled>
+              <Hint
+                label={branches.length <= 2 ? "Keeps at least two branches" : undefined}
+                disabled
+              >
                 <ConfirmButton
                   trigger={
                     <Button
@@ -329,4 +332,3 @@ function Branches({
 function stepCount(steps: WorkflowStep[]): string {
   return count(allIds(steps).length, "Step");
 }
-

@@ -6,7 +6,8 @@ import json
 import re
 import sys
 from collections.abc import Awaitable, Callable
-from typing import Any, TypeVar
+from functools import partial
+from typing import Any
 
 from mini_me_sidecar.adapters.base import Adapter, AdapterInfo, component_or_text
 from mini_me_sidecar.context import CallContext, CoreRequestError, TraitError
@@ -29,7 +30,6 @@ THEORIZER_LIMIT_S = 60 * 60
 # Retry delays for a failure that may pass: a dropped connection, a 5xx or a 429.
 RETRY_DELAYS_S = (2.0, 5.0)
 
-T = TypeVar("T")
 
 # What the progress line says for a Theorizer task state that comes without status text.
 STATE_LABELS = {"submitted": "Queued at Ai2", "working": "Working"}
@@ -69,7 +69,9 @@ class FindPapers(Adapter):
         narrative = _summary(str(widget.get("response_text") or ""))
         count = len(papers)
         shown = _short_query(query)
-        prefix = f'Searched Ai2 Paper Finder for "{shown}"' if shown else "Searched Ai2 Paper Finder"
+        prefix = (
+            f'Searched Ai2 Paper Finder for "{shown}"' if shown else "Searched Ai2 Paper Finder"
+        )
         ctx.logic("action", f"{prefix} ({count:,} {'paper' if count == 1 else 'papers'} found)")
         if not papers:
             ctx.write(papers_reply([]))
@@ -94,8 +96,8 @@ class Theorize(Adapter):
 
     async def run(self, ctx: CallContext, input: dict[str, Any]) -> None:
         # Imported here for the same reason as in `FindPapers.run`.
-        from asta_agent.a2a.client import A2AClient
         from asta.utils.config import get_api_config
+        from asta_agent.a2a.client import A2AClient
 
         token = await _token(ctx)
         client = A2AClient(get_api_config("theorizer")["base_url"], api_key=token)
@@ -138,7 +140,7 @@ async def _poll_theorizer(
             pass
         previous = task
         task_id = task.get("id") or ""
-        polled = await _until_cancelled(ctx, lambda: _call(ctx, client.get_task, task_id))
+        polled = await _until_cancelled(ctx, partial(_call, ctx, client.get_task, task_id))
         if polled is None:
             return None
         task = polled
@@ -206,7 +208,7 @@ async def _token(ctx: CallContext) -> str:
         raise
 
 
-async def _call(
+async def _call[T](
     ctx: CallContext, function: Callable[..., T], *args: Any, retry: bool = True, **kwargs: Any
 ) -> T:
     """Runs a blocking Asta call in a thread, failing with an error the user can act on. With
@@ -260,7 +262,7 @@ def _timed_out(error: BaseException) -> bool:
     return any(isinstance(cause, TimeoutError) for cause in causes)
 
 
-async def _until_cancelled(ctx: CallContext, work: Callable[[], Awaitable[T]]) -> T | None:
+async def _until_cancelled[T](ctx: CallContext, work: Callable[[], Awaitable[T]]) -> T | None:
     """`work`'s result, or None as soon as the call is cancelled. A blocking request already
     sent finishes in its thread and its result is dropped."""
     job = asyncio.ensure_future(work())

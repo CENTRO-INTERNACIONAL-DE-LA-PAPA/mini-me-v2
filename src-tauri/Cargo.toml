@@ -70,3 +70,6 @@ strip = true
 
 [dev-dependencies]
 tempfile = "3.27.0"
+
+[lints.clippy]
+large_enum_variant = "allow"

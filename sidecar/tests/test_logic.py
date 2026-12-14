@@ -26,17 +26,22 @@ def test_parse_table_marks_defaulted_excel_sheet() -> None:
     assert defaulted.sheets == ["2024", "2025"]
     assert defaulted.sheet_defaulted is True
     text, correction = default_sheet_assumption(defaulted.name, defaulted.sheet, defaulted.sheets)
-    assert '"2024"' in text and '"2025"' in text and "harvest.xlsx" in correction
+    assert '"2024"' in text
+    assert '"2025"' in text
+    assert "harvest.xlsx" in correction
 
     named = parse_table("harvest.xlsx", two_sheets, "profile sheet 2025")
-    assert named.sheet == "2025" and named.sheet_defaulted is False
+    assert named.sheet == "2025"
+    assert named.sheet_defaulted is False
 
     named_first = parse_table("harvest.xlsx", two_sheets, "profile sheet 2024")
-    assert named_first.sheet == "2024" and named_first.sheet_defaulted is False
+    assert named_first.sheet == "2024"
+    assert named_first.sheet_defaulted is False
 
     one_sheet = _workbook({"2024": pd.DataFrame({"yield": [10]})})
     single = parse_table("single.xlsx", one_sheet, "profile single")
-    assert single.sheet == "2024" and single.sheet_defaulted is False
+    assert single.sheet == "2024"
+    assert single.sheet_defaulted is False
 
 
 def test_join_assumptions_cover_shared_key_default_left_and_type_coercion() -> None:
@@ -56,7 +61,8 @@ def test_join_assumptions_cover_shared_key_default_left_and_type_coercion() -> N
     assert any("Converted key column plot_id" in text for text, _ in auto)
 
     explicit = join_assumptions(plan, stats, "left join on plot_id", used_shared_key=False)
-    assert len(explicit) == 1 and "Converted key column plot_id" in explicit[0][0]
+    assert len(explicit) == 1
+    assert "Converted key column plot_id" in explicit[0][0]
 
     same_type = pd.DataFrame({"plot_id": [1, 2], "site": ["A", "B"]})
     inner = JoinPlan(left_on=["plot_id"], right_on=["plot_id"], how="inner")

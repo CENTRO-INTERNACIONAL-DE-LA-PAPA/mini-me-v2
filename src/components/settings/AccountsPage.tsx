@@ -18,20 +18,29 @@ import { AccountCard, StatusLabel } from "./SettingRows";
 export const accountName = (settings: AiSettings, id: KeyAccount) =>
   settings.accounts.find((account) => account.id === id)?.name ?? id;
 
-export function AccountsPage({ settings, onChanged }: { settings: AiSettings; onChanged: () => void }) {
+export function AccountsPage({
+  settings,
+  onChanged,
+}: {
+  settings: AiSettings;
+  onChanged: () => void;
+}) {
   return (
     <>
-      <PageTitle className="mb-7"
+      <PageTitle
+        className="mb-7"
         title="Accounts"
         description="Services Mini-Me signs in to, and the one that chooses which Mini-Me answers."
       />
-      <SheetSection className="mt-7 first:mt-0"
+      <SheetSection
+        className="mt-7 first:mt-0"
         title="Ai2"
         description="Researcher and Theorist use Ai2's Asta services, which need an Ai2 account. Their messages are sent to Ai2; file contents are not."
       >
         <Ai2Row />
       </SheetSection>
-      <SheetSection className="mt-7 first:mt-0"
+      <SheetSection
+        className="mt-7 first:mt-0"
         title="Choosing a Mini-Me"
         description="When you don't mention a Mini-Me, Typesafe's Jev chooses one. Your message's text, the names of the Conversation's files, and the start of the last few messages and who wrote them are sent to Typesafe; file contents are not."
       >
@@ -45,7 +54,8 @@ export function AccountsPage({ settings, onChanged }: { settings: AiSettings; on
           />
         </ul>
       </SheetSection>
-      <SheetSection className="mt-7 first:mt-0"
+      <SheetSection
+        className="mt-7 first:mt-0"
         title="CIP Dataverse"
         description="CIP's Archivist finds datasets in CIP's Dataverse. Public datasets need no token; add your Dataverse API token to download restricted files you have access to. The token stays on this computer and is sent only to CIP's Dataverse."
       >
@@ -69,9 +79,11 @@ function Ai2Row() {
 
   useEffect(() => {
     let active = true;
-    api.subscribeAi2Status((next) => active && setStatus(next)).catch((e) => {
-      setError(errorMessage(e));
-    });
+    api
+      .subscribeAi2Status((next) => active && setStatus(next))
+      .catch((e) => {
+        setError(errorMessage(e));
+      });
     return () => {
       active = false;
     };
@@ -119,8 +131,8 @@ function Ai2Row() {
       {status?.state === "pending" && (
         <div className="mt-3 grid gap-1 border-t border-border pt-3">
           <p>
-            Confirm the code <strong className="font-mono">{status.user_code}</strong> on the
-            Ai2 page that opened in your browser.
+            Confirm the code <strong className="font-mono">{status.user_code}</strong> on the Ai2
+            page that opened in your browser.
           </p>
           <p className="text-meta text-muted-foreground">
             No page? Open {status.verification_uri} and enter the code.
@@ -194,7 +206,11 @@ export function KeyRow({
         trailing={
           <>
             <StatusLabel on={saved}>{saved ? "Connected" : "Not connected"}</StatusLabel>
-            <Button variant="secondary" aria-expanded={editing} onClick={() => setEditing(!editing)}>
+            <Button
+              variant="secondary"
+              aria-expanded={editing}
+              onClick={() => setEditing(!editing)}
+            >
               {saved ? "Edit" : "Add key"}
             </Button>
           </>

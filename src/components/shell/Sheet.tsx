@@ -137,10 +137,7 @@ export function ToolSwitch<Id extends string>({
   onToggle: (id: Id) => void;
 }) {
   return (
-    <ToggleGroup
-      aria-label={label}
-      value={value === null ? [] : [value]}
-    >
+    <ToggleGroup aria-label={label} value={value === null ? [] : [value]}>
       {options.map(({ id, label, icon: Icon }) => (
         <ToggleGroupItem key={id} value={id} onClick={() => onToggle(id)}>
           <Icon />
@@ -246,7 +243,11 @@ export function SheetSection({
 
 export function BackLink({ label, onBack }: { label: string; onBack: () => void }) {
   return (
-    <Button variant="link" className="w-fit gap-2 text-control text-muted-foreground" onClick={onBack}>
+    <Button
+      variant="link"
+      className="w-fit gap-2 text-control text-muted-foreground"
+      onClick={onBack}
+    >
       <ChevronLeftIcon />
       {label}
     </Button>

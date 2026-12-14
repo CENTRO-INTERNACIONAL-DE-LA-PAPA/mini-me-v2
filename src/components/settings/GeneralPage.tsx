@@ -33,7 +33,8 @@ export function GeneralPage() {
         title="General"
         description="About you, how Home looks, and how code runs."
       />
-      <SheetSection className="mt-7 first:mt-0"
+      <SheetSection
+        className="mt-7 first:mt-0"
         title="You"
         description="What Mini-Me knows about you. It stays on this computer and is not sent to AI models."
       >
@@ -42,7 +43,8 @@ export function GeneralPage() {
       <SheetSection className="mt-7 first:mt-0" title="Home">
         <HomeMiniMesRow />
       </SheetSection>
-      <SheetSection className="mt-7 first:mt-0"
+      <SheetSection
+        className="mt-7 first:mt-0"
         title="Documents"
         description="Documents are edited and rendered with the Quarto installed on this computer."
       >
@@ -142,11 +144,7 @@ function NameRow() {
   if (!profile) return null;
   // Keyed by the saved name so the field starts from it again after each save.
   return (
-    <NameForm
-      key={profile.name ?? ""}
-      saved={profile.name ?? ""}
-      unreadable={profile.unreadable}
-    />
+    <NameForm key={profile.name ?? ""} saved={profile.name ?? ""} unreadable={profile.unreadable} />
   );
 }
 

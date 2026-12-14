@@ -29,9 +29,14 @@ impl Entity {
     }
 
     fn parse(name: &str) -> Option<Self> {
-        [Entity::Conversation, Entity::Message, Entity::ResponseMetric, Entity::ModelCall]
-            .into_iter()
-            .find(|entity| entity.name() == name)
+        [
+            Entity::Conversation,
+            Entity::Message,
+            Entity::ResponseMetric,
+            Entity::ModelCall,
+        ]
+        .into_iter()
+        .find(|entity| entity.name() == name)
     }
 }
 
@@ -51,7 +56,10 @@ pub fn next_batch(conn: &Connection) -> AppResult<Vec<Queued>> {
 /// Coalesces only this operation's conversation: another's rename may already be in flight.
 pub fn one(conn: &Connection, operation_id: Uuid) -> AppResult<Option<Queued>> {
     let queued = pending(conn)?;
-    let Some(found) = queued.iter().find(|queued| queued.operation_id == operation_id) else {
+    let Some(found) = queued
+        .iter()
+        .find(|queued| queued.operation_id == operation_id)
+    else {
         return Ok(None);
     };
     let scope = if found.delete || found.entity != Entity::Conversation {
@@ -60,7 +68,9 @@ pub fn one(conn: &Connection, operation_id: Uuid) -> AppResult<Option<Queued>> {
         Coalescing::Just(found.entity_id)
     };
     let merged = coalesce_conversations(conn, queued, scope)?;
-    Ok(merged.into_iter().find(|queued| queued.operation_id == operation_id))
+    Ok(merged
+        .into_iter()
+        .find(|queued| queued.operation_id == operation_id))
 }
 
 enum Coalescing {
@@ -114,7 +124,10 @@ pub fn pending(conn: &Connection) -> AppResult<Vec<Queued>> {
             op: row.get(4)?,
         })
     })?;
-    rows.collect::<Result<Vec<_>, _>>()?.into_iter().map(read).collect()
+    rows.collect::<Result<Vec<_>, _>>()?
+        .into_iter()
+        .map(read)
+        .collect()
 }
 
 struct QueuedRow {
@@ -138,7 +151,10 @@ fn read(row: QueuedRow) -> AppResult<Queued> {
 
 pub fn remove(conn: &Connection, operations: &[Uuid]) -> AppResult<()> {
     for operation in operations {
-        conn.execute("DELETE FROM sync_outbox WHERE id = ?1", params![operation.to_string()])?;
+        conn.execute(
+            "DELETE FROM sync_outbox WHERE id = ?1",
+            params![operation.to_string()],
+        )?;
     }
     Ok(())
 }
@@ -161,7 +177,12 @@ fn with_parents(conn: &Connection, entities: &[(Entity, Uuid)]) -> AppResult<Vec
             chain.push(message_id);
             next = replied_to(conn, message_id)?;
         }
-        queued.extend(chain.into_iter().rev().map(|parent| (Entity::Message, parent)));
+        queued.extend(
+            chain
+                .into_iter()
+                .rev()
+                .map(|parent| (Entity::Message, parent)),
+        );
     }
     Ok(queued)
 }
@@ -210,7 +231,10 @@ pub fn queue(
     }
     let queued_at = now_ms();
     record_owner(conn, conversation_id, &identity, queued_at)?;
-    if queued.iter().any(|(entity, _)| *entity == Entity::Conversation) {
+    if queued
+        .iter()
+        .any(|(entity, _)| *entity == Entity::Conversation)
+    {
         advance(conn, conversation_id)?;
     }
     for (entity, entity_id) in queued {
@@ -237,7 +261,12 @@ pub fn queue_delete(conn: &Connection, conversation_id: Uuid) -> AppResult<()> {
     conn.execute(
         "INSERT INTO sync_outbox (id, telemetry_installation_id, entity_type, entity_id, op, \
          queued_at) VALUES (?1, ?2, 'conversation', ?3, 'delete', ?4)",
-        params![new_id().to_string(), identity, conversation_id.to_string(), now_ms()],
+        params![
+            new_id().to_string(),
+            identity,
+            conversation_id.to_string(),
+            now_ms()
+        ],
     )?;
     Ok(())
 }
@@ -320,10 +349,12 @@ fn queued_deletes(conn: &Connection) -> AppResult<Vec<OwedDelete>> {
 }
 
 fn owners(conn: &Connection) -> AppResult<Vec<(Uuid, String)>> {
-    let mut stmt =
-        conn.prepare("SELECT conversation_id, telemetry_installation_id FROM conversation_identities")?;
-    let rows = stmt
-        .query_map([], |row| Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?)))?;
+    let mut stmt = conn.prepare(
+        "SELECT conversation_id, telemetry_installation_id FROM conversation_identities",
+    )?;
+    let rows = stmt.query_map([], |row| {
+        Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+    })?;
     let mut owners = Vec::new();
     for row in rows {
         let (conversation_id, identity) = row?;
@@ -374,12 +405,14 @@ mod tests {
         Consent {
             share: true,
             telemetry_installation_id: Some(identity),
-            ..Consent::default()
         }
     }
 
     fn echo() -> Author {
-        Author { kind: AuthorKind::System, id: "echo".to_string() }
+        Author {
+            kind: AuthorKind::System,
+            id: "echo".to_string(),
+        }
     }
 
     fn text(content: &str) -> SendMessageInput {
@@ -415,7 +448,11 @@ mod tests {
             },
         )
         .unwrap();
-        Streaming { conversation, reply, call }
+        Streaming {
+            conversation,
+            reply,
+            call,
+        }
     }
 
     fn queued_for(project: &Project, entity: Entity, id: Uuid) -> usize {
@@ -453,7 +490,10 @@ mod tests {
     #[test]
     fn every_path_that_ends_a_reply_queues_its_metrics_and_its_calls() {
         for ending in ["complete", "fail", "cancel", "stop", "approval"] {
-            let consent = Arc::new(Mutex::new(Consent { share: true, ..Consent::default() }));
+            let consent = Arc::new(Mutex::new(Consent {
+                share: true,
+                ..Consent::default()
+            }));
             let (_dir, project) = temp_project_sharing(Arc::clone(&consent));
             let reply = streaming_reply(&project);
             let component = (ending == "approval").then(|| pause(&project, reply.reply));
@@ -478,20 +518,32 @@ mod tests {
             let queued = pending(&project.lock().conn).unwrap();
             let kinds: Vec<Entity> = queued.iter().map(|operation| operation.entity).collect();
             assert_eq!(
-                kinds.iter().filter(|kind| **kind == Entity::ResponseMetric).count(),
+                kinds
+                    .iter()
+                    .filter(|kind| **kind == Entity::ResponseMetric)
+                    .count(),
                 1,
                 "ending by {ending}: {queued:?}"
             );
-            assert_eq!(queued_for(&project, Entity::ModelCall, reply.call), 1, "ending by {ending}");
-            assert_eq!(queued_for(&project, Entity::Message, reply.reply), 1, "ending by {ending}");
+            assert_eq!(
+                queued_for(&project, Entity::ModelCall, reply.call),
+                1,
+                "ending by {ending}"
+            );
+            assert_eq!(
+                queued_for(&project, Entity::Message, reply.reply),
+                1,
+                "ending by {ending}"
+            );
             assert_eq!(
                 queued_for(&project, Entity::Conversation, reply.conversation),
                 1,
                 "ending by {ending}"
             );
             assert!(
-                queued.iter().all(|operation| operation.telemetry_installation_id
-                    == identity.to_string()),
+                queued
+                    .iter()
+                    .all(|operation| operation.telemetry_installation_id == identity.to_string()),
                 "ending by {ending}: every operation is owned by the identity that queued it"
             );
             assert_eq!(owners_recorded(&project), 1, "ending by {ending}");
@@ -517,8 +569,15 @@ mod tests {
         assert!(complete_reply(&project, reply.reply).is_err());
 
         let state = project.lock();
-        let (_, message) = state.load_message_with(reply.reply, false).unwrap().unwrap();
-        assert_eq!(message.status, MessageStatus::Streaming, "the reply did not end");
+        let (_, message) = state
+            .load_message_with(reply.reply, false)
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            message.status,
+            MessageStatus::Streaming,
+            "the reply did not end"
+        );
         let call_status: String = state
             .conn
             .query_row(
@@ -527,7 +586,10 @@ mod tests {
                 |row| row.get(0),
             )
             .unwrap();
-        assert_eq!(call_status, "running", "the sweep rolled back with the rest");
+        assert_eq!(
+            call_status, "running",
+            "the sweep rolled back with the rest"
+        );
         assert!(pending(&state.conn).unwrap().is_empty());
         drop(state);
         assert_eq!(owners_recorded(&project), 0);
@@ -585,7 +647,11 @@ mod tests {
         *consent.lock().unwrap() = sharing(identity);
         let shared = create(&project).unwrap().id;
         send_message(&project, shared, text("shared"), new_id()).unwrap();
-        project.lock().conn.execute("DELETE FROM sync_outbox", []).unwrap();
+        project
+            .lock()
+            .conn
+            .execute("DELETE FROM sync_outbox", [])
+            .unwrap();
         consent.lock().unwrap().share = false;
 
         delete(&project, shared).unwrap();
@@ -607,7 +673,11 @@ mod tests {
         let kept = create(&project).unwrap().id;
         send_message(&project, kept, text("still here"), new_id()).unwrap();
         delete(&project, deleted).unwrap();
-        project.lock().conn.execute("DELETE FROM sync_outbox WHERE op = 'upsert'", []).unwrap();
+        project
+            .lock()
+            .conn
+            .execute("DELETE FROM sync_outbox WHERE op = 'upsert'", [])
+            .unwrap();
 
         let owed = owed_deletes(&project.lock().conn).unwrap();
         let conversations: HashSet<Uuid> =
@@ -619,14 +689,18 @@ mod tests {
             "the deletion already queued keeps its own operation id"
         );
         assert!(
-            owed.iter().all(|delete| delete.telemetry_installation_id == identity.to_string()),
+            owed.iter()
+                .all(|delete| delete.telemetry_installation_id == identity.to_string()),
             "each deletion keeps the identity that shared its conversation"
         );
     }
 
     #[test]
     fn a_reply_queues_the_message_it_answers_even_when_the_identity_came_after_it() {
-        let consent = Arc::new(Mutex::new(Consent { share: true, ..Consent::default() }));
+        let consent = Arc::new(Mutex::new(Consent {
+            share: true,
+            ..Consent::default()
+        }));
         let (_dir, project) = temp_project_sharing(Arc::clone(&consent));
         let conversation = create(&project).unwrap().id;
         let question = send_message(&project, conversation, text("why"), new_id()).unwrap();
@@ -684,7 +758,10 @@ mod tests {
             "a reply that ends queues its Conversation, and the service keeps only what is \
              strictly newer than what it holds: {ended} is not newer than {asked}"
         );
-        assert!(renamed > ended, "a title adds no event, so only sync_rev says it is newer");
+        assert!(
+            renamed > ended,
+            "a title adds no event, so only sync_rev says it is newer"
+        );
     }
 
     #[test]
@@ -696,14 +773,21 @@ mod tests {
 
         let queue = next_batch(&project.lock().conn).unwrap();
 
-        let upserts = queue.iter().filter(|queued| queued.entity == Entity::Conversation).count();
+        let upserts = queue
+            .iter()
+            .filter(|queued| queued.entity == Entity::Conversation)
+            .count();
         assert_eq!(
-            upserts,
-            1,
+            upserts, 1,
             "every upsert reads the same row at send time, and the service skips as stale \
              whichever of them arrives second: {queue:?}"
         );
-        let at = |entity: Entity| queue.iter().position(|queued| queued.entity == entity).unwrap();
+        let at = |entity: Entity| {
+            queue
+                .iter()
+                .position(|queued| queued.entity == entity)
+                .unwrap()
+        };
         assert!(
             at(Entity::Conversation) < at(Entity::Message),
             "a request carries a bounded number of operations, so an upsert behind its own \
@@ -711,7 +795,10 @@ mod tests {
         );
 
         let left = next_batch(&project.lock().conn).unwrap();
-        let upserts = left.iter().filter(|queued| queued.entity == Entity::Conversation).count();
+        let upserts = left
+            .iter()
+            .filter(|queued| queued.entity == Entity::Conversation)
+            .count();
         assert_eq!(upserts, 1, "{left:?}");
     }
 
@@ -733,7 +820,11 @@ mod tests {
                 .collect()
         };
         let before = upsert_of(renamed);
-        assert_eq!(before.len(), 2, "the conversation's own upsert and its rename: {before:?}");
+        assert_eq!(
+            before.len(),
+            2,
+            "the conversation's own upsert and its rename: {before:?}"
+        );
 
         send_message(&project, other, text("why"), new_id()).unwrap();
         let message = pending(&project.lock().conn)
@@ -744,7 +835,10 @@ mod tests {
             .unwrap();
         for retried in [upsert_of(other)[0], message] {
             let alone = one(&project.lock().conn, retried).unwrap();
-            assert!(alone.is_some(), "the operation being retried is still queued");
+            assert!(
+                alone.is_some(),
+                "the operation being retried is still queued"
+            );
             assert_eq!(
                 upsert_of(renamed),
                 before,

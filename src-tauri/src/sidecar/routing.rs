@@ -19,8 +19,8 @@ use crate::projects::assets;
 use crate::projects::store::Project;
 use crate::protocol::{Author, AuthorKind, ErrorInfo, Message, TextComponentKind};
 use crate::sidecar::link::{
-    CallModel, ChoiceAnswer, RouteComponent, RouteComponentOption, RouteFile, RouteMiniMe, RunComponent,
-    RunFile, RunHandOff,
+    CallModel, ChoiceAnswer, RouteComponent, RouteComponentOption, RouteFile, RouteMiniMe,
+    RunComponent, RunFile, RunHandOff,
 };
 use crate::sidecar::runs::asks::{RouteAnswers, Routed};
 use crate::sidecar::runs::hand_offs::HandedOff;
@@ -142,7 +142,8 @@ impl Routing {
 
     /// Sends the current warning, then every change, until `sink` returns `false`.
     pub fn subscribe(&self, sink: WarningSink) {
-        self.warning.subscribe(Box::new(move |warning| sink(*warning)));
+        self.warning
+            .subscribe(Box::new(move |warning| sink(*warning)));
     }
 
     /// Saving clears the warning (the next route confirms the key); removing warns.
@@ -181,8 +182,7 @@ impl Routing {
         let sent = message.clone();
         std::thread::spawn(move || {
             this.route(&calls, &settings, &project, conversation_id, &sent);
-            locked(&this.pending)
-                .remove(&conversation_id);
+            locked(&this.pending).remove(&conversation_id);
         });
         Ok(message)
     }
@@ -222,17 +222,35 @@ impl Routing {
         let request = Request::hand_off(&handed);
         let mut decision = match &handed.route {
             Some(settings) => self.ask_jev(calls, settings, &request, &library),
-            None => decide(None, request.answerer, Offered::default(), 1.0, false, &library),
+            None => decide(
+                None,
+                request.answerer,
+                Offered::default(),
+                1.0,
+                false,
+                &library,
+            ),
         };
         decision.needs_context = decision.needs_context.or(Some(true));
         if handed.file.is_some() {
             decision.file = handed.file.clone();
         }
         let model = handed.model.clone();
-        let started =
-            self.start_reply(&library, calls, &request, &decision, model, handed.route.as_ref());
+        let started = self.start_reply(
+            &library,
+            calls,
+            &request,
+            &decision,
+            model,
+            handed.route.as_ref(),
+        );
         if let Err(err) = started {
-            explain(&handed.project, handed.conversation_id, handed.reply.id, &err);
+            explain(
+                &handed.project,
+                handed.conversation_id,
+                handed.reply.id,
+                &err,
+            );
         }
     }
 
@@ -246,14 +264,20 @@ impl Routing {
     ) -> Decision {
         let (project, conversation_id, message) =
             (request.project, request.conversation_id, request.message);
-        let messages = project.lock().conversation_messages(conversation_id).unwrap_or_default();
+        let messages = project
+            .lock()
+            .conversation_messages(conversation_id)
+            .unwrap_or_default();
         // A thread's document is already its reply's context, so Jev picks no file,
         // component or tools there.
         let in_thread = comments::is_thread(&project.lock(), conversation_id).unwrap_or(false);
         let (files, components) = match in_thread {
             true => (Vec::new(), Vec::new()),
             false => {
-                let shown = project.lock().shown_components(conversation_id).unwrap_or_default();
+                let shown = project
+                    .lock()
+                    .shown_components(conversation_id)
+                    .unwrap_or_default();
                 let files = match request.files.is_empty() {
                     true => file_options(project, &messages, message.id, library, &shown),
                     false => Vec::new(),
@@ -271,10 +295,21 @@ impl Routing {
         let state = state(request, recent(seen_before(&messages, request), library));
         let on = calls.active_flag_ids();
         let mini_mes = RouteMiniMe::all(library, &on);
-        let Routed { answers: routed, asked } =
-            calls.route(state, mini_mes, files.clone(), components.clone(), ask, settings.timeout);
+        let Routed {
+            answers: routed,
+            asked,
+        } = calls.route(
+            state,
+            mini_mes,
+            files.clone(),
+            components.clone(),
+            ask,
+            settings.timeout,
+        );
         let record = jev_record(&routed, asked);
-        let stored = project.lock().put_debug_record(conversation_id, message.id, "jev", &record);
+        let stored = project
+            .lock()
+            .put_debug_record(conversation_id, message.id, "jev", &record);
         if let Err(err) = stored {
             eprintln!("could not store Jev's record: {err}");
         }
@@ -289,8 +324,18 @@ impl Routing {
             }
         };
         let reacts = draw() < settings.reaction_chance;
-        let offered = Offered { files: &files, components: &components };
-        decide(answers.as_ref(), request.answerer, offered, settings.threshold, reacts, library)
+        let offered = Offered {
+            files: &files,
+            components: &components,
+        };
+        decide(
+            answers.as_ref(),
+            request.answerer,
+            offered,
+            settings.threshold,
+            reacts,
+            library,
+        )
     }
 
     /// Returns the reply's author.
@@ -353,10 +398,10 @@ fn questions(asks: Asks) -> Vec<String> {
 }
 
 fn react(project: &Project, message_id: Uuid, reaction: Option<String>, author: Author) {
-    if let Some(emoji) = reaction {
-        if let Err(err) = conversations::add_reaction(project, message_id, &emoji, author) {
-            eprintln!("could not add the reaction: {err}");
-        }
+    if let Some(emoji) = reaction
+        && let Err(err) = conversations::add_reaction(project, message_id, &emoji, author)
+    {
+        eprintln!("could not add the reaction: {err}");
     }
 }
 
@@ -364,8 +409,13 @@ fn react(project: &Project, message_id: Uuid, reaction: Option<String>, author: 
 pub fn explain(project: &Project, conversation_id: Uuid, message_id: Uuid, err: &AppError) {
     eprintln!("could not start a reply: {err}");
     let content = format!("Couldn't start a reply: {}", err.message);
-    let noted =
-        conversations::system_reply(project, conversation_id, message_id, ROUTING_AUTHOR, &content);
+    let noted = conversations::system_reply(
+        project,
+        conversation_id,
+        message_id,
+        ROUTING_AUTHOR,
+        &content,
+    );
     if let Err(err) = noted {
         eprintln!("could not say why there is no reply: {err}");
     }
@@ -403,15 +453,24 @@ fn state(request: &Request, recent: Value) -> Value {
 
 /// The messages before a user's message, or up to and including the reply that handed off.
 fn seen_before<'m>(messages: &'m [Message], request: &Request) -> &'m [Message] {
-    let at = messages.iter().position(|m| m.id == request.message.id).unwrap_or(messages.len());
-    let end = if request.handed_off { (at + 1).min(messages.len()) } else { at };
+    let at = messages
+        .iter()
+        .position(|m| m.id == request.message.id)
+        .unwrap_or(messages.len());
+    let end = if request.handed_off {
+        (at + 1).min(messages.len())
+    } else {
+        at
+    };
     &messages[..end]
 }
 
 /// The last `RECENT_TURNS` turns, oldest first, without components (table data).
 fn recent(earlier: &[Message], library: &Library) -> Value {
-    let earlier: Vec<&Message> =
-        earlier.iter().filter(|m| m.author.kind != AuthorKind::System).collect();
+    let earlier: Vec<&Message> = earlier
+        .iter()
+        .filter(|m| m.author.kind != AuthorKind::System)
+        .collect();
     let start = earlier.len().saturating_sub(RECENT_TURNS);
     let turns: Vec<Value> = earlier[start..]
         .iter()
@@ -460,7 +519,10 @@ fn file_options(
             components: shown
                 .iter()
                 .filter(|c| c.source_id == a.asset.id)
-                .map(|c| RouteComponent { kind: c.kind.clone(), title: c.title.clone() })
+                .map(|c| RouteComponent {
+                    kind: c.kind.clone(),
+                    title: c.title.clone(),
+                })
                 .collect(),
             name: a.asset.name,
         })
@@ -546,7 +608,12 @@ fn decide(
         });
     let component = answer("component")
         .filter(|c| c.confidence >= threshold)
-        .and_then(|c| offered.components.iter().find(|o| o.id.to_string() == c.choice))
+        .and_then(|c| {
+            offered
+                .components
+                .iter()
+                .find(|o| o.id.to_string() == c.choice)
+        })
         .map(|o| RunComponent { component_id: o.id });
     let tools = answer("tools").map(likely_tools).unwrap_or_default();
     let hand_off = answer("next_mini_me")
@@ -565,7 +632,12 @@ fn decide(
 
 /// The most probable Mini-Me other than `answerer`, when all of them together reach `threshold`,
 /// since Jev often splits a hand-off between Mini-Mes that could all do it.
-fn handed_to(answer: &ChoiceAnswer, answerer: Uuid, threshold: f64, library: &Library) -> Option<Uuid> {
+fn handed_to(
+    answer: &ChoiceAnswer,
+    answerer: Uuid,
+    threshold: f64,
+    library: &Library,
+) -> Option<Uuid> {
     let others: Vec<(Uuid, f64)> = answer
         .probabilities
         .iter()
@@ -575,7 +647,10 @@ fn handed_to(answer: &ChoiceAnswer, answerer: Uuid, threshold: f64, library: &Li
     if others.iter().map(|(_, p)| p).sum::<f64>() < threshold {
         return None;
     }
-    others.into_iter().max_by(|a, b| a.1.total_cmp(&b.1)).map(|(id, _)| id)
+    others
+        .into_iter()
+        .max_by(|a, b| a.1.total_cmp(&b.1))
+        .map(|(id, _)| id)
 }
 
 /// The most probable tools, most probable first, whatever their confidence.
@@ -587,7 +662,11 @@ fn likely_tools(answer: &ChoiceAnswer) -> Vec<String> {
         .map(|(tool, p)| (tool, *p))
         .collect();
     tools.sort_by(|a, b| b.1.total_cmp(&a.1));
-    tools.into_iter().take(LIKELY_TOOLS).map(|(tool, _)| tool.clone()).collect()
+    tools
+        .into_iter()
+        .take(LIKELY_TOOLS)
+        .map(|(tool, _)| tool.clone())
+        .collect()
 }
 
 /// A mention between two spaces takes one along, leaving no double space; offsets are UTF-16 units.
@@ -627,10 +706,10 @@ mod tests {
     use crate::library::{FALLBACK_MINI_ME as ASSISTANT, SCRIBE};
     use crate::projects::store::test_support::stored_events;
     use crate::protocol::{EventKind, MessageStatus, TextComponent, new_id};
+    use crate::sidecar::SidecarLog;
     use crate::sidecar::link::AdapterInfo;
     use crate::sidecar::runs::FrameSink;
     use crate::sidecar::runs::test_support::{Recorder, code_runner};
-    use crate::sidecar::SidecarLog;
 
     /// A message whose `@Name` mentions are found in `content` in order of `mentions`.
     fn message(content: &str, mentions: &[(&str, Uuid)]) -> Message {
@@ -701,15 +780,24 @@ mod tests {
             file: "field-trial.csv".into(),
         };
         let (files, components) = ([cleaned], [chart]);
-        let offered = Offered { files: &files, components: &components };
+        let offered = Offered {
+            files: &files,
+            components: &components,
+        };
         let decided = |given: Vec<(&'static str, ChoiceAnswer)>| {
             decide(Some(&answers(given)), None, offered, 0.5, true, &library)
         };
         let unknown = new_id().to_string();
         let pick = |question: &'static str, choice: &str| (question, answer(choice, 0.99, &[]));
 
-        assert_eq!(decided(vec![pick("mini_me", &unknown)]).answerer, FALLBACK_MINI_ME);
-        assert_eq!(decided(vec![pick("mini_me", "Scribe")]).answerer, FALLBACK_MINI_ME);
+        assert_eq!(
+            decided(vec![pick("mini_me", &unknown)]).answerer,
+            FALLBACK_MINI_ME
+        );
+        assert_eq!(
+            decided(vec![pick("mini_me", "Scribe")]).answerer,
+            FALLBACK_MINI_ME
+        );
         assert_eq!(decided(vec![pick("file", &unknown)]).file, None);
         assert_eq!(decided(vec![pick("component", &unknown)]).component, None);
         let scribe = SCRIBE.to_string();

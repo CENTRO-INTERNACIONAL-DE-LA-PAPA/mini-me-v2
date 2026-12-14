@@ -1,9 +1,5 @@
 import { describe, expect, it } from "vitest";
-import {
-  changelogVersion,
-  checkRelease,
-  TAURI_VERSION_SOURCE,
-} from "./release-lib.mjs";
+import { changelogVersion, checkRelease, TAURI_VERSION_SOURCE } from "./release-lib.mjs";
 
 const agreeing = () => ({
   packageJson: { version: "0.6.0" },

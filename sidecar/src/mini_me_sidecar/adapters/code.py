@@ -31,8 +31,7 @@ CODE_RULE = (
     "show_table by that file's asset_id, rather than printing it in full. To change an earlier "
     "figure or result, read the code run that made it with read_component and reuse its code. "
     "To show a figure, draw it with matplotlib, save it as a PNG file named for what it shows "
-    "(such as yield_by_site.png) and show it with show_image by that file's asset_id. "
-    + PLOT_RULE
+    "(such as yield_by_site.png) and show it with show_image by that file's asset_id. " + PLOT_RULE
 )
 
 
@@ -89,9 +88,7 @@ class PythonRuns:
         self, ctx: CallContext, code: str, inputs: list[str] | None = None
     ) -> dict[str, Any]:
         if self.made >= MAX_RUNS:
-            return {
-                "error": f"You have used all {MAX_RUNS} runs. Answer from what they returned."
-            }
+            return {"error": f"You have used all {MAX_RUNS} runs. Answer from what they returned."}
         try:
             result = await ctx.run_code(code, inputs or [])
         except CoreRequestError as error:

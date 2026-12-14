@@ -58,11 +58,16 @@ pub fn key_accounts() -> Vec<AccountName> {
 }
 
 fn named(accounts: &[(&'static str, &'static str)]) -> Vec<AccountName> {
-    accounts.iter().map(|&(id, name)| AccountName { id, name }).collect()
+    accounts
+        .iter()
+        .map(|&(id, name)| AccountName { id, name })
+        .collect()
 }
 
 fn keychain_service() -> &'static str {
-    KEYCHAIN_SERVICE.get().map_or(DEFAULT_KEYCHAIN_SERVICE, String::as_str)
+    KEYCHAIN_SERVICE
+        .get()
+        .map_or(DEFAULT_KEYCHAIN_SERVICE, String::as_str)
 }
 
 pub fn provider_name(id: &str) -> &str {
@@ -119,7 +124,9 @@ pub struct KeychainSecrets;
 impl KeychainSecrets {
     fn entry(provider: &str) -> AppResult<keyring::Entry> {
         if !is_key_account(provider) {
-            return Err(AppError::invalid_input(format!("Unknown provider {provider:?}.")));
+            return Err(AppError::invalid_input(format!(
+                "Unknown provider {provider:?}."
+            )));
         }
         Self::account(provider)
     }
@@ -133,7 +140,9 @@ impl KeychainSecrets {
         if key.is_empty() {
             return Err(AppError::invalid_input("The API key is empty."));
         }
-        Self::entry(provider)?.set_password(key).map_err(keychain_error)
+        Self::entry(provider)?
+            .set_password(key)
+            .map_err(keychain_error)
     }
 
     /// Does nothing if there is no key.
@@ -151,7 +160,9 @@ impl KeychainSecrets {
     }
 
     pub fn save_telemetry_token(token: &str) -> AppResult<()> {
-        Self::account(TELEMETRY_TOKEN)?.set_password(token).map_err(keychain_error)
+        Self::account(TELEMETRY_TOKEN)?
+            .set_password(token)
+            .map_err(keychain_error)
     }
 
     pub fn remove_telemetry_token() -> AppResult<()> {
@@ -170,7 +181,11 @@ impl KeychainSecrets {
 
 impl SecretSource for KeychainSecrets {
     fn get(&self, provider: &str) -> Option<Secret> {
-        Self::entry(provider).ok()?.get_password().ok().map(Secret::new)
+        Self::entry(provider)
+            .ok()?
+            .get_password()
+            .ok()
+            .map(Secret::new)
     }
 }
 
@@ -183,7 +198,10 @@ fn delete(entry: keyring::Entry) -> AppResult<()> {
 
 /// Keychain errors carry no secret, only what went wrong.
 fn keychain_error(error: keyring::Error) -> AppError {
-    AppError::new("keychain", format!("The system keychain could not be used: {error}"))
+    AppError::new(
+        "keychain",
+        format!("The system keychain could not be used: {error}"),
+    )
 }
 
 #[cfg(test)]
@@ -205,7 +223,10 @@ pub mod test_support {
 
     impl MemorySecrets {
         pub fn dummy() -> Self {
-            Self(HashMap::from([("dummy".to_string(), "sk-dummy-0123456789".to_string())]))
+            Self(HashMap::from([(
+                "dummy".to_string(),
+                "sk-dummy-0123456789".to_string(),
+            )]))
         }
     }
 

@@ -42,7 +42,6 @@ def builtin_plan(name: str) -> Plan:
         mini_me={"id": mini_me["id"], "name": mini_me["name"]},
         workflow=mini_me["workflow"],
         traits=[
-            {k: traits[i].get(k) for k in ("id", "name", "instructions", "adapter")}
-            for i in used
+            {k: traits[i].get(k) for k in ("id", "name", "instructions", "adapter")} for i in used
         ],
     )

@@ -94,10 +94,7 @@ pub enum EventKind {
         output: Option<String>,
     },
     #[serde(rename = "logic.added")]
-    LogicAdded {
-        message_id: Uuid,
-        entry: LogicEntry,
-    },
+    LogicAdded { message_id: Uuid, entry: LogicEntry },
     #[serde(rename = "reaction.added")]
     ReactionAdded {
         message_id: Uuid,
@@ -203,7 +200,12 @@ pub struct Message {
 
 impl Message {
     /// A new message without attachments, references, components or Steps.
-    pub fn new(author: Author, content: String, status: MessageStatus, reply_to: Option<Uuid>) -> Self {
+    pub fn new(
+        author: Author,
+        content: String,
+        status: MessageStatus,
+        reply_to: Option<Uuid>,
+    ) -> Self {
         Self {
             id: new_id(),
             author,

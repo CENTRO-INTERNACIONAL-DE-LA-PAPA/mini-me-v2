@@ -1,11 +1,11 @@
-import { useEffect, useMemo, useState, useSyncExternalStore } from "react";
+import { useEffect, useState, useSyncExternalStore } from "react";
 import { api, errorMessage } from "../../api";
 import { ConversationStore } from "../../protocol/eventStore";
 import type { ProtocolEvent } from "../../protocol/types";
 
 /** A Conversation's messages, kept current as events arrive, and why it could not be opened. */
 export function useConversation(projectId: string, conversationId: string) {
-  const store = useMemo(() => new ConversationStore(), [projectId, conversationId]);
+  const [store] = useState(() => new ConversationStore());
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {

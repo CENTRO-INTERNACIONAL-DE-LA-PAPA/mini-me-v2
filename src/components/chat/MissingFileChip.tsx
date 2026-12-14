@@ -20,7 +20,11 @@ export function MissingFileChip({
   return (
     <>
       <span ref={anchor}>
-        <ReferenceChip title="Choose another file" className="text-muted-foreground" onOpen={choose}>
+        <ReferenceChip
+          title="Choose another file"
+          className="text-muted-foreground"
+          onOpen={choose}
+        >
           {children} (Missing)
         </ReferenceChip>
       </span>

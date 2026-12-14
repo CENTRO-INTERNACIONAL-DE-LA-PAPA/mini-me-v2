@@ -75,12 +75,21 @@ impl Runs {
             when_timed_out: ("jev_timeout", "Typesafe did not answer in time."),
             when_stopped: "Mini-Me's runtime stopped before choosing a Mini-Me.",
         };
-        match self.request(|inner| &mut inner.routes, route_id, frame, timeout, no_answer) {
+        match self.request(
+            |inner| &mut inner.routes,
+            route_id,
+            frame,
+            timeout,
+            no_answer,
+        ) {
             Ok((answers, asked)) => Routed {
                 answers: answers.map_err(|error| AppError::new(&error.code, error.message)),
                 asked,
             },
-            Err(err) => Routed { answers: Err(err), asked: Value::Null },
+            Err(err) => Routed {
+                answers: Err(err),
+                asked: Value::Null,
+            },
         }
     }
 
@@ -93,14 +102,30 @@ impl Runs {
         timeout: Duration,
     ) -> AppResult<String> {
         let summary_id = new_id();
-        self.lock().key_providers.insert(summary_id, model.provider.clone());
-        let frame = CoreFrame::SummaryStart { summary_id, model, material, kind };
+        self.lock()
+            .key_providers
+            .insert(summary_id, model.provider.clone());
+        let frame = CoreFrame::SummaryStart {
+            summary_id,
+            model,
+            material,
+            kind,
+        };
         let no_answer = NoAnswer {
             when_not_ready: "Mini-Me's runtime is not ready.",
-            when_timed_out: ("summary_timeout", "The AI model did not answer in time. Try again."),
+            when_timed_out: (
+                "summary_timeout",
+                "The AI model did not answer in time. Try again.",
+            ),
             when_stopped: "Mini-Me's runtime stopped before the AI model answered.",
         };
-        let summary = self.request(|inner| &mut inner.summaries, summary_id, frame, timeout, no_answer);
+        let summary = self.request(
+            |inner| &mut inner.summaries,
+            summary_id,
+            frame,
+            timeout,
+            no_answer,
+        );
         self.lock().key_providers.remove(&summary_id);
         summary
     }
@@ -131,7 +156,12 @@ impl Runs {
         };
         let mut text = String::new();
         let mut ending = None;
-        if sink.send(&CoreFrame::DraftStart { draft_id, model, title, material }) {
+        if sink.send(&CoreFrame::DraftStart {
+            draft_id,
+            model,
+            title,
+            material,
+        }) {
             loop {
                 match rx.recv_timeout(idle) {
                     Ok(event) => {
@@ -163,7 +193,10 @@ impl Runs {
                 }
             }
         } else {
-            ending = Some(AppError::new(SIDECAR_STOPPED, "Mini-Me's runtime could not be reached."));
+            ending = Some(AppError::new(
+                SIDECAR_STOPPED,
+                "Mini-Me's runtime could not be reached.",
+            ));
         }
         let mut inner = self.lock();
         inner.drafts.remove(&draft_id);
@@ -193,9 +226,9 @@ impl Runs {
             Some(tx) => {
                 let _ = tx.send(event);
             }
-            None => self
-                .log
-                .line(&format!("ignoring a frame for draft {draft_id}, which is not open")),
+            None => self.log.line(&format!(
+                "ignoring a frame for draft {draft_id}, which is not open"
+            )),
         }
     }
 
@@ -226,9 +259,10 @@ impl Runs {
         match outcome {
             Ok(Ok(answer)) => Ok(answer),
             Ok(Err(error)) => Err(AppError::new(&error.code, error.message)),
-            Err(RecvTimeoutError::Timeout) => {
-                Err(AppError::new(no_answer.when_timed_out.0, no_answer.when_timed_out.1))
-            }
+            Err(RecvTimeoutError::Timeout) => Err(AppError::new(
+                no_answer.when_timed_out.0,
+                no_answer.when_timed_out.1,
+            )),
             Err(RecvTimeoutError::Disconnected) => {
                 Err(AppError::new(SIDECAR_STOPPED, no_answer.when_stopped))
             }
@@ -247,22 +281,27 @@ impl Runs {
             Some(tx) => {
                 let _ = tx.send(outcome);
             }
-            None => self.log.line(&format!("ignoring the end of {what} {id}, which is not open")),
+            None => self.log.line(&format!(
+                "ignoring the end of {what} {id}, which is not open"
+            )),
         }
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::*;
     use super::super::test_support::{quick, start_draft, start_route, start_summary, wait_for};
     use super::super::*;
+    use super::*;
 
     #[test]
     fn routing_and_summary_requests_time_out_or_end_with_the_sidecar() {
         let f = quick();
         let (_, handle) = start_route(&f, Duration::from_millis(50));
-        assert_eq!(handle.join().unwrap().answers.unwrap_err().code, "jev_timeout");
+        assert_eq!(
+            handle.join().unwrap().answers.unwrap_err().code,
+            "jev_timeout"
+        );
         let (_, handle) = start_summary(&f, Duration::from_millis(50));
         assert_eq!(handle.join().unwrap().unwrap_err().code, "summary_timeout");
 
@@ -270,7 +309,10 @@ mod tests {
         let (_, route) = start_route(&g, CANCEL_TIMEOUT);
         let (_, summary) = start_summary(&g, CANCEL_TIMEOUT);
         g.runs.disconnect();
-        assert_eq!(route.join().unwrap().answers.unwrap_err().code, SIDECAR_STOPPED);
+        assert_eq!(
+            route.join().unwrap().answers.unwrap_err().code,
+            SIDECAR_STOPPED
+        );
         assert_eq!(summary.join().unwrap().unwrap_err().code, SIDECAR_STOPPED);
     }
 
@@ -278,11 +320,20 @@ mod tests {
     fn a_failed_or_silent_draft_keeps_its_text_and_says_why() {
         let f = quick();
         let (draft_id, handle) = start_draft(&f, CANCEL_TIMEOUT);
-        f.runs.handle(SidecarFrame::DraftDelta { draft_id, text: "Partial".into() });
-        let error = ErrorInfo { code: "provider_refused".into(), message: "Refused.".into() };
+        f.runs.handle(SidecarFrame::DraftDelta {
+            draft_id,
+            text: "Partial".into(),
+        });
+        let error = ErrorInfo {
+            code: "provider_refused".into(),
+            message: "Refused.".into(),
+        };
         f.runs.handle(SidecarFrame::DraftError { draft_id, error });
         let ((text, ending), _) = handle.join().unwrap();
-        assert_eq!((text.as_str(), ending.unwrap().code.as_str()), ("Partial", "provider_refused"));
+        assert_eq!(
+            (text.as_str(), ending.unwrap().code.as_str()),
+            ("Partial", "provider_refused")
+        );
 
         let g = quick();
         let (_, handle) = start_draft(&g, Duration::from_millis(50));
@@ -291,8 +342,14 @@ mod tests {
 
         let h = quick();
         let (draft_id, handle) = start_draft(&h, CANCEL_TIMEOUT);
-        h.runs.handle(SidecarFrame::DraftDelta { draft_id, text: "# Summary\n".into() });
-        h.runs.handle(SidecarFrame::DraftDelta { draft_id, text: "Yield fell.".into() });
+        h.runs.handle(SidecarFrame::DraftDelta {
+            draft_id,
+            text: "# Summary\n".into(),
+        });
+        h.runs.handle(SidecarFrame::DraftDelta {
+            draft_id,
+            text: "Yield fell.".into(),
+        });
         h.runs.cancel_draft(draft_id);
         wait_for(&h, |frame| match frame {
             CoreFrame::DraftCancel { draft_id: id } if id == draft_id => Some(()),

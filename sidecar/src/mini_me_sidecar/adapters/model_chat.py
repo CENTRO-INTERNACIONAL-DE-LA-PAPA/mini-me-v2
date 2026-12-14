@@ -284,7 +284,9 @@ async def _record_tool_logic(
     elif name == "read_component":
         kind = str(result.get("kind") or "component").replace("-", " ").replace("_", " ")
         author = await _component_author(ctx, str(args.get("component_id") or ""))
-        ctx.logic("action", f"Read {kind} component from {author}" if author else f"Read {kind} component")
+        ctx.logic(
+            "action", f"Read {kind} component from {author}" if author else f"Read {kind} component"
+        )
     elif name == "save_file":
         saved_name = str(result.get("name") or args.get("name") or "")
         if saved_name:
@@ -295,27 +297,9 @@ async def _record_tool_logic(
         image_name = await _asset_name(ctx, str(args.get("asset_id") or ""))
         ctx.logic("action", f"Showed image {image_name}" if image_name else "Showed an image")
     elif name == "write_document":
-        title = str(args.get("title") or "").strip()
-        doc_name = str(result.get("name") or "")
-        if title and doc_name:
-            ctx.logic("action", f'Created document "{title}" ({doc_name})')
-        elif title:
-            ctx.logic("action", f'Created document "{title}"')
-        elif doc_name:
-            ctx.logic("action", f"Created document {doc_name}")
+        _record_write_document(ctx, args, result)
     elif name == "suggest":
-        doc_id = str(args.get("document_id") or "")
-        doc_name = (
-            str(ctx.document.get("name") or "")
-            if ctx.document and str(ctx.document.get("asset_id") or "") == doc_id
-            else ""
-        )
-        if not doc_name:
-            doc_name = await _asset_name(ctx, doc_id)
-        ctx.logic(
-            "action",
-            f"Suggested an edit to {doc_name}" if doc_name else "Suggested an edit to a document",
-        )
+        await _record_suggest(ctx, args)
     elif name == "hand_off":
         target = str(result.get("handed_to") or args.get("mini_me") or "")
         if target:
@@ -325,6 +309,32 @@ async def _record_tool_logic(
             ctx.logic("action", f"Handed off follow-up to {target}{detail}")
     elif name == "run_python":
         await _record_run_python(ctx, args, result)
+
+
+def _record_write_document(ctx: CallContext, args: dict[str, Any], result: dict[str, Any]) -> None:
+    title = str(args.get("title") or "").strip()
+    doc_name = str(result.get("name") or "")
+    if title and doc_name:
+        ctx.logic("action", f'Created document "{title}" ({doc_name})')
+    elif title:
+        ctx.logic("action", f'Created document "{title}"')
+    elif doc_name:
+        ctx.logic("action", f"Created document {doc_name}")
+
+
+async def _record_suggest(ctx: CallContext, args: dict[str, Any]) -> None:
+    doc_id = str(args.get("document_id") or "")
+    doc_name = (
+        str(ctx.document.get("name") or "")
+        if ctx.document and str(ctx.document.get("asset_id") or "") == doc_id
+        else ""
+    )
+    if not doc_name:
+        doc_name = await _asset_name(ctx, doc_id)
+    ctx.logic(
+        "action",
+        f"Suggested an edit to {doc_name}" if doc_name else "Suggested an edit to a document",
+    )
 
 
 def _record_read_file(

@@ -72,12 +72,7 @@ export function SettingsView({
   }, [refresh]);
 
   return (
-    <SectionPage
-      title="Settings"
-      sections={pages}
-      active={shown}
-      onSelect={setPage}
-    >
+    <SectionPage title="Settings" sections={pages} active={shown} onSelect={setPage}>
       <div className="min-w-0">
         {error && <ErrorText className="mb-4">{error}</ErrorText>}
         {shown === "general" && <GeneralPage />}

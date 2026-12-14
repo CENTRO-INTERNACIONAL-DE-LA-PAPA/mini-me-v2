@@ -41,10 +41,10 @@ pub fn run() {
             Ok(())
         })
         .on_window_event(|window, event| {
-            if let WindowEvent::DragDrop(DragDropEvent::Drop { paths, .. }) = event {
-                if let Some(state) = window.try_state::<ipc::AppState>() {
-                    state.record_drop(paths.clone());
-                }
+            if let WindowEvent::DragDrop(DragDropEvent::Drop { paths, .. }) = event
+                && let Some(state) = window.try_state::<ipc::AppState>()
+            {
+                state.record_drop(paths.clone());
             }
         })
         .invoke_handler(tauri::generate_handler![
@@ -153,12 +153,12 @@ pub fn run() {
         .build(tauri::generate_context!())
         .expect("error while building tauri application")
         .run(|app, event| {
-            if let RunEvent::Exit = event {
-                if let Some(state) = app.try_state::<ipc::AppState>() {
-                    state.sidecar.shutdown();
-                    // After the sidecar stops, so the installer can replace its files.
-                    state.updates.install_pending();
-                }
+            if let RunEvent::Exit = event
+                && let Some(state) = app.try_state::<ipc::AppState>()
+            {
+                state.sidecar.shutdown();
+                // After the sidecar stops, so the installer can replace its files.
+                state.updates.install_pending();
             }
         });
 }

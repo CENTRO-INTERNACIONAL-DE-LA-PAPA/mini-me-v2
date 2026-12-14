@@ -12,6 +12,7 @@ use uuid::Uuid;
 
 use crate::accounts::secrets::{SecretSource, is_provider};
 use crate::accounts::settings::CodeApproval;
+use crate::code_runs::CodeRunner;
 use crate::conversations::{self, ConversationStatus, NewLogicEntry, PausedRun, usage};
 use crate::documents::comments;
 use crate::error::{AppError, AppResult};
@@ -19,12 +20,11 @@ use crate::library::user_library::LibraryStore;
 use crate::library::{Library, StepKind, TraitDef, Workflow};
 use crate::projects::store::Project;
 use crate::protocol::{Author, ErrorInfo, Message, new_id};
-use crate::sidecar::link::{
-    AdapterInfo, CallModel, CoreFrame, RouteMiniMe, RunComponent, RunContext, RunFile,
-    RunHandOff, RunMiniMe, RunPlan, RunResume, RunTrait, SidecarFrame,
-};
-use crate::code_runs::CodeRunner;
 use crate::sidecar::SidecarLog;
+use crate::sidecar::link::{
+    AdapterInfo, CallModel, CoreFrame, RouteMiniMe, RunComponent, RunContext, RunFile, RunHandOff,
+    RunMiniMe, RunPlan, RunResume, RunTrait, SidecarFrame,
+};
 use crate::sync::locked;
 
 pub mod asks;
@@ -105,9 +105,16 @@ impl RunSpec {
             .ok_or_else(|| AppError::not_found("Mini-Me not found"))?;
         Ok(Self {
             author,
-            mini_me: RunMiniMe { id: mini_me.id, name: mini_me.name.clone() },
+            mini_me: RunMiniMe {
+                id: mini_me.id,
+                name: mini_me.name.clone(),
+            },
             workflow: mini_me.workflow.clone(),
-            traits: library.workflow_traits(&mini_me.workflow).into_iter().cloned().collect(),
+            traits: library
+                .workflow_traits(&mini_me.workflow)
+                .into_iter()
+                .cloned()
+                .collect(),
             input,
             needs_context,
             file: None,
@@ -160,7 +167,9 @@ pub fn running_status(
     running
         .iter()
         .find(|r| r.project_id == project_id && r.conversation_id == conversation_id)
-        .map(|r| ConversationStatus::Running { mini_me: r.mini_me.clone() })
+        .map(|r| ConversationStatus::Running {
+            mini_me: r.mini_me.clone(),
+        })
 }
 
 /// Receives the whole list of running replies; returns `false` when it is gone.
@@ -205,7 +214,9 @@ impl Inner {
     /// The run holding the open call `call_id`.
     fn run_of_call(&self, call_id: Uuid) -> Option<(&Run, &str, &CallKind)> {
         self.runs.values().find_map(|run| {
-            run.calls.get(&call_id).map(|(step_id, kind)| (run, step_id.as_str(), kind))
+            run.calls
+                .get(&call_id)
+                .map(|(step_id, kind)| (run, step_id.as_str(), kind))
         })
     }
 }
@@ -350,7 +361,16 @@ impl Runs {
         let sink = self.sink()?;
         let reply =
             conversations::start_reply(&project, conversation_id, message.id, spec.author.clone())?;
-        self.launch(sink, project, conversation_id, message, reply, spec, model, None);
+        self.launch(
+            sink,
+            project,
+            conversation_id,
+            message,
+            reply,
+            spec,
+            model,
+            None,
+        );
         Ok(reply)
     }
 
@@ -387,7 +407,11 @@ impl Runs {
                 return;
             }
         };
-        let message = project.lock().load_message_with(saved.answers, false).ok().flatten();
+        let message = project
+            .lock()
+            .load_message_with(saved.answers, false)
+            .ok()
+            .flatten();
         let Some((_, message)) = message else {
             let _ = conversations::fail_reply(
                 &project,
@@ -397,10 +421,23 @@ impl Runs {
             );
             return;
         };
-        let resume =
-            RunResume { state: paused.state, step_id: paused.step_id, approved: true, text };
+        let resume = RunResume {
+            state: paused.state,
+            step_id: paused.step_id,
+            approved: true,
+            text,
+        };
         let reply = paused.message_id;
-        self.launch(sink, project, conversation_id, &message, reply, saved.spec, model, Some(resume));
+        self.launch(
+            sink,
+            project,
+            conversation_id,
+            &message,
+            reply,
+            saved.spec,
+            model,
+            Some(resume),
+        );
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -452,7 +489,9 @@ impl Runs {
                 tools: spec.tools.clone(),
                 hand_off: spec.hand_off.clone(),
                 mini_mes: RouteMiniMe::all(&self.library.current(), &self.active_flag_ids()),
-                document: comments::run_document(&project, conversation_id).ok().flatten(),
+                document: comments::run_document(&project, conversation_id)
+                    .ok()
+                    .flatten(),
             },
         };
         self.lock().runs.insert(
@@ -471,7 +510,12 @@ impl Runs {
             },
         );
         self.notify();
-        if !sink.send(&CoreFrame::RunStart { run_id, plan, model, resume }) {
+        if !sink.send(&CoreFrame::RunStart {
+            run_id,
+            plan,
+            model,
+            resume,
+        }) {
             self.lock().runs.remove(&run_id);
             self.notify();
             let _ = conversations::fail_reply(
@@ -544,14 +588,16 @@ impl Runs {
             .filter(|(_, project, conversation_id, ..)| {
                 !comments::is_thread(&project.lock(), *conversation_id).unwrap_or(false)
             })
-            .map(|(_, project, conversation_id, message_id, mini_me)| RunningReply {
-                project_id: project.id,
-                conversation_id,
-                conversation_title: conversations::title(&project, conversation_id)
-                    .unwrap_or_default(),
-                message_id,
-                mini_me,
-            })
+            .map(
+                |(_, project, conversation_id, message_id, mini_me)| RunningReply {
+                    project_id: project.id,
+                    conversation_id,
+                    conversation_title: conversations::title(&project, conversation_id)
+                        .unwrap_or_default(),
+                    message_id,
+                    mini_me,
+                },
+            )
             .collect()
     }
 
@@ -566,11 +612,13 @@ impl Runs {
 
     /// The Project, Conversation and reply of open run `run_id`.
     fn active(&self, run_id: Uuid) -> Option<(Arc<Project>, Uuid, Uuid)> {
-        let found = self
-            .lock()
-            .runs
-            .get(&run_id)
-            .map(|run| (Arc::clone(&run.project), run.conversation_id, run.message_id));
+        let found = self.lock().runs.get(&run_id).map(|run| {
+            (
+                Arc::clone(&run.project),
+                run.conversation_id,
+                run.message_id,
+            )
+        });
         if found.is_none() {
             self.ignore_closed(run_id);
         }
@@ -578,7 +626,9 @@ impl Runs {
     }
 
     fn ignore_closed(&self, run_id: Uuid) {
-        self.log.line(&format!("ignoring a frame for run {run_id}, which is not open"));
+        self.log.line(&format!(
+            "ignoring a frame for run {run_id}, which is not open"
+        ));
     }
 
     fn finish(&self, run_id: Uuid) -> Option<Run> {
@@ -593,7 +643,9 @@ impl Runs {
     fn take(&self, run_id: Uuid) -> Option<Run> {
         let run = self.lock().runs.remove(&run_id);
         if run.is_none() {
-            self.log.line(&format!("ignoring the end of run {run_id}, which is not open"));
+            self.log.line(&format!(
+                "ignoring the end of run {run_id}, which is not open"
+            ));
         }
         run
     }
@@ -603,25 +655,37 @@ impl Runs {
             let mut inner = self.lock();
             let Some(run) = inner.runs.get_mut(&run_id) else {
                 drop(inner);
-                self.log.line(&format!("ignoring a frame for run {run_id}, which is not open"));
+                self.log.line(&format!(
+                    "ignoring a frame for run {run_id}, which is not open"
+                ));
                 return;
             };
             let Some(step) = run.spec.workflow.step(&step_id).cloned() else {
                 drop(inner);
-                self.log.line(&format!("ignoring the unknown Step {step_id:?} of run {run_id}"));
+                self.log.line(&format!(
+                    "ignoring the unknown Step {step_id:?} of run {run_id}"
+                ));
                 return;
             };
             if let Some(call_id) = call_id {
                 let kind = match run.spec.trait_of(&step_id) {
-                    Some(t) => CallKind::Trait { adapter: t.adapter.clone() },
+                    Some(t) => CallKind::Trait {
+                        adapter: t.adapter.clone(),
+                    },
                     None => CallKind::Decision,
                 };
                 run.calls.insert(call_id, (step_id.clone(), kind));
             }
-            (Arc::clone(&run.project), run.message_id, step.type_name(), name)
+            (
+                Arc::clone(&run.project),
+                run.message_id,
+                step.type_name(),
+                name,
+            )
         };
         let (project, message_id, step_type, name) = started;
-        let _ = conversations::append_step_started(&project, message_id, &step_id, step_type, &name);
+        let _ =
+            conversations::append_step_started(&project, message_id, &step_id, step_type, &name);
     }
 
     fn model_call_started(
@@ -644,8 +708,10 @@ impl Runs {
                 .get(&call_id)
                 .map(|(step_id, _)| step_id.clone())
                 .filter(|step_id| !step_id.is_empty());
-            let trait_id =
-                step_id.as_deref().and_then(|step_id| run.spec.trait_of(step_id)).map(|t| t.id);
+            let trait_id = step_id
+                .as_deref()
+                .and_then(|step_id| run.spec.trait_of(step_id))
+                .map(|t| t.id);
             (
                 Arc::clone(&run.project),
                 usage::Started {
@@ -674,9 +740,12 @@ impl Runs {
         };
         match completed {
             Some((project, message_id)) => {
-                let _ = conversations::append_step_completed(&project, message_id, &step_id, output);
+                let _ =
+                    conversations::append_step_completed(&project, message_id, &step_id, output);
             }
-            None => self.log.line(&format!("ignoring a frame for run {run_id}, which is not open")),
+            None => self.log.line(&format!(
+                "ignoring a frame for run {run_id}, which is not open"
+            )),
         }
     }
 
@@ -691,8 +760,9 @@ impl Runs {
             })
         };
         let Some((project, message_id, step_id)) = target else {
-            self.log
-                .line(&format!("ignoring a frame for run {run_id}, which is not open"));
+            self.log.line(&format!(
+                "ignoring a frame for run {run_id}, which is not open"
+            ));
             return;
         };
         let _ = conversations::append_logic(&project, message_id, step_id.as_deref(), entry);
@@ -708,7 +778,11 @@ impl Runs {
     }
 
     fn save_pause(&self, run: Run, step_id: String, paused: Paused) {
-        let Paused { output, state, prompt: written_prompt } = paused;
+        let Paused {
+            output,
+            state,
+            prompt: written_prompt,
+        } = paused;
         if state.len() > MAX_STATE_BYTES {
             let _ = conversations::fail_reply(
                 &run.project,
@@ -719,9 +793,10 @@ impl Runs {
             return;
         }
         let (prompt, written) = match run.spec.workflow.step(&step_id).map(|s| &s.kind) {
-            Some(StepKind::Approval { prompt, answer, .. }) => {
-                (written_prompt.unwrap_or_else(|| prompt.clone()), answer.is_some())
-            }
+            Some(StepKind::Approval { prompt, answer, .. }) => (
+                written_prompt.unwrap_or_else(|| prompt.clone()),
+                answer.is_some(),
+            ),
             _ => {
                 let _ = conversations::fail_reply(
                     &run.project,
@@ -732,7 +807,10 @@ impl Runs {
                 return;
             }
         };
-        let saved = SavedRun { spec: run.spec, answers: run.answers };
+        let saved = SavedRun {
+            spec: run.spec,
+            answers: run.answers,
+        };
         let paused = PausedRun {
             message_id: run.message_id,
             step_id,
@@ -783,10 +861,21 @@ impl Runs {
                 };
                 self.run_logic(run_id, call_id, entry);
             }
-            SidecarFrame::StepStarted { run_id, step_id, call_id, name } => {
+            SidecarFrame::StepStarted {
+                run_id,
+                step_id,
+                call_id,
+                name,
+            } => {
                 self.step_started(run_id, step_id, call_id, name);
             }
-            SidecarFrame::ModelCallStarted { run_id, id, call_id, provider, model } => {
+            SidecarFrame::ModelCallStarted {
+                run_id,
+                id,
+                call_id,
+                provider,
+                model,
+            } => {
                 self.model_call_started(run_id, id, call_id, provider, model);
             }
             SidecarFrame::ModelCallFinished {
@@ -817,14 +906,33 @@ impl Runs {
             }
             SidecarFrame::RunSummary { run_id, call_id } => {
                 if let Some(run) = self.lock().runs.get_mut(&run_id) {
-                    run.calls.insert(call_id, (String::new(), CallKind::Decision));
+                    run.calls
+                        .insert(call_id, (String::new(), CallKind::Decision));
                 }
             }
-            SidecarFrame::StepCompleted { run_id, step_id, output } => {
+            SidecarFrame::StepCompleted {
+                run_id,
+                step_id,
+                output,
+            } => {
                 self.step_completed(run_id, step_id, output);
             }
-            SidecarFrame::RunPaused { run_id, step_id, output, state, prompt } => {
-                self.paused(run_id, step_id, Paused { output, state, prompt });
+            SidecarFrame::RunPaused {
+                run_id,
+                step_id,
+                output,
+                state,
+                prompt,
+            } => {
+                self.paused(
+                    run_id,
+                    step_id,
+                    Paused {
+                        output,
+                        state,
+                        prompt,
+                    },
+                );
             }
             SidecarFrame::RunDone { run_id } => {
                 if let Some(run) = self.finish(run_id) {
@@ -850,19 +958,37 @@ impl Runs {
                     let _ = conversations::cancel_reply(&run.project, run.message_id);
                 }
             }
-            SidecarFrame::RouteDone { route_id, answers, asked } => {
+            SidecarFrame::RouteDone {
+                route_id,
+                answers,
+                asked,
+            } => {
                 let routed = Ok((Ok(answers), asked));
                 self.answered(|inner| &mut inner.routes, "route", route_id, routed);
             }
-            SidecarFrame::RouteError { route_id, error, asked } => {
+            SidecarFrame::RouteError {
+                route_id,
+                error,
+                asked,
+            } => {
                 let routed = Ok((Err(error), asked));
                 self.answered(|inner| &mut inner.routes, "route", route_id, routed);
             }
             SidecarFrame::SummaryDone { summary_id, text } => {
-                self.answered(|inner| &mut inner.summaries, "summary", summary_id, Ok(text));
+                self.answered(
+                    |inner| &mut inner.summaries,
+                    "summary",
+                    summary_id,
+                    Ok(text),
+                );
             }
             SidecarFrame::SummaryError { summary_id, error } => {
-                self.answered(|inner| &mut inner.summaries, "summary", summary_id, Err(error));
+                self.answered(
+                    |inner| &mut inner.summaries,
+                    "summary",
+                    summary_id,
+                    Err(error),
+                );
             }
             SidecarFrame::DraftDelta { draft_id, text } => {
                 self.draft_event(draft_id, DraftEvent::Delta { text });
@@ -889,29 +1015,33 @@ impl Runs {
             _ => {}
         }
     }
-
 }
 
 #[cfg(test)]
 pub mod test_support {
-    use base64::Engine;
-    use base64::engine::general_purpose::STANDARD as BASE64;
-    use serde_json::json;
     use super::asks::Routed;
-    use crate::sidecar::link::SummaryKind;
     use super::*;
     use crate::accounts::secrets::test_support::NoSecrets;
+    use crate::code_runs::on_device::OnDevice;
     use crate::conversations::{SendMessageInput, create, send_message};
     use crate::library::Step;
     use crate::projects::store::test_support::stored_events;
     use crate::projects::test_support::temp_project;
     use crate::protocol::{AuthorKind, EventKind, MessageStatus};
-    use crate::code_runs::on_device::OnDevice;
     use crate::sidecar::Launch;
+    use crate::sidecar::link::SummaryKind;
+    use base64::Engine;
+    use base64::engine::general_purpose::STANDARD as BASE64;
+    use serde_json::json;
 
     pub fn code_runner(dir: &std::path::Path) -> Box<dyn CodeRunner> {
         let (home, data) = (dir.to_path_buf(), dir.to_path_buf());
-        Box::new(OnDevice::new(&Launch::dev(), dir.join("run_code.py"), home, data))
+        Box::new(OnDevice::new(
+            &Launch::dev(),
+            dir.join("run_code.py"),
+            home,
+            data,
+        ))
     }
 
     /// The ID of the one Step of a `spec` run.
@@ -932,11 +1062,19 @@ pub mod test_support {
         let step = Step {
             id: STEP.to_string(),
             label: None,
-            kind: StepKind::Trait { trait_id: trait_def.id },
+            kind: StepKind::Trait {
+                trait_id: trait_def.id,
+            },
         };
         RunSpec {
-            author: Author { kind: AuthorKind::MiniMe, id: adapter.to_string() },
-            mini_me: RunMiniMe { id: Uuid::nil(), name: adapter.to_string() },
+            author: Author {
+                kind: AuthorKind::MiniMe,
+                id: adapter.to_string(),
+            },
+            mini_me: RunMiniMe {
+                id: Uuid::nil(),
+                name: adapter.to_string(),
+            },
             workflow: Workflow { steps: vec![step] },
             traits: vec![trait_def],
             input,
@@ -1036,7 +1174,10 @@ pub mod test_support {
     impl Fixture {
         /// Returns (run ID, reply ID).
         pub fn start(&self, adapter: &str) -> (Uuid, Uuid) {
-            self.start_spec(spec(adapter, json!({ "text": "late blight spreads" })), dummy_model())
+            self.start_spec(
+                spec(adapter, json!({ "text": "late blight spreads" })),
+                dummy_model(),
+            )
         }
 
         pub fn start_spec(&self, spec: RunSpec, model: Option<CallModel>) -> (Uuid, Uuid) {
@@ -1045,7 +1186,13 @@ pub mod test_support {
             let message = self.send(conversation, "late blight spreads");
             let reply = self
                 .runs
-                .start(Arc::clone(&self.project), conversation, &message, spec, model)
+                .start(
+                    Arc::clone(&self.project),
+                    conversation,
+                    &message,
+                    spec,
+                    model,
+                )
                 .unwrap();
             (self.sink.last_run(), reply)
         }
@@ -1078,7 +1225,12 @@ pub mod test_support {
         }
 
         pub fn conversation_of(&self, reply: Uuid) -> Uuid {
-            self.project.lock().load_message_with(reply, true).unwrap().unwrap().0
+            self.project
+                .lock()
+                .load_message_with(reply, true)
+                .unwrap()
+                .unwrap()
+                .0
         }
 
         pub fn reply_events(&self, reply: Uuid) -> Vec<EventKind> {
@@ -1103,7 +1255,12 @@ pub mod test_support {
         }
 
         pub fn message(&self, reply: Uuid) -> Message {
-            self.project.lock().load_message_with(reply, true).unwrap().unwrap().1
+            self.project
+                .lock()
+                .load_message_with(reply, true)
+                .unwrap()
+                .unwrap()
+                .1
         }
 
         pub fn status(&self, reply: Uuid) -> MessageStatus {
@@ -1124,7 +1281,11 @@ pub mod test_support {
 
     pub fn result(frame: CoreFrame) -> Value {
         match frame {
-            CoreFrame::CoreResponse { result: Some(result), error: None, .. } => result,
+            CoreFrame::CoreResponse {
+                result: Some(result),
+                error: None,
+                ..
+            } => result,
             other => panic!("expected a result, got {other:?}"),
         }
     }
@@ -1144,14 +1305,18 @@ pub mod test_support {
     }
 
     /// Starts a routing request on another thread; returns its route ID and the outcome.
-    pub fn start_route(
-        f: &Fixture,
-        timeout: Duration,
-    ) -> (Uuid, std::thread::JoinHandle<Routed>) {
+    pub fn start_route(f: &Fixture, timeout: Duration) -> (Uuid, std::thread::JoinHandle<Routed>) {
         let runs = Arc::clone(&f.runs);
         let handle = std::thread::spawn(move || {
             let ask = vec!["reaction".into()];
-            runs.route(json!({ "message": "hi" }), Vec::new(), Vec::new(), Vec::new(), ask, timeout)
+            runs.route(
+                json!({ "message": "hi" }),
+                Vec::new(),
+                Vec::new(),
+                Vec::new(),
+                ask,
+                timeout,
+            )
         });
         let route_id = wait_for(f, |frame| match frame {
             CoreFrame::RouteStart { route_id, .. } => Some(route_id),
@@ -1167,8 +1332,17 @@ pub mod test_support {
     ) -> (Uuid, std::thread::JoinHandle<AppResult<String>>) {
         let runs = Arc::clone(&f.runs);
         let handle = std::thread::spawn(move || {
-            let model = CallModel { provider: "openai".into(), model: "gpt-x".into(), ..Default::default() };
-            runs.summarize(model, "## Trial\nYou: plot yield".into(), SummaryKind::Overview, timeout)
+            let model = CallModel {
+                provider: "openai".into(),
+                model: "gpt-x".into(),
+                ..Default::default()
+            };
+            runs.summarize(
+                model,
+                "## Trial\nYou: plot yield".into(),
+                SummaryKind::Overview,
+                timeout,
+            )
         });
         let summary_id = wait_for(f, |frame| match frame {
             CoreFrame::SummaryStart { summary_id, .. } => Some(summary_id),
@@ -1187,15 +1361,27 @@ pub mod test_support {
         }
     }
 
-    pub fn start_draft(f: &Fixture, idle: Duration) -> (Uuid, std::thread::JoinHandle<DraftOutcome>) {
+    pub fn start_draft(
+        f: &Fixture,
+        idle: Duration,
+    ) -> (Uuid, std::thread::JoinHandle<DraftOutcome>) {
         let runs = Arc::clone(&f.runs);
         let draft_id = new_id();
         let handle = std::thread::spawn(move || {
-            let model = CallModel { provider: "openai".into(), model: "gpt-x".into(), ..Default::default() };
+            let model = CallModel {
+                provider: "openai".into(),
+                model: "gpt-x".into(),
+                ..Default::default()
+            };
             let mut events = Vec::new();
-            let outcome = runs.draft(draft_id, model, "Trial".into(), "You: hi".into(), idle, |e| {
-                events.push(e.clone())
-            });
+            let outcome = runs.draft(
+                draft_id,
+                model,
+                "Trial".into(),
+                "You: hi".into(),
+                idle,
+                |e| events.push(e.clone()),
+            );
             (outcome, events)
         });
         wait_for(f, |frame| match frame {
@@ -1210,7 +1396,6 @@ pub mod test_support {
 
 #[cfg(test)]
 mod tests {
-    use serde_json::json;
     use super::test_support::{
         STEP, add_component, dummy_model, error_code, fixture, papers, quick, spec, write_asset,
     };
@@ -1220,6 +1405,7 @@ mod tests {
     use crate::projects::assets;
     use crate::protocol::{EventKind, LogicKind, MessageStatus};
     use crate::sidecar::link::ModelCallStatus;
+    use serde_json::json;
 
     #[test]
     fn a_model_invocation_takes_its_steps_trait_and_ignores_a_late_finish() {
@@ -1308,7 +1494,10 @@ mod tests {
         let (run_id, reply) = f.start("echo");
         f.runs.handle(SidecarFrame::RunDone { run_id });
         let before = f.reply_events(reply).len();
-        f.runs.handle(SidecarFrame::RunDelta { run_id, text: "late".into() });
+        f.runs.handle(SidecarFrame::RunDelta {
+            run_id,
+            text: "late".into(),
+        });
         f.runs.handle(SidecarFrame::RunLogic {
             run_id,
             call_id: None,
@@ -1319,14 +1508,21 @@ mod tests {
         });
         f.runs.handle(SidecarFrame::RunError {
             run_id,
-            error: ErrorInfo { code: "trait_error".into(), message: String::new() },
+            error: ErrorInfo {
+                code: "trait_error".into(),
+                message: String::new(),
+            },
         });
         assert_eq!(f.reply_events(reply).len(), before);
         assert_eq!(f.status(reply), MessageStatus::Complete);
 
         let (run_id, reply) = f.start("echo");
         let call_id = f.step(run_id, STEP);
-        f.runs.handle(SidecarFrame::StepCompleted { run_id, step_id: STEP.into(), output: None });
+        f.runs.handle(SidecarFrame::StepCompleted {
+            run_id,
+            step_id: STEP.into(),
+            output: None,
+        });
         let params =
             json!({ "kind": "paper-sources", "version": 1, "preview": papers(), "text": "t" });
         assert_eq!(
@@ -1348,7 +1544,10 @@ mod tests {
         let f = fixture(Box::new(NoSecrets), Duration::from_millis(50));
         let (run_id, reply) = f.start("echo");
         let call_id = f.step(run_id, STEP);
-        f.runs.handle(SidecarFrame::RunDelta { run_id, text: "The main cause".into() });
+        f.runs.handle(SidecarFrame::RunDelta {
+            run_id,
+            text: "The main cause".into(),
+        });
         let stopped = stop_reply(&f.project, f.conversation_of(reply)).unwrap();
         assert_eq!(stopped, vec![reply]);
         for message_id in stopped {
@@ -1356,20 +1555,31 @@ mod tests {
         }
         assert!(f.sink.frames().contains(&CoreFrame::RunCancel { run_id }));
 
-        f.runs.handle(SidecarFrame::RunDelta { run_id, text: "more".into() });
-        assert!(!f
-            .reply_events(reply)
-            .iter()
-            .any(|e| matches!(e, EventKind::MessageDelta { text, .. } if text == "more")));
-        assert_eq!(append_delta(&f.project, reply, " is").unwrap_err().code, "reply_finished");
+        f.runs.handle(SidecarFrame::RunDelta {
+            run_id,
+            text: "more".into(),
+        });
+        assert!(
+            !f.reply_events(reply)
+                .iter()
+                .any(|e| matches!(e, EventKind::MessageDelta { text, .. } if text == "more"))
+        );
+        assert_eq!(
+            append_delta(&f.project, reply, " is").unwrap_err().code,
+            "reply_finished"
+        );
         assert!(complete_reply(&f.project, reply).is_err());
         let message = f.message(reply);
         assert_eq!(message.status, MessageStatus::Cancelled);
         assert_eq!(message.content, "The main cause");
 
         std::thread::sleep(Duration::from_millis(200));
-        let response = f.runs.respond("r1".into(), call_id, "asset.read", json!({}));
-        assert!(matches!(response, CoreFrame::CoreResponse { error: Some(e), .. } if e.code == "call_not_active"));
+        let response = f
+            .runs
+            .respond("r1".into(), call_id, "asset.read", json!({}));
+        assert!(
+            matches!(response, CoreFrame::CoreResponse { error: Some(e), .. } if e.code == "call_not_active")
+        );
     }
 
     #[test]
@@ -1384,10 +1594,22 @@ mod tests {
                 other => panic!("expected message.failed, got {other:?}"),
             }
         }
-        let message = f.project.lock().load_message_with(first, true).unwrap().unwrap().1;
+        let message = f
+            .project
+            .lock()
+            .load_message_with(first, true)
+            .unwrap()
+            .unwrap()
+            .1;
         let err = f
             .runs
-            .start(Arc::clone(&f.project), f.conversation, &message, spec("echo", json!({})), None)
+            .start(
+                Arc::clone(&f.project),
+                f.conversation,
+                &message,
+                spec("echo", json!({})),
+                None,
+            )
             .unwrap_err();
         assert_eq!(err.code, "sidecar_unavailable");
     }
@@ -1413,7 +1635,11 @@ mod tests {
             correction: None,
             component_ids: Vec::new(),
         });
-        f.runs.handle(SidecarFrame::StepCompleted { run_id, step_id: STEP.into(), output: None });
+        f.runs.handle(SidecarFrame::StepCompleted {
+            run_id,
+            step_id: STEP.into(),
+            output: None,
+        });
 
         let second_call = f.step(run_id, STEP);
         f.runs.handle(SidecarFrame::RunLogic {
@@ -1436,9 +1662,11 @@ mod tests {
         assert_eq!(logic.len(), 2);
         assert_eq!(logic[0].text, "Read trial.csv.");
         assert_eq!(logic[0].step_index, Some(0));
-        assert_eq!(logic[1].text.chars().count(), conversations::MAX_LOGIC_CHARS);
+        assert_eq!(
+            logic[1].text.chars().count(),
+            conversations::MAX_LOGIC_CHARS
+        );
         assert_eq!(logic[1].correction.as_deref(), Some("Use sheet 2: "));
         assert_eq!(logic[1].step_index, Some(1));
     }
-
 }

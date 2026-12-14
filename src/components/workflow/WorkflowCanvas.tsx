@@ -307,10 +307,7 @@ function StepCard({
       )}
     >
       <Ends />
-      <Icon
-        aria-hidden
-        className="size-4.5 shrink-0 text-foreground"
-      />
+      <Icon aria-hidden className="size-4.5 shrink-0 text-foreground" />
       <span className="grid min-w-0 gap-px">
         <span className="truncate text-ui font-medium">{name}</span>
         {meta && <span className="truncate text-meta text-muted-foreground">{meta}</span>}
@@ -324,11 +321,7 @@ function TraitNode({ data }: NodeProps<LayoutNode>) {
   const step = data.step as Extract<WorkflowStep, { type: "trait" }>;
   const t = traits.find((x) => x.id === step.trait);
   return (
-    <StepCard
-      step={step}
-      icon={traitIcon(t?.icon ?? null)}
-      name={t?.name ?? "Unknown Trait"}
-    />
+    <StepCard step={step} icon={traitIcon(t?.icon ?? null)} name={t?.name ?? "Unknown Trait"} />
   );
 }
 
@@ -399,12 +392,7 @@ function ControlNode({ data }: NodeProps<LayoutNode>) {
 }
 
 function FrameNode({ width, height }: NodeProps<LayoutNode>) {
-  return (
-    <div
-      className="rounded-2xl border border-dashed border-dash"
-      style={{ width, height }}
-    />
-  );
+  return <div className="rounded-2xl border border-dashed border-dash" style={{ width, height }} />;
 }
 
 function JoinNode() {

@@ -102,15 +102,21 @@ fn store(project: &Project, name: &str, bytes: &[u8], by: &Author) -> AppResult<
 }
 
 pub fn keep_references(project: &Project, source: &str, user: &Author) -> AppResult<()> {
-    let Some(name) = bibliography_name(source) else { return Ok(()) };
+    let Some(name) = bibliography_name(source) else {
+        return Ok(());
+    };
     let wanted = name.to_lowercase();
-    let present = assets::list(project, None)?.into_iter().find(|a| a.name.to_lowercase() == wanted);
+    let present = assets::list(project, None)?
+        .into_iter()
+        .find(|a| a.name.to_lowercase() == wanted);
     let Some(asset) = present else {
         assets::import_bytes(project, &name, "", mini_me_entry().as_bytes(), user)?;
         return Ok(());
     };
     let path = assets::file_path(project, asset.id)?;
-    let Ok(text) = String::from_utf8(std::fs::read(&path)?) else { return Ok(()) };
+    let Ok(text) = String::from_utf8(std::fs::read(&path)?) else {
+        return Ok(());
+    };
     if has_mini_me_entry(&text) {
         return Ok(());
     }
@@ -122,8 +128,15 @@ pub fn keep_references(project: &Project, source: &str, user: &Author) -> AppRes
 }
 
 fn bibliography_name(source: &str) -> Option<String> {
-    let header = source.trim_start().strip_prefix("---\n")?.split("\n---").next()?;
-    let value = header.lines().find_map(|line| line.strip_prefix("bibliography:"))?.trim();
+    let header = source
+        .trim_start()
+        .strip_prefix("---\n")?
+        .split("\n---")
+        .next()?;
+    let value = header
+        .lines()
+        .find_map(|line| line.strip_prefix("bibliography:"))?
+        .trim();
     let name = value.trim_matches(|c| c == '"' || c == '\'');
     let plain = !name.is_empty()
         && !value.starts_with('[')
@@ -233,7 +246,10 @@ pub fn save_draft(project: &Project, id: Uuid, header: &str, body: &str) -> AppR
     if body.is_empty() {
         return Ok(());
     }
-    let scribe = Author { kind: AuthorKind::MiniMe, id: SCRIBE.to_string() };
+    let scribe = Author {
+        kind: AuthorKind::MiniMe,
+        id: SCRIBE.to_string(),
+    };
     let added_by = only_header(header).then_some(&scribe);
     let text = format!("{}\n\n{body}\n", header.trim_end_matches('\n'));
     write(project, id, &text, added_by, &Anchors::default())
@@ -244,12 +260,17 @@ fn only_header(text: &str) -> bool {
     let Some(rest) = text.trim_start().strip_prefix("---\n") else {
         return false;
     };
-    rest.split_once("\n---").is_some_and(|(_, after)| after.trim().is_empty())
+    rest.split_once("\n---")
+        .is_some_and(|(_, after)| after.trim().is_empty())
 }
 
 /// The name of the PDF exported from the document `name`: `report.qmd` gives `report.pdf`.
 pub fn pdf_name(name: &str) -> String {
-    let stem = if is_document(name) { &name[..name.len() - EXTENSION.len()] } else { name };
+    let stem = if is_document(name) {
+        &name[..name.len() - EXTENSION.len()]
+    } else {
+        name
+    };
     assets::generated_name(&format!("{stem}.pdf"))
 }
 
@@ -270,7 +291,10 @@ pub fn store_pdf(
 fn document_path(project: &Project, id: Uuid) -> AppResult<std::path::PathBuf> {
     let asset = assets::find(&project.lock(), id)?;
     if !is_document(&asset.name) {
-        return Err(AppError::invalid_input(format!("\"{}\" is not a document.", asset.name)));
+        return Err(AppError::invalid_input(format!(
+            "\"{}\" is not a document.",
+            asset.name
+        )));
     }
     assets::file_path(project, id)
 }
@@ -281,7 +305,10 @@ mod tests {
     use crate::projects::test_support::temp_project;
 
     fn user() -> Author {
-        Author { kind: AuthorKind::User, id: "u".into() }
+        Author {
+            kind: AuthorKind::User,
+            id: "u".into(),
+        }
     }
 
     #[test]
@@ -300,7 +327,13 @@ mod tests {
         let (_dir, project) = temp_project();
         let asset = create(&project, "Trial design", None, "", &user()).unwrap();
         let header = read(&project, asset.id).unwrap();
-        save_draft(&project, asset.id, &header, "\n# Summary\n\nYield fell.\n\n").unwrap();
+        save_draft(
+            &project,
+            asset.id,
+            &header,
+            "\n# Summary\n\nYield fell.\n\n",
+        )
+        .unwrap();
         save_draft(&project, asset.id, &header, "   ").unwrap();
         assert!(read(&project, asset.id).unwrap().ends_with("Yield fell.\n"));
     }
@@ -313,6 +346,9 @@ mod tests {
         // A directory where the temporary file would go makes the write fail.
         std::fs::create_dir(path.with_extension("qmd.tmp")).unwrap();
         assert!(save(&project, asset.id, "# New", &Anchors::default()).is_err());
-        assert_eq!(read(&project, asset.id).unwrap(), header("Report", None, "references.bib"));
+        assert_eq!(
+            read(&project, asset.id).unwrap(),
+            header("Report", None, "references.bib")
+        );
     }
 }

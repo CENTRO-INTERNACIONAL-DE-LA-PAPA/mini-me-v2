@@ -9,7 +9,8 @@ use crate::error::{AppError, AppResult};
 pub const SCHEMA_VERSION: i32 = 18;
 
 /// Ordered migrations; entry `i` upgrades the schema from version `i` to `i + 1`.
-const MIGRATIONS: &[&str] = &[r#"
+const MIGRATIONS: &[&str] = &[
+    r#"
 CREATE TABLE project (
     id          TEXT PRIMARY KEY,
     name        TEXT NOT NULL,
@@ -459,8 +460,9 @@ mod tests {
         );
         let conn = open(&path).unwrap();
         let sql = "SELECT kind, position, content FROM debug_records WHERE message_id = 'm'";
-        let row: (String, i64, String) =
-            conn.query_row(sql, [], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?))).unwrap();
+        let row: (String, i64, String) = conn
+            .query_row(sql, [], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)))
+            .unwrap();
         assert_eq!(row, ("jev".into(), 0, "{}".into()));
     }
 
@@ -504,8 +506,9 @@ mod tests {
              quote, created_at, opened_from) VALUES ('t', 'a', 0, 1, 'x', 1, 'c');",
         );
         let conn = open(&path).unwrap();
-        let threads: i64 =
-            conn.query_row("SELECT count(*) FROM comment_threads", [], |row| row.get(0)).unwrap();
+        let threads: i64 = conn
+            .query_row("SELECT count(*) FROM comment_threads", [], |row| row.get(0))
+            .unwrap();
         assert_eq!(threads, 1);
         conn.execute("DELETE FROM comment_threads", []).unwrap();
         conn.execute_batch(
@@ -515,8 +518,9 @@ mod tests {
              DELETE FROM assets WHERE id = 'a';",
         )
         .unwrap();
-        let count: i64 =
-            conn.query_row("SELECT count(*) FROM suggestions", [], |row| row.get(0)).unwrap();
+        let count: i64 = conn
+            .query_row("SELECT count(*) FROM suggestions", [], |row| row.get(0))
+            .unwrap();
         assert_eq!(count, 0);
     }
 
@@ -548,14 +552,15 @@ mod tests {
             )
             .unwrap();
         assert_eq!(stored, ("action".into(), "Read trial.csv".into(), Some(0)));
-        assert!(conn
-            .execute(
+        assert!(
+            conn.execute(
                 "INSERT INTO message_logic \
                  (message_id, position, kind, text, correction, component_ids, step_index) \
                  VALUES ('missing', 0, 'action', 'orphan', NULL, '[]', NULL)",
                 [],
             )
-            .is_err());
+            .is_err()
+        );
     }
 
     #[test]
@@ -572,9 +577,11 @@ mod tests {
         );
         let conn = open(&path).unwrap();
         let seq = |id: &str| -> i64 {
-            conn.query_row("SELECT sequence_number FROM messages WHERE id = ?1", [id], |row| {
-                row.get(0)
-            })
+            conn.query_row(
+                "SELECT sequence_number FROM messages WHERE id = ?1",
+                [id],
+                |row| row.get(0),
+            )
             .unwrap()
         };
         assert_eq!((seq("m1"), seq("m3"), seq("m2")), (1, 2, 3));

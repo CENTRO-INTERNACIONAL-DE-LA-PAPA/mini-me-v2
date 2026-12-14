@@ -21,12 +21,16 @@ def test_cancelling_during_a_trait_step_ends_the_run_as_cancelled(link, capsys) 
     async def go() -> None:
         adapter = UntilCancelled()
         runs = Runs(link, {"wait": adapter}, Requests(link))
-        runs.start({
-            "run_id": "r",
-            "workflow": {"steps": [{"id": "plan", "trait": "t"}, {"id": "after", "trait": "t"}]},
-            "traits": [{"id": "t", "name": "Plan", "adapter": "wait"}],
-            "input": {"text": "hi"},
-        })
+        runs.start(
+            {
+                "run_id": "r",
+                "workflow": {
+                    "steps": [{"id": "plan", "trait": "t"}, {"id": "after", "trait": "t"}]
+                },
+                "traits": [{"id": "t", "name": "Plan", "adapter": "wait"}],
+                "input": {"text": "hi"},
+            }
+        )
         await adapter.started.wait()
         runs.cancel("r")
         while not link.sent or link.sent[-1]["type"] not in {"run.cancelled", "run.error"}:
@@ -35,4 +39,3 @@ def test_cancelling_during_a_trait_step_ends_the_run_as_cancelled(link, capsys) 
     asyncio.run(asyncio.wait_for(go(), 1))
     assert [f["type"] for f in link.sent] == ["step.started", "run.cancelled"]
     assert capsys.readouterr().err == ""
-

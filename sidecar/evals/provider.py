@@ -35,8 +35,13 @@ def message(text: str, assets: list[Asset]) -> dict[str, Any]:
         start = text.find(label)
         if start >= 0:
             references.append(
-                {"kind": "asset", "id": asset.id, "label": label,
-                 "start": start, "end": start + len(label)}
+                {
+                    "kind": "asset",
+                    "id": asset.id,
+                    "label": label,
+                    "start": start,
+                    "end": start + len(label),
+                }
             )
     return {"content": text, "attachments": [], "text_components": references}
 
@@ -60,8 +65,12 @@ async def drive(stand_in: StandIn, start: dict[str, Any], answer: str | None) ->
     frames = await stand_in.run(start)
     while frames[-1]["type"] == "run.paused" and answer is not None:
         paused = frames[-1]
-        resume = {"state": paused["state"], "step_id": paused["step_id"], "approved": True,
-                  "text": answer}
+        resume = {
+            "state": paused["state"],
+            "step_id": paused["step_id"],
+            "approved": True,
+            "text": answer,
+        }
         frames += await stand_in.run({**start, "resume": resume})
         answer = None
     return frames
@@ -78,21 +87,36 @@ def cost(calls: list[dict[str, Any]]) -> float:
 def collect(stand_in: StandIn, frames: list[dict], seconds: float) -> dict[str, Any]:
     """What the run made, from its frames and from what the stand-in kept."""
     names = {f["step_id"]: f["name"] for f in frames if f["type"] == "step.started"}
-    calls = [f["entry"] for f in frames
-             if f["type"] == "run.debug" and f["entry"].get("type") == "model_call"]
+    calls = [
+        f["entry"]
+        for f in frames
+        if f["type"] == "run.debug" and f["entry"].get("type") == "model_call"
+    ]
     end = frames[-1]
     return {
         "reply": "".join(f["text"] for f in frames if f["type"] == "run.delta"),
-        "steps": [{"id": f["step_id"], "name": names.get(f["step_id"]), "output": f["output"]}
-                  for f in frames if f["type"] == "step.completed"],
+        "steps": [
+            {"id": f["step_id"], "name": names.get(f["step_id"]), "output": f["output"]}
+            for f in frames
+            if f["type"] == "step.completed"
+        ],
         "path": [f["step_id"] for f in frames if f["type"] == "step.started"],
         "questions": [f["prompt"] for f in frames if f["type"] == "run.paused"],
         "components": [{"kind": c.kind, "text": c.text} for c in stand_in.components],
-        "files": [a.name for a in stand_in.assets.values()
-                  if a not in stand_in.declared and not a.hidden],
-        "code_runs": [{"code": r.code, "inputs": r.inputs, "printed": r.printed,
-                       "error": r.error, "saved": r.saved, "dropped": r.dropped}
-                      for r in stand_in.code_runs],
+        "files": [
+            a.name for a in stand_in.assets.values() if a not in stand_in.declared and not a.hidden
+        ],
+        "code_runs": [
+            {
+                "code": r.code,
+                "inputs": r.inputs,
+                "printed": r.printed,
+                "error": r.error,
+                "saved": r.saved,
+                "dropped": r.dropped,
+            }
+            for r in stand_in.code_runs
+        ],
         "end": end["type"],
         "error": end.get("error"),
         "seconds": round(seconds, 1),
@@ -140,8 +164,7 @@ def call_api(prompt: str, options: dict[str, Any], context: dict[str, Any]) -> d
     # One repo-relative path per line: promptfoo would turn a list into one case per item.
     files = [REPO / line.strip() for line in case.get("files", "").splitlines() if line.strip()]
     stand_in = StandIn(RUNS / run_id, files, config.get("flags", []))
-    start = run_start(run_id, plan, prompt,
-                      {"message": message(prompt, stand_in.declared)})
+    start = run_start(run_id, plan, prompt, {"message": message(prompt, stand_in.declared)})
     began = time.monotonic()
     frames = asyncio.run(drive(stand_in, start, case.get("answer")))
     result = collect(stand_in, frames, time.monotonic() - began)
@@ -156,6 +179,9 @@ def call_api(prompt: str, options: dict[str, Any], context: dict[str, Any]) -> d
     return {
         "output": result,
         "cost": result["cost_usd"],
-        "tokenUsage": {"prompt": result["tokens_in"], "completion": result["tokens_out"],
-                       "total": result["tokens_in"] + result["tokens_out"]},
+        "tokenUsage": {
+            "prompt": result["tokens_in"],
+            "completion": result["tokens_out"],
+            "total": result["tokens_in"] + result["tokens_out"],
+        },
     }

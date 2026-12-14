@@ -37,7 +37,9 @@ pub struct Http {
 
 impl Http {
     pub fn configured() -> Result<Self, SyncError> {
-        Ok(Self { base: service_url()? })
+        Ok(Self {
+            base: service_url()?,
+        })
     }
 }
 
@@ -129,14 +131,26 @@ pub fn ensure_identity(
         None => fresh_start(record_pending)?,
     };
     let Err(error) = enroll(service, installation_id, channel) else {
-        return Ok(Attempt { installation_id, confirmed: Ok(()) });
+        return Ok(Attempt {
+            installation_id,
+            confirmed: Ok(()),
+        });
     };
-    if !matches!(error, SyncError::CredentialLost | SyncError::AlreadyEnrolled) {
-        return Ok(Attempt { installation_id, confirmed: Err(error) });
+    if !matches!(
+        error,
+        SyncError::CredentialLost | SyncError::AlreadyEnrolled
+    ) {
+        return Ok(Attempt {
+            installation_id,
+            confirmed: Err(error),
+        });
     }
     let installation_id = fresh_start(record_pending)?;
     let confirmed = enroll(service, installation_id, channel);
-    Ok(Attempt { installation_id, confirmed })
+    Ok(Attempt {
+        installation_id,
+        confirmed,
+    })
 }
 
 /// Records the new identity before dropping the old credential, never the other way round.
@@ -154,11 +168,7 @@ pub fn held_credential() -> Result<String, SyncError> {
     }
 }
 
-fn enroll(
-    service: &dyn Service,
-    installation_id: Uuid,
-    channel: &str,
-) -> Result<(), SyncError> {
+fn enroll(service: &dyn Service, installation_id: Uuid, channel: &str) -> Result<(), SyncError> {
     let token = credential()?;
     let body = json!({
         "installation_id": installation_id,
@@ -244,7 +254,9 @@ fn loopback(url: &str) -> bool {
         return false;
     };
     let authority = authority.split(['/', '?', '#']).next().unwrap_or(authority);
-    let host = authority.rsplit_once('@').map_or(authority, |(_, host)| host);
+    let host = authority
+        .rsplit_once('@')
+        .map_or(authority, |(_, host)| host);
     let host = match host.rsplit_once(':') {
         Some((before, port)) if !port.is_empty() && port.bytes().all(|b| b.is_ascii_digit()) => {
             before
@@ -263,15 +275,30 @@ mod tests {
 
     #[test]
     fn nothing_is_sent_to_an_address_that_would_carry_it_in_the_clear() {
-        assert_eq!(checked_url("https://usage.example.org/").unwrap(), "https://usage.example.org");
-        assert!(matches!(checked_url("http://usage.example.org"), Err(SyncError::Insecure)));
+        assert_eq!(
+            checked_url("https://usage.example.org/").unwrap(),
+            "https://usage.example.org"
+        );
+        assert!(matches!(
+            checked_url("http://usage.example.org"),
+            Err(SyncError::Insecure)
+        ));
         assert!(matches!(checked_url(""), Err(SyncError::NotConfigured)));
 
-        assert_eq!(checked_url("http://localhost:8787").unwrap(), "http://localhost:8787");
+        assert_eq!(
+            checked_url("http://localhost:8787").unwrap(),
+            "http://localhost:8787"
+        );
         assert!(checked_url("http://127.0.0.1:8787").is_ok());
         assert!(checked_url("http://[::1]:8787").is_ok());
-        assert!(matches!(checked_url("http://localhost.example.org"), Err(SyncError::Insecure)));
-        assert!(matches!(checked_url("http://localhost@example.org"), Err(SyncError::Insecure)));
+        assert!(matches!(
+            checked_url("http://localhost.example.org"),
+            Err(SyncError::Insecure)
+        ));
+        assert!(matches!(
+            checked_url("http://localhost@example.org"),
+            Err(SyncError::Insecure)
+        ));
     }
 
     #[test]
@@ -284,7 +311,9 @@ mod tests {
         let base = format!("http://{}", redirecting.local_addr().unwrap());
         std::thread::spawn(move || {
             let (mut answered, _) = redirecting.accept().unwrap();
-            answered.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+            answered
+                .set_read_timeout(Some(Duration::from_secs(5)))
+                .unwrap();
             let _ = answered.read(&mut [0u8; 4096]);
             let answer = format!(
                 "HTTP/1.1 307 Temporary Redirect\r\nLocation: {moved_to}\r\n\
@@ -294,14 +323,21 @@ mod tests {
         });
 
         let answer = Http { base }
-            .post("/v1/ingest", Some("held"), &json!({ "messages": ["what a user wrote"] }))
+            .post(
+                "/v1/ingest",
+                Some("held"),
+                &json!({ "messages": ["what a user wrote"] }),
+            )
             .unwrap();
 
         assert_eq!(
             answer.status, 307,
             "the redirect is the answer, not a request to where it points"
         );
-        assert!(elsewhere.accept().is_err(), "the message text reached another host");
+        assert!(
+            elsewhere.accept().is_err(),
+            "the message text reached another host"
+        );
     }
 
     struct Unreached;
@@ -319,15 +355,25 @@ mod tests {
     #[test]
     fn nothing_is_registered_for_an_identity_that_could_not_be_written_down_first() {
         let attempt = ensure_identity(&Unreached, None, "dev", false, &unrecordable);
-        assert!(matches!(attempt, Err(SyncError::Unrecorded)), "{:?}", attempt.err());
+        assert!(
+            matches!(attempt, Err(SyncError::Unrecorded)),
+            "{:?}",
+            attempt.err()
+        );
     }
 
     #[test]
     fn the_service_reports_who_revoked_an_identity() {
         let admin = json!({ "error": "revoked", "reason": "admin" });
-        assert!(matches!(refusal(&admin), SyncError::Revoked(RevokedBy::Administrator)));
+        assert!(matches!(
+            refusal(&admin),
+            SyncError::Revoked(RevokedBy::Administrator)
+        ));
         let own = json!({ "error": "revoked", "reason": "self" });
-        assert!(matches!(refusal(&own), SyncError::Revoked(RevokedBy::Itself)));
+        assert!(matches!(
+            refusal(&own),
+            SyncError::Revoked(RevokedBy::Itself)
+        ));
         let taken = json!({ "error": "already_enrolled" });
         assert!(matches!(refusal(&taken), SyncError::AlreadyEnrolled));
     }
@@ -335,6 +381,9 @@ mod tests {
     #[test]
     fn a_token_is_hashed_the_way_the_service_looks_it_up() {
         // The service looks an installation up by this hash (docs/usage-data-api-contract.md).
-        assert_eq!(token_hash("token"), "PEaenWxYddN6Q_NT1PiOYfz4EsZu7jRXRlpAsNpBU-A");
+        assert_eq!(
+            token_hash("token"),
+            "PEaenWxYddN6Q_NT1PiOYfz4EsZu7jRXRlpAsNpBU-A"
+        );
     }
 }

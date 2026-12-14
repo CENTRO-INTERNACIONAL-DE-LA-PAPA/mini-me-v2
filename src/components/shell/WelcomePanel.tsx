@@ -70,8 +70,8 @@ export function WelcomePanel({ onDone }: { onDone: () => void }) {
           <Field>
             <FieldLabel htmlFor="welcome-name">What should we call you?</FieldLabel>
             <FieldDescription>
-              Mini-Me uses your name to greet you on Home and to mark the files you add. It stays
-              on this computer and is never sent to an AI model.
+              Mini-Me uses your name to greet you on Home and to mark the files you add. It stays on
+              this computer and is never sent to an AI model.
             </FieldDescription>
             <Input
               id="welcome-name"

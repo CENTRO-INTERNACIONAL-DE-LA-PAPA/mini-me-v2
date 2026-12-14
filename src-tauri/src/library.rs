@@ -179,10 +179,10 @@ impl Workflow {
     pub fn trait_ids(&self) -> Vec<Uuid> {
         let mut ids = Vec::new();
         for step in self.all_steps() {
-            if let StepKind::Trait { trait_id, .. } = step.kind {
-                if !ids.contains(&trait_id) {
-                    ids.push(trait_id);
-                }
+            if let StepKind::Trait { trait_id, .. } = step.kind
+                && !ids.contains(&trait_id)
+            {
+                ids.push(trait_id);
             }
         }
         ids
@@ -199,7 +199,10 @@ impl Workflow {
                 s.kind,
                 StepKind::Condition { .. }
                     | StepKind::Loop { .. }
-                    | StepKind::Approval { questions_by: Some(QuestionsBy::Model), .. }
+                    | StepKind::Approval {
+                        questions_by: Some(QuestionsBy::Model),
+                        ..
+                    }
             )
         })
     }
@@ -262,7 +265,9 @@ impl Library {
         let mut library: Self = serde_json::from_str(include_str!("../library/builtin.json"))
             .expect("library/builtin.json is valid");
         library.built_in = library.traits.iter().map(|t| t.id).collect();
-        library.built_in.extend(library.mini_mes.iter().map(|m| m.id));
+        library
+            .built_in
+            .extend(library.mini_mes.iter().map(|m| m.id));
         debug_assert_eq!(library.problems(), Vec::<String>::new());
         library
     }
@@ -281,7 +286,11 @@ impl Library {
 
     /// The definitions of the Traits a Workflow runs, each once, in Workflow order.
     pub fn workflow_traits(&self, workflow: &Workflow) -> Vec<&TraitDef> {
-        workflow.trait_ids().into_iter().filter_map(|id| self.trait_def(id)).collect()
+        workflow
+            .trait_ids()
+            .into_iter()
+            .filter_map(|id| self.trait_def(id))
+            .collect()
     }
 
     pub fn summaries(&self, on: &HashSet<String>) -> Vec<MiniMeSummary> {
@@ -302,10 +311,10 @@ impl Library {
 
     pub(crate) fn mini_me_visible(&self, m: &MiniMe, on: &HashSet<String>) -> bool {
         flag_on(&m.feature_flag, on)
-            && m.workflow
-                .trait_ids()
-                .iter()
-                .all(|id| self.trait_def(*id).is_none_or(|t| flag_on(&t.feature_flag, on)))
+            && m.workflow.trait_ids().iter().all(|id| {
+                self.trait_def(*id)
+                    .is_none_or(|t| flag_on(&t.feature_flag, on))
+            })
     }
 
     /// Every Trait except the placeholders, which no Mini-Me may run.
@@ -348,20 +357,31 @@ impl Library {
         }
         for (i, t) in self.traits.iter().enumerate() {
             let title_case = t.name.split(' ').all(|word| {
-                word.chars().next().is_some_and(|c| c.is_uppercase() || c.is_ascii_digit())
+                word.chars()
+                    .next()
+                    .is_some_and(|c| c.is_uppercase() || c.is_ascii_digit())
             });
             if !title_case {
                 problems.push(format!("Trait name {:?} is not in Title Case", t.name));
             }
-            if self.traits[..i].iter().any(|other| same_name(&other.name, &t.name)) {
+            if self.traits[..i]
+                .iter()
+                .any(|other| same_name(&other.name, &t.name))
+            {
                 problems.push(format!("two Traits are named {:?}", t.name));
             }
             flag_problem("Trait", &t.name, &t.feature_flag, &mut problems);
             if !self.is_built_in(t.id) {
                 if t.adapter != PROMPT_ADAPTER {
-                    problems.push(format!("Trait {} is user-made and must run on prompt", t.name));
+                    problems.push(format!(
+                        "Trait {} is user-made and must run on prompt",
+                        t.name
+                    ));
                 }
-                if t.instructions.as_deref().is_none_or(|i| i.trim().is_empty()) {
+                if t.instructions
+                    .as_deref()
+                    .is_none_or(|i| i.trim().is_empty())
+                {
                     problems.push(format!("Trait {} has no instructions", t.name));
                 }
             }
@@ -369,7 +389,10 @@ impl Library {
         for (i, m) in self.mini_mes.iter().enumerate() {
             if m.name.trim().is_empty() {
                 problems.push("a Mini-Me has no name".to_string());
-            } else if self.mini_mes[..i].iter().any(|other| same_name(&other.name, &m.name)) {
+            } else if self.mini_mes[..i]
+                .iter()
+                .any(|other| same_name(&other.name, &m.name))
+            {
                 problems.push(format!("two Mini-Mes are named {:?}", m.name));
             }
             flag_problem("Mini-Me", &m.name, &m.feature_flag, &mut problems);
@@ -392,7 +415,10 @@ impl Library {
         if m.workflow.steps.is_empty() {
             problems.push(format!("{}'s Workflow has no Steps", m.name));
         }
-        if !steps.iter().any(|s| matches!(s.kind, StepKind::Trait { .. })) {
+        if !steps
+            .iter()
+            .any(|s| matches!(s.kind, StepKind::Trait { .. }))
+        {
             problems.push(format!("{}'s Workflow has no Trait Step", m.name));
         }
         let mut seen: Vec<&str> = Vec::new();
@@ -415,7 +441,11 @@ impl Library {
                     }
                     Some(_) => {}
                 },
-                StepKind::Approval { prompt, answer, questions_by } => {
+                StepKind::Approval {
+                    prompt,
+                    answer,
+                    questions_by,
+                } => {
                     if prompt.trim().is_empty() {
                         problems.push(format!("{at}: the prompt is empty"));
                     }
@@ -425,7 +455,11 @@ impl Library {
                         ));
                     }
                 }
-                StepKind::Loop { question, max_iterations, steps } => {
+                StepKind::Loop {
+                    question,
+                    max_iterations,
+                    steps,
+                } => {
                     if question.trim().is_empty() {
                         problems.push(format!("{at}: the question is empty"));
                     }
@@ -459,12 +493,12 @@ fn flag_on(feature_flag: &Option<String>, on: &HashSet<String>) -> bool {
 }
 
 fn flag_problem(kind: &str, name: &str, feature_flag: &Option<String>, problems: &mut Vec<String>) {
-    if let Some(flag) = feature_flag {
-        if !FEATURES.iter().any(|feature| feature.id == flag) {
-            problems.push(format!(
-                "{kind} {name} is gated by a feature flag the release does not carry: {flag}"
-            ));
-        }
+    if let Some(flag) = feature_flag
+        && !FEATURES.iter().any(|feature| feature.id == flag)
+    {
+        problems.push(format!(
+            "{kind} {name} is gated by a feature flag the release does not carry: {flag}"
+        ));
     }
 }
 
@@ -477,7 +511,10 @@ fn branch_problems(at: &str, branches: &[Branch]) -> Vec<String> {
         if branch.label.trim().is_empty() {
             problems.push(format!("{at}: a branch label is empty"));
         } else if branches[..i].iter().any(|b| b.label == branch.label) {
-            problems.push(format!("{at}: two branches are labelled {:?}", branch.label));
+            problems.push(format!(
+                "{at}: two branches are labelled {:?}",
+                branch.label
+            ));
         }
     }
     problems
@@ -509,6 +546,10 @@ mod tests {
     const SCOUT: &str = "5f0c8a2e-6d1b-4b7e-9a43-2c8e1f0d7a06";
     const WONDER: &str = "5f0c8a2e-6d1b-4b7e-9a43-2c8e1f0d7a09";
 
+    fn reports(problems: &[String], text: &str) -> bool {
+        problems.iter().any(|problem| problem.contains(text))
+    }
+
     fn with_workflow(workflow: serde_json::Value) -> Library {
         let mut library = Library::builtin();
         library.mini_mes[0].workflow = serde_json::from_value(workflow).unwrap();
@@ -521,44 +562,56 @@ mod tests {
             { "id": "split", "type": "parallel", "branches": [
                 { "label": "A", "steps": [{ "id": "a", "trait": SCOUT }] },
                 { "label": "B", "steps": [{ "id": "b", "trait": Uuid::nil() }] } ] } ] }));
-        assert!(unknown.problems().iter().any(|p| p.contains("Step \"b\" runs an unknown Trait")));
+        assert!(reports(
+            &unknown.problems(),
+            "Step \"b\" runs an unknown Trait"
+        ));
 
         let duplicate = with_workflow(serde_json::json!({ "steps": [
             { "id": "scout", "trait": SCOUT }, { "id": "scout", "trait": WONDER } ] }));
-        assert!(duplicate.problems().iter().any(|p| p.contains("must be unique")));
+        assert!(reports(&duplicate.problems(), "must be unique"));
 
         let endless = with_workflow(serde_json::json!({ "steps": [
             { "id": "again", "type": "loop", "question": "Again?", "max_iterations": 0,
               "steps": [{ "id": "scout", "trait": SCOUT }] } ] }));
-        assert!(endless.problems().iter().any(|p| p.contains("max_iterations")));
+        assert!(reports(&endless.problems(), "max_iterations"));
 
         let lonely = with_workflow(serde_json::json!({ "steps": [
             { "id": "pick", "type": "condition", "question": "Which?",
               "branches": [{ "label": "only", "steps": [{ "id": "scout", "trait": SCOUT }] }] } ] }));
-        assert!(lonely.problems().iter().any(|p| p.contains("at least two branches")));
+        assert!(reports(&lonely.problems(), "at least two branches"));
 
         let ask = |fields: serde_json::Value| {
             let mut step = serde_json::json!({ "id": "ask", "type": "approval", "prompt": "Ask" });
-            step.as_object_mut().unwrap().extend(fields.as_object().unwrap().clone());
+            step.as_object_mut()
+                .unwrap()
+                .extend(fields.as_object().unwrap().clone());
             with_workflow(serde_json::json!({ "steps": [step, { "id": "scout", "trait": SCOUT }] }))
         };
         let written = ask(serde_json::json!({ "answer": "text", "questions_by": "model" }));
         assert_eq!(written.problems(), Vec::<String>::new());
         let unanswerable = ask(serde_json::json!({ "questions_by": "model" }));
-        assert!(unanswerable.problems().iter().any(|p| p.contains("only for a written answer")));
+        assert!(reports(
+            &unanswerable.problems(),
+            "only for a written answer"
+        ));
 
         let mut library = Library::builtin();
         library.traits[1].id = library.traits[0].id;
         library.traits[0].name = "summarize".into();
         library.mini_mes[0].workflow.steps.clear();
-        let collect = library.traits.iter().find(|t| t.name == "Collect Data").unwrap().id;
-        library.mini_mes[1].workflow.steps[0].kind =
-            StepKind::Trait { trait_id: collect };
+        let collect = library
+            .traits
+            .iter()
+            .find(|t| t.name == "Collect Data")
+            .unwrap()
+            .id;
+        library.mini_mes[1].workflow.steps[0].kind = StepKind::Trait { trait_id: collect };
         let problems = library.problems();
-        assert!(problems.iter().any(|p| p.contains("share an ID")));
-        assert!(problems.iter().any(|p| p.contains("Title Case")));
-        assert!(problems.iter().any(|p| p.contains("has no Steps")));
-        assert!(problems.iter().any(|p| p.contains("placeholder Trait Collect Data")));
+        assert!(reports(&problems, "share an ID"));
+        assert!(reports(&problems, "Title Case"));
+        assert!(reports(&problems, "has no Steps"));
+        assert!(reports(&problems, "placeholder Trait Collect Data"));
 
         let mut library = Library::builtin();
         library.traits.push(user_trait("Plan Copy 2"));
@@ -566,14 +619,22 @@ mod tests {
 
         library.traits.push(user_trait("translate text"));
         library.traits.push(user_trait("plan"));
-        let mut skeptic = library.mini_mes.iter().find(|m| m.name == "Skeptic").unwrap().clone();
+        let mut skeptic = library
+            .mini_mes
+            .iter()
+            .find(|m| m.name == "Skeptic")
+            .unwrap()
+            .clone();
         skeptic.id = Uuid::now_v7();
         skeptic.name = "skeptic".into();
         library.mini_mes.push(skeptic);
         let problems = library.problems();
-        assert!(problems.iter().any(|p| p.contains("\"translate text\" is not in Title Case")));
-        assert!(problems.iter().any(|p| p.contains("two Traits are named \"plan\"")));
-        assert!(problems.iter().any(|p| p.contains("two Mini-Mes are named \"skeptic\"")));
+        assert!(reports(
+            &problems,
+            "\"translate text\" is not in Title Case"
+        ));
+        assert!(reports(&problems, "two Traits are named \"plan\""));
+        assert!(reports(&problems, "two Mini-Mes are named \"skeptic\""));
 
         let mut library = Library::builtin();
         let mut plot = user_trait("My Plot");
@@ -582,8 +643,11 @@ mod tests {
         empty.instructions = Some(" ".into());
         library.traits.extend([plot, empty]);
         let problems = library.problems();
-        assert!(problems.iter().any(|p| p.contains("My Plot is user-made and must run on prompt")));
-        assert!(problems.iter().any(|p| p.contains("Empty has no instructions")));
+        assert!(reports(
+            &problems,
+            "My Plot is user-made and must run on prompt"
+        ));
+        assert!(reports(&problems, "Empty has no instructions"));
         // Built-in Traits on other adapters stay valid.
         assert_eq!(problems.len(), 2, "{problems:?}");
     }

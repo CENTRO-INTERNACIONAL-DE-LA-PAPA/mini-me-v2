@@ -37,14 +37,16 @@ pub fn paused_mini_mes(conn: &Connection) -> AppResult<HashMap<Uuid, RunMiniMe>>
     let mut statement = conn.prepare(
         "SELECT m.conversation_id, p.run FROM paused_runs p JOIN messages m ON m.id = p.message_id",
     )?;
-    let rows = statement
-        .query_map([], |row| Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?)))?;
+    let rows = statement.query_map([], |row| {
+        Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+    })?;
     let mut paused = HashMap::new();
     for row in rows {
         let (conversation_id, run) = row?;
-        let (Ok(conversation_id), Ok(run)) =
-            (Uuid::parse_str(&conversation_id), serde_json::from_str::<Value>(&run))
-        else {
+        let (Ok(conversation_id), Ok(run)) = (
+            Uuid::parse_str(&conversation_id),
+            serde_json::from_str::<Value>(&run),
+        ) else {
             continue;
         };
         if let Some(mini_me) = mini_me_of(&run) {
@@ -89,9 +91,10 @@ fn rows(project: &ProjectSummary, conn: &Connection) -> AppResult<Vec<PausedAppr
         let Some(mini_me) = mini_me_of(&run) else {
             continue;
         };
-        let (Ok(message_id), Ok(conversation_id)) =
-            (Uuid::parse_str(&message_id), Uuid::parse_str(&conversation_id))
-        else {
+        let (Ok(message_id), Ok(conversation_id)) = (
+            Uuid::parse_str(&message_id),
+            Uuid::parse_str(&conversation_id),
+        ) else {
             continue;
         };
         approvals.push(PausedApproval {

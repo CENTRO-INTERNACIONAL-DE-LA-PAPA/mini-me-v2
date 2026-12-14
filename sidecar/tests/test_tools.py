@@ -15,7 +15,7 @@ COLUMNS = [{"name": "variety", "type": "text"}, {"name": "yield", "type": "numbe
 
 
 @pytest.mark.parametrize(
-    "name, content",
+    ("name", "content"),
     [
         ("report.xlsx", "x"),
         ("data/sample.csv", "x"),
@@ -29,7 +29,7 @@ def test_a_text_file_a_model_cannot_save(name, content):
 
 
 @pytest.mark.parametrize(
-    "columns, rows",
+    ("columns", "rows"),
     [
         (COLUMNS, [["Yungay"]]),
         (COLUMNS, [["Yungay", "12 kg"]]),
@@ -87,5 +87,6 @@ def test_wrong_arguments_and_faults_in_a_tool_are_told_apart():
     offered = {"needs": needs, "fails": fails}
     wrong = asyncio.run(run_tool(None, offered, {"name": "needs", "args": {}}))
     fault = asyncio.run(run_tool(None, offered, {"name": "fails", "args": {}}))
-    assert json.loads(wrong)["error"] and json.loads(fault)["error"]
+    assert json.loads(wrong)["error"]
+    assert json.loads(fault)["error"]
     assert json.loads(wrong)["error"] != json.loads(fault)["error"]

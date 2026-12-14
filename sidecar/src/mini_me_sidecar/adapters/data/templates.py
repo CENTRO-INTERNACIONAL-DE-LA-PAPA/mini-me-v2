@@ -104,7 +104,6 @@ class ChartChoice(BaseModel):
         return {**kept, "ignored_columns": [n for names in named for n in names]}
 
 
-
 def _column_names(value: Any) -> list[str]:
     """The column names in a slot's value, written as names or as `{"name": ...}` objects."""
     items = value if isinstance(value, list) else [value]
@@ -392,11 +391,9 @@ def _facet(datasets: list[Any], marks: list[Mark], column: str) -> tuple[list[An
     taken = any(c.name == "fy" for m in marks for c in m.channels)
     panel = Channel(name="fx" if taken else "fy", column=column)
     marks = [
-        m.model_copy(update={"channels": [*m.channels, panel]}) if m.dataset else m
-        for m in marks
+        m.model_copy(update={"channels": [*m.channels, panel]}) if m.dataset else m for m in marks
     ]
     return grouped, marks
-
 
 
 def unplaced_columns(choice: ChartChoice) -> list[str]:

@@ -80,8 +80,42 @@ cd sidecar && uv run pytest                       # Python sidecar
 cd src-tauri && cargo test                        # Rust core
 ```
 
-CI ([`ci.yml`](../.github/workflows/ci.yml)) runs the frontend, sidecar and Rust tests on
-every pull request into `dev` or `main`.
+CI ([`ci.yml`](../.github/workflows/ci.yml)) runs the frontend, sidecar and Rust tests, and the
+[checks](#checks), on every pull request into `dev` or `main`.
+
+## Checks
+
+Linters and formatters check the code style and the `CLAUDE.md` rules a tool can check. Run them
+all before pushing:
+
+```bash
+npm run lint      # every check, in every language; reports all problems, then fails if any
+npm run format    # rewrites the code in the shared format
+```
+
+One language at a time: `npm run lint:ui`, `lint:rust`, `lint:py` or `lint:shared`.
+
+| Code | Checks | Formatter | Config |
+|---|---|---|---|
+| UI and `scripts/` | ESLint, knip | Prettier | `eslint.config.js`, `knip.json`, `.prettierrc.json` |
+| Rust core | Clippy | rustfmt | `src-tauri/Cargo.toml` `[lints.clippy]` |
+| Sidecar and `run_code.py` | Ruff | Ruff | `sidecar/pyproject.toml` `[tool.ruff]` |
+| All | jscpd (blocks written twice), `scripts/check-conventions.mjs` | | `.jscpd.json` |
+
+Editors with the ESLint, Prettier, rust-analyzer and Ruff extensions read the same configs.
+`src/components/ui/` (shadcn) is formatted but not linted.
+
+The conventions script fails on divider comments, the `·` separator, skipped or ignored tests, and
+a Python import inside a function without a comment right above it saying why.
+
+When a rule is wrong for one line, silence it there and name the rule:
+`// eslint-disable-next-line <rule>`, `# noqa: <code>`, or
+`#[expect(clippy::<lint>, reason = "...")]`. When a rule makes code read worse than a person
+would write it, change the rule in its config instead, and say why in the pull request.
+
+Rust is pinned in `src-tauri/rust-toolchain.toml`, so Clippy reports the same warnings everywhere.
+To upgrade it, change the version there in its own pull request, together with the fixes for any
+new Clippy warnings.
 
 ## Evaluating the data Mini-Mes
 

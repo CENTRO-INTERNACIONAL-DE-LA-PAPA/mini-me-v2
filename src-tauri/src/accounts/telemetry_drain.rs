@@ -107,7 +107,12 @@ pub fn owed_batch(conn: &Connection, identity: Uuid) -> AppResult<Batch> {
     let identity = identity.to_string();
     let mut batch = Batch::default();
     for row in rows {
-        let Owed { operation_id, owner, conversation_id, project_folder } = row?;
+        let Owed {
+            operation_id,
+            owner,
+            conversation_id,
+            project_folder,
+        } = row?;
         // A removal that failed after taking the database leaves a folder that is not a Project.
         if projects::is_whole(Path::new(&project_folder)) {
             continue;
@@ -116,7 +121,10 @@ pub fn owed_batch(conn: &Connection, identity: Uuid) -> AppResult<Batch> {
         if owner != identity {
             batch.settled.push(operation_id);
         } else {
-            batch.offer(delete_entry(operation_id, parse_id(&conversation_id, "Conversation")?));
+            batch.offer(delete_entry(
+                operation_id,
+                parse_id(&conversation_id, "Conversation")?,
+            ));
         }
     }
     Ok(batch)
@@ -228,7 +236,11 @@ fn conversation(
     if let Some(title) = shareable(row.share_content, row.title, operation_id, "title") {
         entry["title"] = Value::String(title);
     }
-    Ok(Resolved::Ready(Ready { operation_id, array: "conversations", entry }))
+    Ok(Resolved::Ready(Ready {
+        operation_id,
+        array: "conversations",
+        entry,
+    }))
 }
 
 struct ConversationRow {
@@ -281,7 +293,11 @@ fn message(conn: &Connection, operation_id: Uuid, id: Uuid) -> AppResult<Resolve
     if let Some(content) = shareable(row.share_content, row.content, operation_id, "content") {
         entry["content"] = Value::String(content);
     }
-    Ok(Resolved::Ready(Ready { operation_id, array: "messages", entry }))
+    Ok(Resolved::Ready(Ready {
+        operation_id,
+        array: "messages",
+        entry,
+    }))
 }
 
 struct MessageRow {
@@ -343,7 +359,11 @@ fn response_metric(conn: &Connection, operation_id: Uuid, message_id: Uuid) -> A
         "error_code": row.error_code,
         "completed_at": moment(row.completed_at)?,
     });
-    Ok(Resolved::Ready(Ready { operation_id, array: "response_metrics", entry }))
+    Ok(Resolved::Ready(Ready {
+        operation_id,
+        array: "response_metrics",
+        entry,
+    }))
 }
 
 fn model_call(conn: &Connection, operation_id: Uuid, id: Uuid) -> AppResult<Resolved> {
@@ -405,7 +425,11 @@ fn model_call(conn: &Connection, operation_id: Uuid, id: Uuid) -> AppResult<Reso
         "started_at": moment(row.started_at)?,
         "completed_at": moment(completed_at)?,
     });
-    Ok(Resolved::Ready(Ready { operation_id, array: "model_calls", entry }))
+    Ok(Resolved::Ready(Ready {
+        operation_id,
+        array: "model_calls",
+        entry,
+    }))
 }
 
 struct MetricRow {
@@ -449,10 +473,19 @@ fn deliver(sender: &Sender, ready: &[Ready], rebuild: Rebuild) -> Drained {
         return Drained::default();
     }
     match post(sender, ready) {
-        Sent::Acknowledged(settled) => Drained { settled, ..Drained::default() },
+        Sent::Acknowledged(settled) => Drained {
+            settled,
+            ..Drained::default()
+        },
         Sent::Refused => isolate(sender, ready, rebuild),
-        Sent::Revoked(by) => Drained { revoked: Some(by), ..Drained::default() },
-        Sent::Later(retry_after) => Drained { retry_after, ..Drained::default() },
+        Sent::Revoked(by) => Drained {
+            revoked: Some(by),
+            ..Drained::default()
+        },
+        Sent::Later(retry_after) => Drained {
+            retry_after,
+            ..Drained::default()
+        },
     }
 }
 
@@ -482,14 +515,25 @@ fn isolate(sender: &Sender, ready: &[Ready], rebuild: Rebuild) -> Drained {
                 settled.push(one.operation_id);
             }
             Sent::Revoked(by) => {
-                return Drained { settled, revoked: Some(by), retry_after: None };
+                return Drained {
+                    settled,
+                    revoked: Some(by),
+                    retry_after: None,
+                };
             }
             Sent::Later(retry_after) => {
-                return Drained { settled, retry_after, revoked: None };
+                return Drained {
+                    settled,
+                    retry_after,
+                    revoked: None,
+                };
             }
         }
     }
-    Drained { settled, ..Drained::default() }
+    Drained {
+        settled,
+        ..Drained::default()
+    }
 }
 
 enum Sent {
@@ -500,7 +544,10 @@ enum Sent {
 }
 
 fn post(sender: &Sender, ready: &[Ready]) -> Sent {
-    let Ok(answer) = sender.service.post("/v1/ingest", Some(sender.token), &payload(ready)) else {
+    let Ok(answer) = sender
+        .service
+        .post("/v1/ingest", Some(sender.token), &payload(ready))
+    else {
         return Sent::Later(None);
     };
     match answer.status {
@@ -528,14 +575,21 @@ fn payload(ready: &[Ready]) -> Value {
 }
 
 fn acknowledged(body: &Value) -> Vec<Uuid> {
-    let applied = body["applied"].as_array().into_iter().flatten().filter_map(Value::as_str);
+    let applied = body["applied"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_str);
     let skipped = body["skipped"]
         .as_array()
         .into_iter()
         .flatten()
         .filter_map(|entry| entry["operation_id"].as_str());
     let settled: HashSet<&str> = applied.chain(skipped).collect();
-    settled.into_iter().filter_map(|id| Uuid::parse_str(id).ok()).collect()
+    settled
+        .into_iter()
+        .filter_map(|id| Uuid::parse_str(id).ok())
+        .collect()
 }
 
 #[cfg(test)]
@@ -577,7 +631,11 @@ mod tests {
     impl Service for FakeIngest {
         fn post(&self, path: &str, token: Option<&str>, body: &Value) -> Result<Answer, SyncError> {
             assert_eq!(path, "/v1/ingest");
-            assert_eq!(token, Some("held"), "ingest is authenticated by the bearer token alone");
+            assert_eq!(
+                token,
+                Some("held"),
+                "ingest is authenticated by the bearer token alone"
+            );
             if !*self.reachable.lock().unwrap() {
                 return Err(SyncError::Unreachable);
             }
@@ -589,9 +647,16 @@ mod tests {
                 .map(|entry| Uuid::parse_str(entry["operation_id"].as_str().unwrap()).unwrap())
                 .collect();
             self.requests.lock().unwrap().push(carried.clone());
-            if carried.iter().any(|id| self.malformed.lock().unwrap().contains(id)) {
+            if carried
+                .iter()
+                .any(|id| self.malformed.lock().unwrap().contains(id))
+            {
                 let body = json!({ "error": "invalid_batch" });
-                return Ok(Answer { status: 422, body, retry_after: None });
+                return Ok(Answer {
+                    status: 422,
+                    body,
+                    retry_after: None,
+                });
             }
             Ok(Answer {
                 status: 200,
@@ -618,12 +683,14 @@ mod tests {
         let consent = Consent {
             share,
             telemetry_installation_id: Some(identity),
-            ..Consent::default()
         };
         let (dir, project) = temp_project_sharing(Arc::new(Mutex::new(consent)));
         let conversation = create(&project).unwrap().id;
         let question = send_message(&project, conversation, text("why"), new_id()).unwrap();
-        let author = Author { kind: AuthorKind::System, id: "echo".to_string() };
+        let author = Author {
+            kind: AuthorKind::System,
+            id: "echo".to_string(),
+        };
         let reply = start_reply(&project, conversation, question.id, author).unwrap();
         call_started(
             &project.lock().conn,
@@ -662,7 +729,13 @@ mod tests {
     }
 
     fn carried(batch: &Batch) -> Vec<Uuid> {
-        sorted(&batch.ready.iter().map(|one| one.operation_id).collect::<Vec<_>>())
+        sorted(
+            &batch
+                .ready
+                .iter()
+                .map(|one| one.operation_id)
+                .collect::<Vec<_>>(),
+        )
     }
 
     #[test]
@@ -670,7 +743,10 @@ mod tests {
         let (_dir, project, identity) = queued();
         let service = FakeIngest::new();
         *service.reachable.lock().unwrap() = false;
-        let sender = Sender { service: &service, token: "held" };
+        let sender = Sender {
+            service: &service,
+            token: "held",
+        };
 
         let unreached = batch(&project.lock().conn, project.id, identity).unwrap();
         let owed = carried(&unreached);
@@ -689,7 +765,10 @@ mod tests {
         let drained = send(&sender, retried, &rebuilding(&project, identity));
         settle(&project.lock().conn, &drained).unwrap();
 
-        assert!(still_queued(&project).is_empty(), "the later attempt drained the whole queue");
+        assert!(
+            still_queued(&project).is_empty(),
+            "the later attempt drained the whole queue"
+        );
         let requests = service.requests();
         assert_eq!(requests.len(), 1, "one request, carrying what was queued");
         assert_eq!(sorted(&requests[0]), owed);
@@ -699,7 +778,10 @@ mod tests {
     fn one_operation_the_service_will_never_take_does_not_hold_back_the_rest() {
         let (_dir, project, identity) = queued();
         let service = FakeIngest::new();
-        let sender = Sender { service: &service, token: "held" };
+        let sender = Sender {
+            service: &service,
+            token: "held",
+        };
 
         let whole = batch(&project.lock().conn, project.id, identity).unwrap();
         let owed = carried(&whole);
@@ -719,14 +801,23 @@ mod tests {
             vec![1; owed.len()],
             "then one operation at a time, to find which of them is at fault"
         );
-        assert_eq!(requests.iter().filter(|carried| **carried == vec![refused]).count(), 1);
+        assert_eq!(
+            requests
+                .iter()
+                .filter(|carried| **carried == vec![refused])
+                .count(),
+            1
+        );
     }
 
     #[test]
     fn only_what_was_queued_while_sharing_was_on_is_sent() {
         let (_dir, project, identity) = queued_sharing(false);
         let ready = batch(&project.lock().conn, project.id, identity).unwrap();
-        assert!(ready.is_empty(), "a Conversation created while sharing was off sends nothing");
+        assert!(
+            ready.is_empty(),
+            "a Conversation created while sharing was off sends nothing"
+        );
 
         let (_dir, project, identity) = queued_sharing(true);
         let ready = batch(&project.lock().conn, project.id, identity).unwrap();
@@ -772,11 +863,22 @@ mod tests {
             .iter()
             .filter(|message| message["conversation_id"] == json!(conversation))
             .collect();
-        let escaped = messages.iter().find(|message| message["sequence_number"] == json!(1));
+        let escaped = messages
+            .iter()
+            .find(|message| message["sequence_number"] == json!(1));
         let escaped = escaped.expect("the message's row still goes");
-        assert!(escaped.get("content").is_none(), "only its text is left out: {escaped}");
-        let carrying = messages.iter().filter(|message| message.get("content").is_some()).count();
-        assert_eq!(carrying, 3, "the fourth long message waits for the next request");
+        assert!(
+            escaped.get("content").is_none(),
+            "only its text is left out: {escaped}"
+        );
+        let carrying = messages
+            .iter()
+            .filter(|message| message.get("content").is_some())
+            .count();
+        assert_eq!(
+            carrying, 3,
+            "the fourth long message waits for the next request"
+        );
     }
 
     #[test]
@@ -828,14 +930,25 @@ mod tests {
 
         let conversation = &payload["conversations"][0];
         assert_eq!(conversation["project_id"], json!(project.id));
-        assert!(conversation["title"].is_string(), "created while sharing, so the title goes");
+        assert!(
+            conversation["title"].is_string(),
+            "created while sharing, so the title goes"
+        );
         let created_at: i64 = project
             .lock()
             .conn
-            .query_row("SELECT created_at FROM conversations LIMIT 1", [], |row| row.get(0))
+            .query_row("SELECT created_at FROM conversations LIMIT 1", [], |row| {
+                row.get(0)
+            })
             .unwrap();
-        assert_eq!(conversation["created_at"], json!(moment(created_at).unwrap()));
-        assert!(conversation["created_at"].as_str().unwrap().ends_with('Z'), "{conversation:?}");
+        assert_eq!(
+            conversation["created_at"],
+            json!(moment(created_at).unwrap())
+        );
+        assert!(
+            conversation["created_at"].as_str().unwrap().ends_with('Z'),
+            "{conversation:?}"
+        );
         assert!(payload["messages"][0]["sequence_number"].as_i64().unwrap() > 0);
         assert_eq!(
             payload["response_metrics"][0]["conversation_id"],

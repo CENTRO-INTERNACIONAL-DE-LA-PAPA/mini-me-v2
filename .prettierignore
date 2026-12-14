@@ -1,0 +1,11 @@
+*.md
+*.yml
+*.yaml
+*.json
+*.html
+src-tauri/
+sidecar/*
+!sidecar/evals/
+sidecar/evals/*
+!sidecar/evals/*.js
+graphify-out/

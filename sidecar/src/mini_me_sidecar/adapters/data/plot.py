@@ -112,9 +112,7 @@ def _missing_note(dropped: int) -> str:
 
 
 def _used_columns(chart: ChartDescription, dataset: str) -> list[str]:
-    named = [
-        c.column for m in chart.marks if m.dataset == dataset for c in m.channels if c.column
-    ]
+    named = [c.column for m in chart.marks if m.dataset == dataset for c in m.channels if c.column]
     return list(dict.fromkeys(named))
 
 
@@ -393,8 +391,10 @@ def chart_assumptions(
         assumptions.append(
             (
                 f"Sampled {shown:,} of {total:,} points so the chart fits the 2 MiB limit",
-                f'Filter or aggregate the table before plotting "{choice.title}" so all points '
-                "fit.",
+                (
+                    f'Filter or aggregate the table before plotting "{choice.title}" so all points '
+                    "fit."
+                ),
             )
         )
     for scale in result.dropped_log_scales:

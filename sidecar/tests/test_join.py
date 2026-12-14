@@ -12,4 +12,3 @@ def test_left_join_counts_unmatched_keys_across_types():
     assert (stats.left_rows, stats.right_rows, stats.rows) == (3, 3, 3)
     assert (stats.left_unmatched, stats.right_unmatched) == (1, 1)
     assert list(result["site"].fillna("")) == ["A", "A", ""]
-

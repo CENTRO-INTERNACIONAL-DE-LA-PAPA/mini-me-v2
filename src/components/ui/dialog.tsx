@@ -1,9 +1,9 @@
-import * as React from "react"
-import { Dialog as DialogPrimitive } from "@base-ui/react/dialog"
-import { cn } from "@/lib/utils"
+import * as React from "react";
+import { Dialog as DialogPrimitive } from "@base-ui/react/dialog";
+import { cn } from "@/lib/utils";
 
 function Dialog({ ...props }: DialogPrimitive.Root.Props) {
-  return <DialogPrimitive.Root data-slot="dialog" {...props} />
+  return <DialogPrimitive.Root data-slot="dialog" {...props} />;
 }
 
 function DialogContent({ className, children, ...props }: DialogPrimitive.Popup.Props) {
@@ -17,24 +17,20 @@ function DialogContent({ className, children, ...props }: DialogPrimitive.Popup.
         data-slot="dialog-content"
         className={cn(
           "fixed top-1/2 left-1/2 z-50 grid w-full max-w-[calc(100%-2rem)] -translate-x-1/2 -translate-y-1/2 gap-6 rounded-2xl bg-card p-6 text-foreground duration-200 outline-none sm:max-w-md data-open:animate-in data-open:fade-in-0 data-closed:animate-out data-closed:fade-out-0",
-          className
+          className,
         )}
         {...props}
       >
         {children}
       </DialogPrimitive.Popup>
     </DialogPrimitive.Portal>
-  )
+  );
 }
 
 function DialogFooter({ className, ...props }: React.ComponentProps<"div">) {
   return (
-    <div
-      data-slot="dialog-footer"
-      className={cn("flex justify-end gap-2", className)}
-      {...props}
-    />
-  )
+    <div data-slot="dialog-footer" className={cn("flex justify-end gap-2", className)} {...props} />
+  );
 }
 
 function DialogTitle({ className, ...props }: DialogPrimitive.Title.Props) {
@@ -44,7 +40,7 @@ function DialogTitle({ className, ...props }: DialogPrimitive.Title.Props) {
       className={cn("font-serif text-tool-title font-medium text-foreground", className)}
       {...props}
     />
-  )
+  );
 }
 
 function DialogDescription({ className, ...props }: DialogPrimitive.Description.Props) {
@@ -54,7 +50,7 @@ function DialogDescription({ className, ...props }: DialogPrimitive.Description.
       className={cn("text-ui text-muted-foreground", className)}
       {...props}
     />
-  )
+  );
 }
 
-export { Dialog, DialogContent, DialogDescription, DialogFooter, DialogTitle }
+export { Dialog, DialogContent, DialogDescription, DialogFooter, DialogTitle };

@@ -17,12 +17,7 @@ interface CodeOutputData {
 }
 
 function CodeOutput({ preview, sourceAssetId, projectId }: RendererProps) {
-  const {
-    printed,
-    error,
-    saved = [],
-    dropped = [],
-  } = (preview ?? {}) as CodeOutputData;
+  const { printed, error, saved = [], dropped = [] } = (preview ?? {}) as CodeOutputData;
   const openFile = useOpenFile(projectId);
   const [openError, setOpenError] = useState<string | null>(null);
 
@@ -55,20 +50,14 @@ function CodeOutput({ preview, sourceAssetId, projectId }: RendererProps) {
         {printed ? (
           <pre className={`max-h-96 ${CODE_BLOCK}`}>{printed}</pre>
         ) : (
-          !error && (
-            <p className="text-meta text-muted-foreground">
-              The code printed nothing.
-            </p>
-          )
+          !error && <p className="text-meta text-muted-foreground">The code printed nothing.</p>
         )}
         {error && (
           <>
             <ErrorText>
               {error.type}: {error.message}
             </ErrorText>
-            {error.traceback && (
-              <pre className={`max-h-96 ${CODE_BLOCK}`}>{error.traceback}</pre>
-            )}
+            {error.traceback && <pre className={`max-h-96 ${CODE_BLOCK}`}>{error.traceback}</pre>}
           </>
         )}
         {saved.length > 0 && (
@@ -79,8 +68,7 @@ function CodeOutput({ preview, sourceAssetId, projectId }: RendererProps) {
                 id={file.asset_id ?? null}
                 name={file.name ?? ""}
                 onOpen={() =>
-                  file.asset_id &&
-                  openFile(file.asset_id, !!file.name && isDocument(file.name))
+                  file.asset_id && openFile(file.asset_id, !!file.name && isDocument(file.name))
                 }
               />
             ))}
@@ -88,8 +76,7 @@ function CodeOutput({ preview, sourceAssetId, projectId }: RendererProps) {
         )}
         {dropped.length > 0 && (
           <p className="text-meta text-muted-foreground">
-            Not saved:{" "}
-            {dropped.map((file) => `${file.name} (${file.reason})`).join(", ")}
+            Not saved: {dropped.map((file) => `${file.name} (${file.reason})`).join(", ")}
           </p>
         )}
         {openError && <ErrorText>{openError}</ErrorText>}

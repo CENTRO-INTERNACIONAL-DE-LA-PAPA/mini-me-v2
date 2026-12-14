@@ -42,7 +42,9 @@ describe("pythonPackage", () => {
       license: "MIT",
       repository: "https://github.com/langchain-ai/langsmith-sdk",
     });
-    const whole = metadataHeaders("Name: pandas\nLicense: BSD 3-Clause License\n         \n  Copyright");
+    const whole = metadataHeaders(
+      "Name: pandas\nLicense: BSD 3-Clause License\n         \n  Copyright",
+    );
     expect(pythonPackage(whole).license).toBe("BSD 3-Clause License");
     const classified = metadataHeaders(
       "Name: six\nLicense: UNKNOWN\nClassifier: License :: OSI Approved :: MIT License",
@@ -64,7 +66,10 @@ describe("shippedCrates", () => {
         ],
       },
     };
-    expect(shippedCrates(metadata, "mini-me").map((c) => c.name)).toEqual(["serde", "serde_derive"]);
+    expect(shippedCrates(metadata, "mini-me").map((c) => c.name)).toEqual([
+      "serde",
+      "serde_derive",
+    ]);
   });
 });
 

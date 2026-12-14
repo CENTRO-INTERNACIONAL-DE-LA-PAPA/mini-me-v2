@@ -99,12 +99,13 @@ export function FilesView({ project, onOpenConversation, onOpenDocument, onChang
     }
   }
 
-
   const needle = query.trim().toLowerCase();
   const shown = entries.filter(
     (entry) =>
       (tab === "all" ||
-        (tab === "outputs" ? entry.source === "generated" : fileKind(entry.media_type, entry.name) === tab)) &&
+        (tab === "outputs"
+          ? entry.source === "generated"
+          : fileKind(entry.media_type, entry.name) === tab)) &&
       (!needle || entry.name.toLowerCase().includes(needle)),
   );
   const total = entries.reduce((sum, entry) => sum + entry.size_bytes, 0);
@@ -112,9 +113,7 @@ export function FilesView({ project, onOpenConversation, onOpenDocument, onChang
   return (
     <SheetPage
       title="Files"
-      description={
-        `${count(entries.length, "file")} (${formatSize(total)})`
-      }
+      description={`${count(entries.length, "file")} (${formatSize(total)})`}
       actions={
         <>
           <Button ref={uploadButton} onClick={upload}>

@@ -24,9 +24,7 @@ DATE_LIKE = re.compile(r"^\s*\d{1,4}[-/.]\d{1,2}[-/.]\d{1,4}([ T]\d{1,2}:\d{2}(:
 
 XLSX = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
 
-NO_TABLE = (
-    "Reference a CSV, TSV or Excel (.xlsx) file with # or a table with $, or attach a file."
-)
+NO_TABLE = "Reference a CSV, TSV or Excel (.xlsx) file with # or a table with $, or attach a file."
 
 
 @dataclass

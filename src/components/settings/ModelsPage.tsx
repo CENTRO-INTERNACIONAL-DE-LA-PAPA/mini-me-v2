@@ -30,10 +30,17 @@ const API_FORMATS: { id: ApiFormat; name: string }[] = [
   { id: "anthropic", name: "Anthropic-compatible" },
 ];
 
-export function ModelsPage({ settings, onChanged }: { settings: AiSettings; onChanged: () => void }) {
+export function ModelsPage({
+  settings,
+  onChanged,
+}: {
+  settings: AiSettings;
+  onChanged: () => void;
+}) {
   return (
     <>
-      <PageTitle className="mb-7"
+      <PageTitle
+        className="mb-7"
         title="Models & keys"
         description="Mini-Mes call the AI model you choose here, with your own key. Keys are kept in your system's keychain and are only sent to their provider."
       />
@@ -114,8 +121,8 @@ function ModelRow({ settings, onSaved }: { settings: AiSettings; onSaved: () => 
         htmlFor="model"
         description={
           <>
-            Used by every Mini-Me that calls an AI model, such as Scribe. Type the model ID
-            exactly as the provider lists it.
+            Used by every Mini-Me that calls an AI model, such as Scribe. Type the model ID exactly
+            as the provider lists it.
           </>
         }
         status={status}

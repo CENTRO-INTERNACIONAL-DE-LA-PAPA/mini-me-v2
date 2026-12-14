@@ -285,9 +285,7 @@ function Main({
       return scrolling(<AvatarDebugView onClose={() => onNavigate({ kind: "settings" })} />);
     case "components":
       return scrolling(
-        <ComponentsDebugView
-          onClose={() => onNavigate({ kind: "settings", page: "developer" })}
-        />,
+        <ComponentsDebugView onClose={() => onNavigate({ kind: "settings", page: "developer" })} />,
       );
     case "library":
       return scrolling(<LibraryView tab={view.tab ?? "mini-mes"} onOpen={onNavigate} />);

@@ -1,7 +1,8 @@
 """Compiles a Workflow to a LangGraph graph that only orders the Steps; an `Env` runs them."""
 
 import operator
-from typing import Annotated, Any, Awaitable, Callable, Protocol, TypedDict
+from collections.abc import Awaitable, Callable
+from typing import Annotated, Any, Protocol, TypedDict
 
 from langgraph.checkpoint.base import BaseCheckpointSaver
 from langgraph.graph import END, START, StateGraph
@@ -95,7 +96,8 @@ class _Builder:
             else:
                 link(entry)
             link = step_link
-        assert first is not None and link is not None, "the core refuses empty lists"
+        assert first is not None, "the core refuses empty lists"
+        assert link is not None, "the core refuses empty lists"
         return first, link
 
     def edge_from(self, source: str) -> Callable[[str], None]:

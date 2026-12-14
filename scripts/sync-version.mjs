@@ -16,11 +16,17 @@ if (version === null) {
   process.exit(1);
 }
 
-const current = [JSON.parse(read("package.json")).version, JSON.parse(read("package-lock.json")).version];
+const current = [
+  JSON.parse(read("package.json")).version,
+  JSON.parse(read("package-lock.json")).version,
+];
 if (current.every((found) => found === version)) {
   console.log(`package.json and package-lock.json already say ${version}.`);
 } else {
   // Through a shell, because npm is a .cmd file on Windows; `version` is only digits and dots.
-  execSync(`npm version ${version} --no-git-tag-version --allow-same-version`, { cwd: root, stdio: "ignore" });
+  execSync(`npm version ${version} --no-git-tag-version --allow-same-version`, {
+    cwd: root,
+    stdio: "ignore",
+  });
   console.log(`Set the version to ${version} in package.json and package-lock.json.`);
 }

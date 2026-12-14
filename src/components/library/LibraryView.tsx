@@ -128,7 +128,9 @@ function GroupFilter({
     <ToggleGroup
       aria-label="Filter by group"
       value={[group ?? ALL_GROUPS]}
-      onValueChange={(value) => value.length > 0 && onSelect(value[0] === ALL_GROUPS ? null : value[0])}
+      onValueChange={(value) =>
+        value.length > 0 && onSelect(value[0] === ALL_GROUPS ? null : value[0])
+      }
     >
       {[null, ...groups].map((g) => (
         <ToggleGroupItem key={g ?? ALL_GROUPS} value={g ?? ALL_GROUPS}>
@@ -206,9 +208,7 @@ function TraitLists({
                 ))}
               </span>
             )}
-            {users.length === 0
-              ? "Not used yet"
-              : count(users.length, "Mini-Me")}
+            {users.length === 0 ? "Not used yet" : count(users.length, "Mini-Me")}
           </span>
         }
         onOpen={() => onOpen({ kind: "trait", id: t.id })}
@@ -281,8 +281,8 @@ function Problems({ library }: { library: Library }) {
     <Card render={<section />} className="gap-0 text-meta">
       {library.unreadable ? (
         <p className="text-destructive">
-          Your Mini-Mes and Traits could not be read, so they can't be changed until
-          library.json is fixed: {library.unreadable}
+          Your Mini-Mes and Traits could not be read, so they can't be changed until library.json is
+          fixed: {library.unreadable}
         </p>
       ) : (
         <>

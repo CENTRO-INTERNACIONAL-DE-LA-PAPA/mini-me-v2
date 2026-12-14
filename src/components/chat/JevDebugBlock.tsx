@@ -91,7 +91,7 @@ export function JevDebugBlock({
           {record.asked && (
             <div className="flex flex-col gap-1">
               <p className="text-foreground">What Jev was asked</p>
-              <pre className="font-mono whitespace-pre-wrap wrap-anywhere">
+              <pre className="font-mono wrap-anywhere whitespace-pre-wrap">
                 {JSON.stringify(record.asked.state, null, 2)}
               </pre>
               {Object.entries(record.asked.questions).map(([id, question]) => (

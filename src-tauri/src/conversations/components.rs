@@ -31,7 +31,10 @@ pub fn check(
         ));
     }
     if text.trim().is_empty() {
-        return Err(AppError::new("invalid_component", "The component's text is empty."));
+        return Err(AppError::new(
+            "invalid_component",
+            "The component's text is empty.",
+        ));
     }
     if serde_json::to_vec(preview)?.len() > MAX_PREVIEW_BYTES {
         return Err(AppError::new(
@@ -75,7 +78,8 @@ mod tests {
     #[test]
     fn a_traits_component_needs_text_a_small_preview_a_known_source_and_a_kind_traits_may_add() {
         let (_dir, project) = temp_project();
-        let asset = assets::import_bytes(&project, "trial.csv", "text/csv", b"yield\n1", &user()).unwrap();
+        let asset =
+            assets::import_bytes(&project, "trial.csv", "text/csv", b"yield\n1", &user()).unwrap();
         let state = project.lock();
         let code = |kind, preview: &Value, text, source| {
             check(&state, kind, (preview, text), source)

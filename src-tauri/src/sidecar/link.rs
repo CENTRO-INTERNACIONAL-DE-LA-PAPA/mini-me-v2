@@ -449,7 +449,10 @@ mod tests {
 
     #[test]
     fn unknown_types_and_unreadable_lines_are_tolerated() {
-        assert_eq!(parse_line(r#"{"type":"something.new"}"#), Some(SidecarFrame::Unknown));
+        assert_eq!(
+            parse_line(r#"{"type":"something.new"}"#),
+            Some(SidecarFrame::Unknown)
+        );
         assert_eq!(parse_line("not json"), None);
         assert_eq!(parse_line(r#"{"no_type":1}"#), None);
         assert_eq!(
@@ -474,8 +477,7 @@ mod tests {
     #[test]
     fn the_fixture_frames_round_trip() {
         let fixture: Value =
-            serde_json::from_str(include_str!("../../fixtures/sidecar-frames.json"))
-                .unwrap();
+            serde_json::from_str(include_str!("../../fixtures/sidecar-frames.json")).unwrap();
         for original in fixture["core_to_sidecar"].as_array().unwrap() {
             let frame: CoreFrame = serde_json::from_value(original.clone())
                 .unwrap_or_else(|e| panic!("cannot parse {original}: {e}"));

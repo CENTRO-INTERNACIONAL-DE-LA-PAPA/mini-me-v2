@@ -33,8 +33,10 @@ async def save(saver: BaseCheckpointSaver, thread_id: str) -> str:
     found = await saver.aget_tuple({"configurable": {"thread_id": thread_id}})
     if found is None:
         raise RuntimeError("the paused run has no checkpoint")
-    writes = [[task, channel, *_pack(SERDE.dumps_typed(value))]
-              for task, channel, value in found.pending_writes or []]
+    writes = [
+        [task, channel, *_pack(SERDE.dumps_typed(value))]
+        for task, channel, value in found.pending_writes or []
+    ]
     return json.dumps(
         {
             "format": FORMAT,

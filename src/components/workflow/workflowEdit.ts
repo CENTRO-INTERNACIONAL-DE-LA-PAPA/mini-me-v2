@@ -2,7 +2,7 @@ import type { WorkflowStep } from "../../protocol/types";
 import { nextStepId } from "../library/library";
 
 /** One level down from a list of Steps: into a branch or the loop of the Step at `step`. */
-export type PathPart = { step: number; branch: number } | { step: number; loop: true };
+type PathPart = { step: number; branch: number } | { step: number; loop: true };
 
 /** A list of Steps, by the path from the Workflow's top-level list (`[]`). */
 export type ListPath = PathPart[];

@@ -25,13 +25,7 @@ import { isDocument, outputIcon } from "../files/files";
 import { MiniMePill } from "../minime/MiniMePill";
 import { ProjectMenu } from "../shell/ItemMenu";
 import { SheetPage, SheetSection } from "../shell/Sheet";
-import {
-  findNamed,
-  headerLine,
-  relativeInSentence,
-  shownOutputs,
-  summaryParts,
-} from "./overview";
+import { findNamed, headerLine, relativeInSentence, shownOutputs, summaryParts } from "./overview";
 import { useMiniMes } from "../../hooks/useMiniMes";
 import { ErrorText } from "../shell/ErrorText";
 
@@ -193,9 +187,7 @@ export function OverviewView({
           )}
         </div>
 
-        <SheetSection
-          title="Latest outputs"
-        >
+        <SheetSection title="Latest outputs">
           {shown.length === 0 ? (
             <Empty>
               <EmptyDescription>
@@ -232,7 +224,12 @@ export function OverviewView({
             </ul>
           )}
           {!all && overview.outputs.length > shown.length && (
-            <Button variant="secondary" size="sm" className="self-start" onClick={() => setAll(true)}>
+            <Button
+              variant="secondary"
+              size="sm"
+              className="self-start"
+              onClick={() => setAll(true)}
+            >
               Show all {overview.outputs.length}
             </Button>
           )}

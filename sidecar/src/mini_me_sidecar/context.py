@@ -88,7 +88,7 @@ class Model:
     api_format: str | None = None
 
     @classmethod
-    def from_frame(cls, raw: dict[str, Any]) -> "Model":
+    def from_frame(cls, raw: dict[str, Any]) -> Model:
         endpoint, api_format = raw.get("endpoint"), raw.get("api_format")
         return cls(
             provider=str(raw.get("provider", "")),
@@ -105,7 +105,7 @@ class CallContext:
     def __init__(
         self,
         link: Link,
-        requests: "Requests",
+        requests: Requests,
         call_id: str,
         start: dict[str, Any],
         run_id: str = "",
@@ -122,9 +122,7 @@ class CallContext:
             name=str(trait.get("name", "")),
             instructions=trait.get("instructions"),
         )
-        self.model = (
-            Model.from_frame(model) if isinstance(model, dict) else None
-        )
+        self.model = Model.from_frame(model) if isinstance(model, dict) else None
         self.project_id: str | None = context.get("project_id")
         self.conversation_id: str | None = context.get("conversation_id")
         self.message: dict[str, Any] = context.get("message") or {}

@@ -70,23 +70,44 @@ def traits(env: FakeEnv) -> list[str]:
 
 def test_an_empty_branch_skips_to_the_next_step_and_leaves_the_earlier_output():
     env = FakeEnv(["skip", "skip"])
-    steps = [{"id": "a", "trait": "t"},
-             {"id": "middle", "type": "condition", "question": "?", "branches": [
-                 {"label": "run", "steps": [{"id": "m", "trait": "t"}]},
-                 {"label": "skip", "steps": []}]},
-             {"id": "b", "trait": "t"},
-             {"id": "last", "type": "condition", "question": "?", "branches": [
-                 {"label": "run", "steps": [{"id": "l", "trait": "t"}]},
-                 {"label": "skip", "steps": []}]}]
+    steps = [
+        {"id": "a", "trait": "t"},
+        {
+            "id": "middle",
+            "type": "condition",
+            "question": "?",
+            "branches": [
+                {"label": "run", "steps": [{"id": "m", "trait": "t"}]},
+                {"label": "skip", "steps": []},
+            ],
+        },
+        {"id": "b", "trait": "t"},
+        {
+            "id": "last",
+            "type": "condition",
+            "question": "?",
+            "branches": [
+                {"label": "run", "steps": [{"id": "l", "trait": "t"}]},
+                {"label": "skip", "steps": []},
+            ],
+        },
+    ]
     result, _, _ = run(steps, env)
     assert traits(env) == ["a", "b"]
     assert env.seen["b"] == ["a"]
     assert output(result) == "b output"
 
     env = FakeEnv()
-    steps = [{"id": "split", "type": "parallel", "branches": [
-        {"label": "A", "steps": [{"id": "a", "trait": "t"}]},
-        {"label": "B", "steps": []}]}]
+    steps = [
+        {
+            "id": "split",
+            "type": "parallel",
+            "branches": [
+                {"label": "A", "steps": [{"id": "a", "trait": "t"}]},
+                {"label": "B", "steps": []},
+            ],
+        }
+    ]
     result, _, _ = run(steps, env)
     assert traits(env) == ["a"]
     assert output(result) == "## A\n\na output"
@@ -94,13 +115,21 @@ def test_an_empty_branch_skips_to_the_next_step_and_leaves_the_earlier_output():
 
 def test_a_loop_stops_at_its_limit_without_asking_again():
     env = FakeEnv(["repeat"])
-    steps = [{"id": "again", "type": "loop", "question": "?", "max_iterations": 2,
-              "steps": [{"id": "refute", "trait": "t"}]},
-             {"id": "after", "trait": "t"}]
+    steps = [
+        {
+            "id": "again",
+            "type": "loop",
+            "question": "?",
+            "max_iterations": 2,
+            "steps": [{"id": "refute", "trait": "t"}],
+        },
+        {"id": "after", "trait": "t"},
+    ]
     result, _, _ = run(steps, env)
     assert traits(env) == ["refute", "refute", "after"]
     assert env.seen["after"] == ["refute", "refute"]
-    assert ("decide", "again") in env.events and env.answers == []
+    assert ("decide", "again") in env.events
+    assert env.answers == []
     assert output(result) == "after output"
 
 
@@ -121,11 +150,24 @@ def resumed(
 
 
 def test_a_run_paused_at_an_approval_resumes_from_its_saved_state():
-    steps = [{"id": "plan", "trait": "t"},
-             {"id": "pick", "type": "condition", "question": "?", "branches": [
-                 {"label": "go", "steps": [{"id": "ask", "type": "approval", "prompt": "?"},
-                                           {"id": "experiment", "trait": "t"}]},
-                 {"label": "stop", "steps": [{"id": "other", "trait": "t"}]}]}]
+    steps = [
+        {"id": "plan", "trait": "t"},
+        {
+            "id": "pick",
+            "type": "condition",
+            "question": "?",
+            "branches": [
+                {
+                    "label": "go",
+                    "steps": [
+                        {"id": "ask", "type": "approval", "prompt": "?"},
+                        {"id": "experiment", "trait": "t"},
+                    ],
+                },
+                {"label": "stop", "steps": [{"id": "other", "trait": "t"}]},
+            ],
+        },
+    ]
     env = FakeEnv(["go"])
     result, saver, thread = run(steps, env)
     assert result["__interrupt__"][0].value == {"step_id": "ask", "prompt": None}
@@ -137,10 +179,11 @@ def test_a_run_paused_at_an_approval_resumes_from_its_saved_state():
     assert later.seen["experiment"] == ["plan"]
     assert output(done) == "experiment output"
 
-    steps = [{"id": "plan", "trait": "t"},
-             {"id": "ask", "type": "approval", "prompt": "Ask what is unclear",
-              "questions_by": "model"},
-             {"id": "after", "trait": "t"}]
+    steps = [
+        {"id": "plan", "trait": "t"},
+        {"id": "ask", "type": "approval", "prompt": "Ask what is unclear", "questions_by": "model"},
+        {"id": "after", "trait": "t"},
+    ]
     env = FakeEnv()
     result, saver, thread = run(steps, env)
     assert result["__interrupt__"][0].value["prompt"] == "questions after ['plan']"

@@ -1,4 +1,4 @@
-import { useEffect, useRef } from "react";
+import { useEffect, useEffectEvent, useRef } from "react";
 import { api } from "../../api";
 import { useMiniMes } from "../../hooks/useMiniMes";
 import { startPlayground } from "./playground";
@@ -11,12 +11,15 @@ export function MiniMePlayground() {
   const layer = useRef<HTMLDivElement>(null);
 
   const ids = miniMes.map((m) => m.id).join();
+  const spawnAll = useEffectEvent((game: ReturnType<typeof startPlayground>) =>
+    game.spawnAll(miniMes),
+  );
   useEffect(() => {
-    if (!layer.current || miniMes.length === 0) return;
+    if (!layer.current || !ids) return;
     const game = startPlayground(layer.current);
     api
       .getHomeSettings()
-      .then((home) => home.show_mini_mes && game.spawnAll(miniMes))
+      .then((home) => home.show_mini_mes && spawnAll(game))
       .catch(() => {});
 
     let recent: string[] = [];
@@ -28,7 +31,7 @@ export function MiniMePlayground() {
       if (typing) return;
       const result = pressKey(recent, event.key);
       recent = result.recent;
-      if (result.matched) game.spawnAll(miniMes);
+      if (result.matched) spawnAll(game);
     };
     window.addEventListener("keydown", keydown);
     return () => {

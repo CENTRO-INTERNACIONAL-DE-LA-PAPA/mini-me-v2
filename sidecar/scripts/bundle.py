@@ -23,13 +23,33 @@ FULL_VERSION = re.compile(r"cpython-\d+\.\d+\.\d+-")
 # Parts of the standard library the sidecar never uses; removing them keeps the installer
 # smaller. Patterns are matched under the runtime's library folder.
 UNUSED_STDLIB = [
-    "test", "idlelib", "tkinter", "turtledemo", "ensurepip", "lib2to3", "pydoc_data", "venv",
-    "__phello__", "site-packages", "config-3.*", "lib-dynload/_tkinter*",
+    "test",
+    "idlelib",
+    "tkinter",
+    "turtledemo",
+    "ensurepip",
+    "lib2to3",
+    "pydoc_data",
+    "venv",
+    "__phello__",
+    "site-packages",
+    "config-3.*",
+    "lib-dynload/_tkinter*",
 ]
 
 UNUSED_RUNTIME = [
-    "include", "tcl", "DLLs/tcl*", "DLLs/tk*", "DLLs/_tkinter*", "lib/pkgconfig", "lib/tcl[0-9]*",
-    "lib/tk[0-9]*", "lib/itcl[0-9]*", "lib/thread[0-9]*", "lib/libtcl*", "lib/libtk*",
+    "include",
+    "tcl",
+    "DLLs/tcl*",
+    "DLLs/tk*",
+    "DLLs/_tkinter*",
+    "lib/pkgconfig",
+    "lib/tcl[0-9]*",
+    "lib/tk[0-9]*",
+    "lib/itcl[0-9]*",
+    "lib/thread[0-9]*",
+    "lib/libtcl*",
+    "lib/libtk*",
 ]
 
 UNUSED_PACKAGES = ["boto3", "botocore", "s3transfer", "jmespath"]
@@ -48,7 +68,7 @@ import pandas, pointblank, openpyxl, scipy.stats, sklearn.cluster, sklearn.ensem
 import statsmodels.api, statsmodels.formula.api, matplotlib.pyplot
 """
 
-LAUNCH_PY = '''\
+LAUNCH_PY = """\
 import sys
 from pathlib import Path
 
@@ -61,7 +81,7 @@ from mini_me_sidecar.__main__ import main
 # guard it would start a second sidecar on the same stdin.
 if __name__ == "__main__":
     main()
-'''
+"""
 
 
 def run(*args: str | Path) -> None:
@@ -105,13 +125,39 @@ def trim_runtime(python_root: Path) -> None:
 def install_packages(packages: Path, python: Path) -> None:
     requirements = BUILD / "requirements.txt"
     unused = [arg for name in UNUSED_PACKAGES for arg in ("--no-emit-package", name)]
-    run("uv", "export", "--project", SIDECAR, "--frozen", "--no-dev", "--no-emit-project",
-        "--no-hashes", "--format", "requirements.txt", *unused, "--output-file", requirements)
-    wanted = [line for line in requirements.read_text().splitlines()
-              if line.strip() and not line.lstrip().startswith("#")]
+    run(
+        "uv",
+        "export",
+        "--project",
+        SIDECAR,
+        "--frozen",
+        "--no-dev",
+        "--no-emit-project",
+        "--no-hashes",
+        "--format",
+        "requirements.txt",
+        *unused,
+        "--output-file",
+        requirements,
+    )
+    wanted = [
+        line
+        for line in requirements.read_text().splitlines()
+        if line.strip() and not line.lstrip().startswith("#")
+    ]
     if wanted:
-        run("uv", "pip", "install", "--python", python, "--target", packages, "--no-deps",
-            "--requirements", requirements)
+        run(
+            "uv",
+            "pip",
+            "install",
+            "--python",
+            python,
+            "--target",
+            packages,
+            "--no-deps",
+            "--requirements",
+            requirements,
+        )
 
 
 def trim_packages(packages: Path) -> None:
@@ -139,8 +185,11 @@ def main() -> None:
     packages.mkdir()
     install_packages(packages, python)
     trim_packages(packages)
-    shutil.copytree(SIDECAR / "src" / "mini_me_sidecar", packages / "mini_me_sidecar",
-                    ignore=shutil.ignore_patterns("__pycache__"))
+    shutil.copytree(
+        SIDECAR / "src" / "mini_me_sidecar",
+        packages / "mini_me_sidecar",
+        ignore=shutil.ignore_patterns("__pycache__"),
+    )
     (OUT / "launch.py").write_text(LAUNCH_PY)
     check = f"import sys; sys.path.insert(0, {str(packages)!r})\n{IMPORT_CHECK}"
     run(python, "-I", "-B", "-c", check)
