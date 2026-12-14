@@ -24,7 +24,6 @@ use crate::protocol::{
     LogicKind, Message, MessageStatus, MessageStep, MessageView, OpenedConversation, Origin,
     Progress, Reaction, TextComponent, new_id, now_ms,
 };
-use crate::sidecar::routing::ShownComponent;
 use crate::sync::locked;
 
 /// About one screen refresh, so a fast reply updates the UI at most once per frame.
@@ -781,6 +780,16 @@ impl Scope {
             Scope::Message(id) | Scope::Conversation(id) => id.to_string(),
         }
     }
+}
+
+/// A table or chart of a Conversation and its source file.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ShownComponent {
+    pub id: Uuid,
+    pub kind: String,
+    pub title: Option<String>,
+    pub source_id: Uuid,
+    pub source_name: String,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]

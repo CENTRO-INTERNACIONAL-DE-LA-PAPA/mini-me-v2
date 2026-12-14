@@ -1773,6 +1773,7 @@ pub async fn delete_asset(
     let project = state.project(project_id)?;
     for thread in comments::list(&project, asset_id)? {
         state.stop_replies(&project, thread.conversation_id)?;
+        comments::delete(&project, thread.conversation_id)?;
     }
     assets::delete(&project, asset_id)
 }

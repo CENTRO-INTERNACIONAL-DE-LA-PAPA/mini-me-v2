@@ -340,6 +340,11 @@ CREATE INDEX sync_outbox_order ON sync_outbox(queued_at, id);
 "#,
 ];
 
+/// A SQL condition that holds when the Conversation ID in `column` is not a comment thread's.
+pub fn not_a_thread(column: &str) -> String {
+    format!("{column} NOT IN (SELECT conversation_id FROM comment_threads)")
+}
+
 fn user_version(conn: &Connection) -> AppResult<i32> {
     Ok(conn.pragma_query_value(None, "user_version", |row| row.get(0))?)
 }

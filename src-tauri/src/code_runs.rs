@@ -9,8 +9,8 @@ use std::time::Duration;
 use serde::{Deserialize, Serialize};
 
 use crate::error::{AppError, AppResult};
+use crate::projects::assets::MAX_WRITE_BYTES;
 use crate::projects::paths::ProjectPaths;
-use crate::sidecar::runs::MAX_WRITE_BYTES;
 
 pub const TIME_LIMIT: Duration = Duration::from_secs(120);
 const MAX_CODE_BYTES: usize = 64 * 1024;

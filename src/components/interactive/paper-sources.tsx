@@ -1,6 +1,6 @@
 import { Button } from "@/components/ui/button";
 import { useState } from "react";
-import type { Renderers } from "./catalogue";
+import type { Renderers } from "./types";
 import { webUrl } from "./links";
 import { ResultCard } from "./ResultCard";
 

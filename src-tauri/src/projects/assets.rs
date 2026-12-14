@@ -10,13 +10,15 @@ use unicode_normalization::UnicodeNormalization;
 use unicode_normalization::char::is_combining_mark;
 use uuid::Uuid;
 
-use crate::conversations;
-use crate::documents::comments;
 use crate::error::{AppError, AppResult};
+use crate::projects::db;
 use crate::projects::store::{Project, ProjectState, parse_id, unreadable};
 use crate::protocol::{
     AssetRef, Author, AuthorKind, TextComponent, TextComponentKind, new_id, now_ms,
 };
+
+/// The largest file a Trait may write with `asset.write`.
+pub const MAX_WRITE_BYTES: usize = 32 * 1024 * 1024;
 
 /// Where an Asset downloaded from outside the Project came from.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -766,21 +768,8 @@ pub fn duplicate(project: &Project, id: Uuid, user: &Author) -> AppResult<AssetR
     import_bytes(project, &name, &asset.media_type, &bytes, user)
 }
 
-/// Deletes the file, keeping its record so references show it as missing, and a document's comment
-/// threads; their running replies must be stopped first, as `conversations::stop_reply` does.
+/// Deletes the file, keeping its record so references show it as missing.
 pub fn delete(project: &Project, id: Uuid) -> AppResult<()> {
-    let threads: Vec<String> = {
-        let state = project.lock();
-        let mut stmt = state
-            .conn
-            .prepare("SELECT conversation_id FROM comment_threads WHERE asset_id = ?1")?;
-        let rows = stmt.query_map(params![id.to_string()], |row| row.get(0))?;
-        rows.collect::<Result<_, _>>()?
-    };
-    for thread in threads {
-        let thread = Uuid::parse_str(&thread).map_err(|_| AppError::storage("bad thread ID"))?;
-        conversations::delete(project, thread)?;
-    }
     match file_path(project, id) {
         Ok(path) => Ok(std::fs::remove_file(path)?),
         Err(error) if error.code == "asset_missing" => Ok(()),
@@ -1011,7 +1000,7 @@ fn add_used_in(state: &ProjectState, entries: &mut [FileEntry]) -> AppResult<()>
     let mut stmt = state.conn.prepare(&format!(
         "SELECT m.conversation_id, c.title, m.attachments, m.text_components FROM messages m \
          JOIN conversations c ON c.id = m.conversation_id WHERE {} ORDER BY m.rowid",
-        comments::not_a_thread("c.id")
+        db::not_a_thread("c.id")
     ))?;
     let rows = stmt.query_map([], |row| {
         Ok((

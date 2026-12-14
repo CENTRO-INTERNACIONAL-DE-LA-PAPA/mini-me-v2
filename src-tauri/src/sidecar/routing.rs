@@ -16,7 +16,7 @@ use crate::error::{AppError, AppResult};
 use crate::library::user_library::LibraryStore;
 use crate::library::{FALLBACK_MINI_ME, Library};
 use crate::projects::assets;
-use crate::projects::store::Project;
+use crate::projects::store::{Project, ShownComponent};
 use crate::protocol::{Author, AuthorKind, ErrorInfo, Message, TextComponentKind};
 use crate::sidecar::link::{
     CallModel, ChoiceAnswer, RouteComponent, RouteComponentOption, RouteFile, RouteMiniMe,
@@ -36,16 +36,6 @@ pub const REACTION_CHANCE: f64 = 0.5;
 /// Earlier messages Jev sees, and characters of each.
 const RECENT_TURNS: usize = 4;
 const RECENT_CHARS: usize = 200;
-
-/// A table or chart of a Conversation and its source file.
-#[derive(Debug, Clone, PartialEq)]
-pub struct ShownComponent {
-    pub id: Uuid,
-    pub kind: String,
-    pub title: Option<String>,
-    pub source_id: Uuid,
-    pub source_name: String,
-}
 
 /// What Jev is asked about: a user's message or comment, or a Mini-Me's hand-off.
 struct Request<'a> {

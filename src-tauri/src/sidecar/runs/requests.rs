@@ -29,9 +29,6 @@ use super::{CallKind, Runs};
 
 pub const ASSET_CHUNK_BYTES: u64 = 1024 * 1024;
 
-/// The largest file a Trait may write with `asset.write`.
-pub const MAX_WRITE_BYTES: usize = 32 * 1024 * 1024;
-
 #[derive(Deserialize)]
 struct ComponentAddParams {
     kind: String,
@@ -110,13 +107,13 @@ impl Place {
 /// The bytes of a written Asset, refused with `invalid_input` past `MAX_WRITE_BYTES`.
 fn decode_asset(data: &str) -> AppResult<Vec<u8>> {
     let too_large = || AppError::invalid_input("A file a Trait writes may be at most 32 MiB.");
-    if data.len() / 4 * 3 > MAX_WRITE_BYTES + 3 {
+    if data.len() / 4 * 3 > assets::MAX_WRITE_BYTES + 3 {
         return Err(too_large());
     }
     let bytes = BASE64
         .decode(data)
         .map_err(|_| AppError::invalid_input("The file's data is not valid base64."))?;
-    if bytes.len() > MAX_WRITE_BYTES {
+    if bytes.len() > assets::MAX_WRITE_BYTES {
         return Err(too_large());
     }
     Ok(bytes)

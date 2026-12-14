@@ -4,7 +4,7 @@ import { useState } from "react";
 import { api, errorMessage } from "../../api";
 import { CODE_BLOCK } from "../chat/Markdown";
 import { ErrorText } from "../shell/ErrorText";
-import type { RendererProps, Renderers } from "./catalogue";
+import type { RendererProps, Renderers } from "./types";
 
 interface CodeRunData {
   code?: string;

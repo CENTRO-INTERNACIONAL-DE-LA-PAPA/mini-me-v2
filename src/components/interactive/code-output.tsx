@@ -7,7 +7,7 @@ import { FileChip } from "../chat/FileChip";
 import { useOpenFile } from "../documents/openDocument";
 import { isDocument } from "../files/files";
 import { ErrorText } from "../shell/ErrorText";
-import type { RendererProps, Renderers } from "./catalogue";
+import type { RendererProps, Renderers } from "./types";
 
 interface CodeOutputData {
   printed?: string;

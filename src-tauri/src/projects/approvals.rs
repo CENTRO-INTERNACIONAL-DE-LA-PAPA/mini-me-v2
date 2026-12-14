@@ -9,8 +9,8 @@ use serde::Serialize;
 use serde_json::Value;
 use uuid::Uuid;
 
-use crate::documents::comments;
 use crate::error::AppResult;
+use crate::projects::db;
 use crate::projects::{self, ProjectSummary};
 use crate::sidecar::link::RunMiniMe;
 
@@ -71,7 +71,7 @@ fn rows(project: &ProjectSummary, conn: &Connection) -> AppResult<Vec<PausedAppr
          JOIN messages m ON m.id = p.message_id \
          JOIN conversations c ON c.id = m.conversation_id \
          JOIN components k ON k.id = p.component_id WHERE {}",
-        comments::not_a_thread("c.id")
+        db::not_a_thread("c.id")
     ))?;
     let rows = statement.query_map([], |row| {
         Ok((

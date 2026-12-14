@@ -55,11 +55,6 @@ pub fn move_anchors(
     Ok(())
 }
 
-/// A SQL condition that holds when the Conversation ID in `column` is not a comment thread's.
-pub fn not_a_thread(column: &str) -> String {
-    format!("{column} NOT IN (SELECT conversation_id FROM comment_threads)")
-}
-
 pub fn is_thread(state: &ProjectState, conversation_id: Uuid) -> AppResult<bool> {
     Ok(state.conn.query_row(
         "SELECT EXISTS (SELECT 1 FROM comment_threads WHERE conversation_id = ?1)",

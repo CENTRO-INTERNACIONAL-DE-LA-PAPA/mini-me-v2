@@ -14,7 +14,7 @@ import { cn } from "@/lib/utils";
 import { api, errorMessage } from "../../api";
 import { announceFilesChanged } from "../../hooks/useFilesChanged";
 import { ItemMenu, type MenuAction } from "../shell/ItemMenu";
-import type { RendererProps, Renderers } from "./catalogue";
+import type { RendererProps, Renderers } from "./types";
 import { FeatureButton } from "./featuring";
 import { useHeaderNotice } from "./HeaderNotice";
 import { ComponentLogicBand, ComponentLogicToggle } from "./logic";
