@@ -10,6 +10,7 @@ import type {
   Anchors,
   CommentThread,
   AssetRef,
+  AssetVersions,
   Dataset,
   DatasetFile,
   DataversePage,
@@ -22,6 +23,7 @@ import type {
   DraftEvent,
   LibraryView,
   FileEntry,
+  FilesSettings,
   FeatureFlag,
   CodeApproval,
   HomeSettings,
@@ -43,6 +45,7 @@ import type {
   SavedDefinition,
   SendMessageInput,
   SidecarStatus,
+  StaleFileRead,
   Suggestion,
   TraitDraft,
   UpdateStatus,
@@ -137,6 +140,24 @@ export const api = {
     invoke<Overview>("update_overview_summary", { project_id }),
   /** Every Asset of the Project, newest first, with who added it and where it is used. */
   listProjectFiles: (project_id: Uuid) => invoke<FileEntry[]>("list_project_files", { project_id }),
+  assetVersions: (project_id: Uuid, asset_id: Uuid) =>
+    invoke<AssetVersions>("asset_versions", { project_id, asset_id }),
+  openAssetVersion: (project_id: Uuid, asset_id: Uuid, version_id: Uuid) =>
+    invoke<void>("open_asset_version", { project_id, asset_id, version_id }),
+  restoreAssetVersion: (project_id: Uuid, asset_id: Uuid, version_id: Uuid) =>
+    invoke<AssetVersions>("restore_asset_version", { project_id, asset_id, version_id }),
+  deleteAssetVersion: (project_id: Uuid, asset_id: Uuid, version_id: Uuid) =>
+    invoke<AssetVersions>("delete_asset_version", { project_id, asset_id, version_id }),
+  deleteOlderAssetVersions: (project_id: Uuid, asset_id: Uuid) =>
+    invoke<AssetVersions>("delete_older_asset_versions", { project_id, asset_id }),
+  keepAssetVersions: (project_id: Uuid, asset_id: Uuid) =>
+    invoke<AssetVersions>("keep_asset_versions", { project_id, asset_id }),
+  /** Sets the version's name (up to 60 characters); an empty string removes it. */
+  nameAssetVersion: (project_id: Uuid, asset_id: Uuid, version_id: Uuid, name: string) =>
+    invoke<AssetVersions>("name_asset_version", { project_id, asset_id, version_id, name }),
+  /** Files read by replies in `conversation_id` whose content differs from the current version. */
+  conversationFileVersions: (project_id: Uuid, conversation_id: Uuid) =>
+    invoke<StaleFileRead[]>("conversation_file_versions", { project_id, conversation_id }),
   openAsset: (project_id: Uuid, asset_id: Uuid) =>
     invoke<void>("open_asset", { project_id, asset_id }),
   /** A page of CIP Dataverse's datasets matching `search`. */
@@ -315,6 +336,8 @@ export const api = {
   setShowHomeMiniMes: (show: boolean) => invoke<void>("set_show_home_mini_mes", { show }),
   getCodeApproval: () => invoke<CodeApproval>("get_code_approval"),
   setCodeApproval: (approval: CodeApproval) => invoke<void>("set_code_approval", { approval }),
+  getFilesSettings: () => invoke<FilesSettings>("get_files_settings"),
+  setVersionLimit: (limit: number) => invoke<FilesSettings>("set_version_limit", { limit }),
 
   /** Opens Ai2's sign-in page; the status then turns `pending` and later `signed_in`. */
   ai2StartSignIn: () => invoke<void>("ai2_start_sign_in"),
