@@ -552,47 +552,34 @@ mod tests {
         library
     }
 
+    fn reports(problems: &[String], text: &str) -> bool {
+        problems.iter().any(|problem| problem.contains(text))
+    }
+
     #[test]
     fn broken_workflows_are_reported() {
         let unknown = with_workflow(serde_json::json!({ "steps": [
             { "id": "split", "type": "parallel", "branches": [
                 { "label": "A", "steps": [{ "id": "a", "trait": SCOUT }] },
                 { "label": "B", "steps": [{ "id": "b", "trait": Uuid::nil() }] } ] } ] }));
-        assert!(
-            unknown
-                .problems()
-                .iter()
-                .any(|p| p.contains("Step \"b\" runs an unknown Trait"))
-        );
+        assert!(reports(
+            &unknown.problems(),
+            "Step \"b\" runs an unknown Trait"
+        ));
 
         let duplicate = with_workflow(serde_json::json!({ "steps": [
             { "id": "scout", "trait": SCOUT }, { "id": "scout", "trait": WONDER } ] }));
-        assert!(
-            duplicate
-                .problems()
-                .iter()
-                .any(|p| p.contains("must be unique"))
-        );
+        assert!(reports(&duplicate.problems(), "must be unique"));
 
         let endless = with_workflow(serde_json::json!({ "steps": [
             { "id": "again", "type": "loop", "question": "Again?", "max_iterations": 0,
               "steps": [{ "id": "scout", "trait": SCOUT }] } ] }));
-        assert!(
-            endless
-                .problems()
-                .iter()
-                .any(|p| p.contains("max_iterations"))
-        );
+        assert!(reports(&endless.problems(), "max_iterations"));
 
         let lonely = with_workflow(serde_json::json!({ "steps": [
             { "id": "pick", "type": "condition", "question": "Which?",
               "branches": [{ "label": "only", "steps": [{ "id": "scout", "trait": SCOUT }] }] } ] }));
-        assert!(
-            lonely
-                .problems()
-                .iter()
-                .any(|p| p.contains("at least two branches"))
-        );
+        assert!(reports(&lonely.problems(), "at least two branches"));
 
         let ask = |fields: serde_json::Value| {
             let mut step = serde_json::json!({ "id": "ask", "type": "approval", "prompt": "Ask" });
@@ -604,13 +591,14 @@ mod tests {
         let written = ask(serde_json::json!({ "answer": "text", "questions_by": "model" }));
         assert_eq!(written.problems(), Vec::<String>::new());
         let unanswerable = ask(serde_json::json!({ "questions_by": "model" }));
-        assert!(
-            unanswerable
-                .problems()
-                .iter()
-                .any(|p| p.contains("only for a written answer"))
-        );
+        assert!(reports(
+            &unanswerable.problems(),
+            "only for a written answer"
+        ));
+    }
 
+    #[test]
+    fn broken_library_entries_are_reported() {
         let mut library = Library::builtin();
         library.traits[1].id = library.traits[0].id;
         library.traits[0].name = "summarize".into();
@@ -623,14 +611,10 @@ mod tests {
             .id;
         library.mini_mes[1].workflow.steps[0].kind = StepKind::Trait { trait_id: collect };
         let problems = library.problems();
-        assert!(problems.iter().any(|p| p.contains("share an ID")));
-        assert!(problems.iter().any(|p| p.contains("Title Case")));
-        assert!(problems.iter().any(|p| p.contains("has no Steps")));
-        assert!(
-            problems
-                .iter()
-                .any(|p| p.contains("placeholder Trait Collect Data"))
-        );
+        assert!(reports(&problems, "share an ID"));
+        assert!(reports(&problems, "Title Case"));
+        assert!(reports(&problems, "has no Steps"));
+        assert!(reports(&problems, "placeholder Trait Collect Data"));
 
         let mut library = Library::builtin();
         library.traits.push(user_trait("Plan Copy 2"));
@@ -648,21 +632,12 @@ mod tests {
         skeptic.name = "skeptic".into();
         library.mini_mes.push(skeptic);
         let problems = library.problems();
-        assert!(
-            problems
-                .iter()
-                .any(|p| p.contains("\"translate text\" is not in Title Case"))
-        );
-        assert!(
-            problems
-                .iter()
-                .any(|p| p.contains("two Traits are named \"plan\""))
-        );
-        assert!(
-            problems
-                .iter()
-                .any(|p| p.contains("two Mini-Mes are named \"skeptic\""))
-        );
+        assert!(reports(
+            &problems,
+            "\"translate text\" is not in Title Case"
+        ));
+        assert!(reports(&problems, "two Traits are named \"plan\""));
+        assert!(reports(&problems, "two Mini-Mes are named \"skeptic\""));
 
         let mut library = Library::builtin();
         let mut plot = user_trait("My Plot");
@@ -671,16 +646,11 @@ mod tests {
         empty.instructions = Some(" ".into());
         library.traits.extend([plot, empty]);
         let problems = library.problems();
-        assert!(
-            problems
-                .iter()
-                .any(|p| p.contains("My Plot is user-made and must run on prompt"))
-        );
-        assert!(
-            problems
-                .iter()
-                .any(|p| p.contains("Empty has no instructions"))
-        );
+        assert!(reports(
+            &problems,
+            "My Plot is user-made and must run on prompt"
+        ));
+        assert!(reports(&problems, "Empty has no instructions"));
         // Built-in Traits on other adapters stay valid.
         assert_eq!(problems.len(), 2, "{problems:?}");
     }

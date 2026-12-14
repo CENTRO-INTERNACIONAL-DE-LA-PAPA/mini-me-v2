@@ -187,10 +187,12 @@ pub fn status(setting: Option<&str>) -> Status {
     }
 }
 
+type Lookup = Box<dyn Fn(Option<&str>) -> Status + Send + Sync>;
+
 /// The Quarto as last looked up, which document actions read instead of looking again. Looked up
 /// again only when the user asks, changes the location, or a render cannot start it.
 pub struct Known {
-    lookup: Box<dyn Fn(Option<&str>) -> Status + Send + Sync>,
+    lookup: Lookup,
     /// The location chosen in Settings, and the status found for it so far.
     state: Mutex<(Option<String>, Option<Status>)>,
 }
@@ -200,10 +202,7 @@ impl Known {
         Self::with_lookup(setting, Box::new(status))
     }
 
-    fn with_lookup(
-        setting: Option<String>,
-        lookup: Box<dyn Fn(Option<&str>) -> Status + Send + Sync>,
-    ) -> Self {
+    fn with_lookup(setting: Option<String>, lookup: Lookup) -> Self {
         Self {
             lookup,
             state: Mutex::new((setting, None)),

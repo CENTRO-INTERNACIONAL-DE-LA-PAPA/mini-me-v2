@@ -405,7 +405,6 @@ mod tests {
         Consent {
             share: true,
             telemetry_installation_id: Some(identity),
-            ..Consent::default()
         }
     }
 

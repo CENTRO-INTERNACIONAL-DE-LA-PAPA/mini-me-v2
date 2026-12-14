@@ -683,7 +683,6 @@ mod tests {
         let consent = Consent {
             share,
             telemetry_installation_id: Some(identity),
-            ..Consent::default()
         };
         let (dir, project) = temp_project_sharing(Arc::new(Mutex::new(consent)));
         let conversation = create(&project).unwrap().id;

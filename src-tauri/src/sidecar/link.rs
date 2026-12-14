@@ -238,7 +238,7 @@ pub enum CoreFrame {
     RunStart {
         run_id: Uuid,
         #[serde(flatten)]
-        plan: RunPlan,
+        plan: Box<RunPlan>,
         model: Option<CallModel>,
         resume: Option<RunResume>,
     },

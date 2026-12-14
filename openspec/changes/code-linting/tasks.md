@@ -20,8 +20,8 @@
 
 ## 4. Rust core: manual fixes
 
-- [ ] 4.1 Fix the remaining Clippy default findings (merged `if`s, complex types, needless borrows and the rest, about 10). Verify with `npm run lint:rust` reporting none of them and `cargo test` passing.
-- [ ] 4.2 Split the 6 functions over 80 lines and the 2 over complexity 15 into named steps. Verify with `npm run lint:rust` passing and `cargo test` passing.
+- [x] 4.1 Fix the remaining Clippy default findings (merged `if`s, complex types, needless borrows and the rest, about 10). Verify with `npm run lint:rust` reporting none of them and `cargo test` passing.
+- [x] 4.2 Split the 6 functions over 80 lines and the 2 over complexity 15 into named steps. Verify with `npm run lint:rust` passing and `cargo test` passing.
 
 ## 5. Sidecar: manual fixes
 

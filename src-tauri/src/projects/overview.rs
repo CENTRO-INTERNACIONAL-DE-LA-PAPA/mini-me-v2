@@ -98,7 +98,7 @@ pub fn overview(project: &Project) -> AppResult<Overview> {
     };
     let mut outputs = component_outputs(conn)?;
     outputs.extend(file_outputs(conn)?);
-    outputs.sort_by(|a, b| b.created_at.cmp(&a.created_at));
+    outputs.sort_by_key(|output| std::cmp::Reverse(output.created_at));
 
     Ok(Overview {
         conversations,

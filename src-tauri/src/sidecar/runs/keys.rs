@@ -111,8 +111,8 @@ impl Runs {
 #[cfg(test)]
 mod tests {
     use super::super::test_support::{
-        STEP, dummy_model, error_code, fixture, papers, result, spec, start_draft, start_route,
-        start_summary,
+        Fixture, STEP, dummy_model, error_code, fixture, papers, result, spec, start_draft,
+        start_route, start_summary,
     };
     use super::super::*;
     use super::*;
@@ -144,6 +144,15 @@ mod tests {
         run
     }
 
+    fn key(f: &Fixture, call: Uuid, provider: &str) -> CoreFrame {
+        f.runs.respond(
+            "r".into(),
+            call,
+            "secret.get",
+            json!({ "provider": provider }),
+        )
+    }
+
     #[test]
     fn a_trait_call_gets_only_the_key_of_its_runs_provider() {
         let secrets = MemorySecrets(HashMap::from([
@@ -151,34 +160,26 @@ mod tests {
             ("dataverse".to_string(), "dv-token".to_string()),
         ]));
         let f = fixture(Box::new(secrets), CANCEL_TIMEOUT);
-        let ask = |call: Uuid, provider: &str| {
-            f.runs.respond(
-                "r".into(),
-                call,
-                "secret.get",
-                json!({ "provider": provider }),
-            )
-        };
         // An adapter that declares no provider gets no key.
         let (echo_call, _) = f.start_call("echo");
         assert_eq!(
-            error_code(ask(echo_call, "dummy")).as_deref(),
+            error_code(key(&f, echo_call, "dummy")).as_deref(),
             Some("secret_not_allowed")
         );
         // One that declares several gets only the run's, and never the Dataverse token.
         let (prompt_call, _) = f.start_call("prompt");
         assert_eq!(
-            error_code(ask(prompt_call, "openai")).as_deref(),
+            error_code(key(&f, prompt_call, "openai")).as_deref(),
             Some("secret_not_allowed")
         );
         let (run_id, reply) = f.start("test-use-secret");
         let secret_call = f.step(run_id, STEP);
         assert_eq!(
-            error_code(ask(secret_call, "dataverse")).as_deref(),
+            error_code(key(&f, secret_call, "dataverse")).as_deref(),
             Some("secret_not_allowed")
         );
         assert_eq!(
-            result(ask(secret_call, "dummy"))["value"],
+            result(key(&f, secret_call, "dummy"))["value"],
             json!("sk-dummy-0123456789")
         );
         f.runs.handle(SidecarFrame::RunDone { run_id });
@@ -187,37 +188,35 @@ mod tests {
 
         let g = fixture(Box::new(NoSecrets), CANCEL_TIMEOUT);
         let (call, _) = g.start_call("test-use-secret");
-        let response = g.runs.respond(
-            "r".into(),
-            call,
-            "secret.get",
-            json!({ "provider": "dummy" }),
+        assert_eq!(
+            error_code(key(&g, call, "dummy")).as_deref(),
+            Some("secret_unavailable")
         );
-        assert_eq!(error_code(response).as_deref(), Some("secret_unavailable"));
         assert_eq!(
             g.runs.secret_value("custom").unwrap(),
             json!({ "value": "" })
         );
+    }
 
+    #[test]
+    fn a_runs_own_model_calls_get_only_its_models_key() {
         let f = fixture(Box::new(MemorySecrets::dummy()), CANCEL_TIMEOUT);
         let (run_id, _) = f.start_spec(deciding_spec("echo"), dummy_model());
         let summary = new_id();
-        let ask = |provider: &str| {
-            f.runs.respond(
-                "r".into(),
-                summary,
-                "secret.get",
-                json!({ "provider": provider }),
-            )
-        };
-        assert_eq!(error_code(ask("dummy")).as_deref(), Some("call_not_active"));
+        assert_eq!(
+            error_code(key(&f, summary, "dummy")).as_deref(),
+            Some("call_not_active")
+        );
         f.runs.handle(SidecarFrame::RunSummary {
             run_id,
             call_id: summary,
         });
-        assert_eq!(result(ask("dummy"))["value"], json!("sk-dummy-0123456789"));
         assert_eq!(
-            error_code(ask("openai")).as_deref(),
+            result(key(&f, summary, "dummy"))["value"],
+            json!("sk-dummy-0123456789")
+        );
+        assert_eq!(
+            error_code(key(&f, summary, "openai")).as_deref(),
             Some("secret_not_allowed")
         );
 
@@ -247,35 +246,29 @@ mod tests {
             Some("unknown_method")
         );
         assert_eq!(
-            error_code(ask("secret.get", json!({ "provider": "openai" }))).as_deref(),
+            error_code(key(&f, decision, "openai")).as_deref(),
             Some("secret_not_allowed")
         );
-        let key = result(ask("secret.get", json!({ "provider": "dummy" })));
-        assert_eq!(key["value"], json!("sk-dummy-0123456789"));
+        let dummy = result(key(&f, decision, "dummy"));
+        assert_eq!(dummy["value"], json!("sk-dummy-0123456789"));
+    }
 
+    #[test]
+    fn summaries_drafts_and_routing_get_only_their_own_key() {
         let secrets = MemorySecrets(HashMap::from([
             ("typesafe".to_string(), "ts-key".to_string()),
             ("openai".to_string(), "sk-openai".to_string()),
         ]));
         let f = fixture(Box::new(secrets), CANCEL_TIMEOUT);
-        let key = |id: Uuid, provider: &str| {
-            f.runs.respond(
-                "r".into(),
-                id,
-                "secret.get",
-                json!({ "provider": provider }),
-            )
-        };
-
         // A summary or a draft gets only its model's key.
         let (summary_id, summary) = start_summary(&f, CANCEL_TIMEOUT);
         let (draft_id, draft) = start_draft(&f, CANCEL_TIMEOUT);
         for id in [summary_id, draft_id] {
             assert_eq!(
-                error_code(key(id, "typesafe")).as_deref(),
+                error_code(key(&f, id, "typesafe")).as_deref(),
                 Some("secret_not_allowed")
             );
-            assert_eq!(error_code(key(id, "openai")), None);
+            assert_eq!(error_code(key(&f, id, "openai")), None);
         }
         f.runs.handle(SidecarFrame::SummaryDone {
             summary_id,
@@ -295,11 +288,11 @@ mod tests {
             Some("unknown_method")
         );
         assert_eq!(
-            error_code(key(route_id, "openai")).as_deref(),
+            error_code(key(&f, route_id, "openai")).as_deref(),
             Some("secret_not_allowed")
         );
         assert_eq!(
-            error_code(key(route_id, "typesafe")).as_deref(),
+            error_code(key(&f, route_id, "typesafe")).as_deref(),
             Some("secret_not_allowed")
         );
         assert_eq!(

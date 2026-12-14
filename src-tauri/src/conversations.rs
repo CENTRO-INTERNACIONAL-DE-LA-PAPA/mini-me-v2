@@ -1067,6 +1067,33 @@ mod tests {
         }
     }
 
+    fn insert_row_pointing_at(conn: &Connection, table: &str, column: &str, parent_id: &str) {
+        // A filler each column accepts; a TEXT primary key counts as not nullable.
+        let columns = {
+            let mut info = conn
+                .prepare("SELECT name, \"notnull\", pk FROM pragma_table_info(?1)")
+                .unwrap();
+            let read = info
+                .query_map(params![table], |row| {
+                    let needed = row.get::<_, i64>(1)? == 1 || row.get::<_, i64>(2)? > 0;
+                    Ok((row.get::<_, String>(0)?, needed))
+                })
+                .unwrap();
+            read.collect::<Result<Vec<_>, _>>().unwrap()
+        };
+        let values: Vec<String> = columns
+            .iter()
+            .map(|(name, needed)| match (table, name.as_str()) {
+                _ if *name == column => format!("'{parent_id}'"),
+                ("model_calls", "status") => "'running'".into(),
+                _ if !needed => "NULL".into(),
+                _ => "0".into(),
+            })
+            .collect();
+        let sql = format!("INSERT INTO {table} VALUES ({})", values.join(", "));
+        conn.execute(&sql, []).unwrap();
+    }
+
     #[test]
     fn deleting_a_conversation_clears_every_table_that_points_at_it() {
         let (_dir, project) = temp_project();
@@ -1114,30 +1141,7 @@ mod tests {
                     .unwrap();
                     continue;
                 }
-                // A filler each column accepts; a TEXT primary key counts as not nullable.
-                let columns = {
-                    let mut info = conn
-                        .prepare("SELECT name, \"notnull\", pk FROM pragma_table_info(?1)")
-                        .unwrap();
-                    let read = info
-                        .query_map(params![table], |row| {
-                            let needed = row.get::<_, i64>(1)? == 1 || row.get::<_, i64>(2)? > 0;
-                            Ok((row.get::<_, String>(0)?, needed))
-                        })
-                        .unwrap();
-                    read.collect::<Result<Vec<_>, _>>().unwrap()
-                };
-                let values: Vec<String> = columns
-                    .iter()
-                    .map(|(name, needed)| match (table.as_str(), name.as_str()) {
-                        _ if *name == column => format!("'{parent_id}'"),
-                        ("model_calls", "status") => "'running'".into(),
-                        _ if !needed => "NULL".into(),
-                        _ => "0".into(),
-                    })
-                    .collect();
-                let sql = format!("INSERT INTO {table} VALUES ({})", values.join(", "));
-                conn.execute(&sql, []).unwrap();
+                insert_row_pointing_at(conn, &table, &column, &parent_id);
             }
         }
         conn.pragma_update(None, "foreign_keys", true).unwrap();
