@@ -7,7 +7,7 @@ import Text from "@tiptap/extension-text";
 import { Placeholder, UndoRedo } from "@tiptap/extensions";
 import { EditorContent, useEditor, useEditorState } from "@tiptap/react";
 import type { SuggestionOptions } from "@tiptap/suggestion";
-import { useEffect, useImperativeHandle, useRef, useState, type Ref } from "react";
+import { useEffect, useImperativeHandle, useLayoutEffect, useRef, useState, type Ref } from "react";
 import { api, errorCode, errorMessage } from "../../api";
 import {
   assetTarget,
@@ -242,74 +242,32 @@ export function Composer({
         : [];
   const suggestions = sections.flatMap((section) => section.entries);
 
-  listKeys.current = (event) => {
-    if (!query || suggestions.length === 0) {
-      return false;
-    }
-    if (event.key === "ArrowDown" || event.key === "ArrowUp") {
-      const step = event.key === "ArrowDown" ? 1 : -1;
-      setHighlight((current) => (current + step + suggestions.length) % suggestions.length);
-      return true;
-    }
-    if (event.key === "Enter" || event.key === "Tab") {
-      query.pick(suggestions[Math.min(highlight, suggestions.length - 1)].target);
-      return true;
-    }
-    return false;
-  };
-
-  enter.current = () => {
-    // While an input method is composing, Enter confirms its text.
-    if (editor?.view.composing) {
-      return false;
-    }
-    send();
-    return true;
-  };
-
-  paste.current = (event) => {
-    const images = [...(event.clipboardData?.files ?? [])].filter((file) =>
-      file.type.startsWith("image/"),
-    );
-    if (images.length === 0) {
-      return false;
-    }
-    Promise.all(images.map((image) => api.importPastedImage(projectId, pastedFile(image))))
-      .then((imported) => setAttachments((current) => [...current, ...imported]))
-      .catch((e) => setError(errorMessage(e)));
-    return true;
-  };
-
-  useImperativeHandle(
-    ref,
-    () => ({
-      attachDropped(paths) {
-        api
-          .importDropped(projectId, paths)
-          .then(attachImported)
-          .catch((e) => setError(errorMessage(e)));
-      },
-      prefill(miniMe, text) {
-        if (!editor) return;
-        const body = miniMe ? ` ${text.trimStart()}` : text;
-        const nodes: JSONContent[] = miniMe
-          ? [
-              { type: "reference", attrs: miniMeTarget(miniMe) },
-              { type: "text", text: body },
-            ]
-          : body.length > 0
-            ? [{ type: "text", text: body }]
-            : [];
-        if (nodes.length === 0) {
-          editor.chain().focus().selectAll().deleteSelection().run();
-          return;
-        }
-        // Replacing the selection via `insertContent` keeps any prior draft on TipTap's undo stack.
-        editor.chain().focus().selectAll().insertContent(nodes).run();
-      },
-    }),
-    [editor, projectId],
-  );
+  useImperativeHandle(ref, () => ({
+    attachDropped(paths) {
+      api
+        .importDropped(projectId, paths)
+        .then(attachImported)
+        .catch((e) => setError(errorMessage(e)));
+    },
+    prefill(miniMe, text) {
+      if (!editor) return;
+      const body = miniMe ? ` ${text.trimStart()}` : text;
+      const nodes: JSONContent[] = miniMe
+        ? [
+            { type: "reference", attrs: miniMeTarget(miniMe) },
+            { type: "text", text: body },
+          ]
+        : body.length > 0
+          ? [{ type: "text", text: body }]
+          : [];
+      if (nodes.length === 0) {
+        editor.chain().focus().selectAll().deleteSelection().run();
+        return;
+      }
+      // Replacing the selection via `insertContent` keeps any prior draft on TipTap's undo stack.
+      editor.chain().focus().selectAll().insertContent(nodes).run();
+    },
+  }));
 
   async function attach() {
     try {
@@ -365,6 +323,46 @@ export function Composer({
       setError(errorMessage(e));
     }
   }
+
+  useLayoutEffect(() => {
+    listKeys.current = (event) => {
+      if (!query || suggestions.length === 0) {
+        return false;
+      }
+      if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+        const step = event.key === "ArrowDown" ? 1 : -1;
+        setHighlight((current) => (current + step + suggestions.length) % suggestions.length);
+        return true;
+      }
+      if (event.key === "Enter" || event.key === "Tab") {
+        query.pick(suggestions[Math.min(highlight, suggestions.length - 1)].target);
+        return true;
+      }
+      return false;
+    };
+
+    enter.current = () => {
+      // While an input method is composing, Enter confirms its text.
+      if (editor?.view.composing) {
+        return false;
+      }
+      void send();
+      return true;
+    };
+
+    paste.current = (event) => {
+      const images = [...(event.clipboardData?.files ?? [])].filter((file) =>
+        file.type.startsWith("image/"),
+      );
+      if (images.length === 0) {
+        return false;
+      }
+      Promise.all(images.map((image) => api.importPastedImage(projectId, pastedFile(image))))
+        .then((imported) => setAttachments((current) => [...current, ...imported]))
+        .catch((e) => setError(errorMessage(e)));
+      return true;
+    };
+  });
 
   const size = thread ? "size-7" : "size-8.5";
   const action = replying ? (

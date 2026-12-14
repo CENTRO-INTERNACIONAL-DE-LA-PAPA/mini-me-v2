@@ -17,7 +17,7 @@ export function useSubscription<T>(
     return () => {
       active = false;
     };
-  }, []);
+  }, [subscribe]);
 
   return value;
 }

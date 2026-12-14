@@ -17,6 +17,7 @@ export function useLoad<T>(load: () => Promise<T> | undefined, deps: DependencyL
     return () => {
       active = false;
     };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, deps);
 
   return { value, setValue, error, setError };

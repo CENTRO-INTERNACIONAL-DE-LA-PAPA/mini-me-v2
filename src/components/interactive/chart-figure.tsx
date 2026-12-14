@@ -29,6 +29,7 @@ export function readColours(element: Element, color: string | undefined): ChartC
 interface Tip {
   left: number;
   top: number;
+  rightHalf: boolean;
   lines: TipLines;
 }
 
@@ -90,7 +91,8 @@ export default function ChartFigure({
     const lines = spec.current && tipAt(event.target, spec.current);
     const bounds = frame.current?.getBoundingClientRect();
     if (!lines || !bounds) return setTip(null);
-    setTip({ left: event.clientX - bounds.left, top: event.clientY - bounds.top, lines });
+    const left = event.clientX - bounds.left;
+    setTip({ left, top: event.clientY - bounds.top, rightHalf: left > bounds.width / 2, lines });
   }
 
   return (
@@ -110,7 +112,7 @@ export default function ChartFigure({
             top: tip.top,
             // The card clips its content, so the tooltip opens towards the middle of the
             // figure: left of the pointer on the right half, below it near the top.
-            transform: `translate(${tip.left > (frame.current?.clientWidth ?? 0) / 2 ? "calc(-100% - 12px)" : "12px"}, ${tip.top < 96 ? "16px" : "calc(-100% - 8px)"})`,
+            transform: `translate(${tip.rightHalf ? "calc(-100% - 12px)" : "12px"}, ${tip.top < 96 ? "16px" : "calc(-100% - 8px)"})`,
           }}
         >
           {tip.lines.map(([label, value]) => (

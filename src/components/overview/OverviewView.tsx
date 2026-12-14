@@ -67,7 +67,7 @@ export function OverviewView({
   }, [project.id]);
 
   useEffect(() => {
-    refresh();
+    void refresh();
   }, [refresh]);
 
   async function updateSummary() {

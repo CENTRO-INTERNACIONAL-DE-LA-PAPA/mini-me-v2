@@ -73,7 +73,7 @@ export default function App() {
   useEffect(() => {
     setConversations([]);
     setFileCount(0);
-    refreshConversations();
+    void refreshConversations();
   }, [refreshConversations]);
 
   // Reload as replies run, pause and end, and as files change without a reply (a download).
@@ -81,7 +81,7 @@ export default function App() {
   const unseen = useReplyNotifications(view.kind === "conversation" ? view.id : null);
   const filesChanged = useFilesChanged(projectId);
   useEffect(() => {
-    refreshConversations();
+    void refreshConversations();
   }, [runningKey, filesChanged, refreshConversations]);
 
   // At launch: What's new once after an update, over Home, and the welcome panel until onboarding

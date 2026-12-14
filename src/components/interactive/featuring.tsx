@@ -35,7 +35,7 @@ export function FeaturingProvider({
         .then(() => setFeaturedId(next))
         .catch((e) => console.error(errorMessage(e)));
     },
-    [projectId, featuredId],
+    [projectId, featuredId, setFeaturedId],
   );
 
   return (

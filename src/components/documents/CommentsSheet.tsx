@@ -4,7 +4,7 @@ import { Button } from "@/components/ui/button";
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { cn } from "@/lib/utils";
 import { ChevronDownIcon, ChevronLeftIcon, ChevronUpIcon } from "lucide-react";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useEffectEvent, useRef, useState } from "react";
 import { count, formatClock } from "../../lib/format";
 import type { CommentThread, MiniMe, Uuid } from "../../protocol/types";
 import { Composer, type ComposerHandle } from "../chat/Composer";
@@ -201,11 +201,10 @@ function ThreadView({
   }, []);
 
   // The list's counts and the source's suggestions follow new messages and finished replies.
-  const activity = useRef(onActivity);
-  activity.current = onActivity;
+  const activity = useEffectEvent(onActivity);
   const changes = state.messages.map((m) => m.status).join();
   useEffect(() => {
-    if (state.messages.length > 0) activity.current();
+    if (changes) activity();
   }, [changes]);
 
   // `grid-cols-1` keeps the columns at the sheet's width, so a long passage truncates instead

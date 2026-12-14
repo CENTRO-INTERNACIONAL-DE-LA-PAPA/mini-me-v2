@@ -1,5 +1,5 @@
 import { ComponentCard } from "./ComponentCard";
-import { Component as ReactComponent, type ReactNode } from "react";
+import { Component as ReactComponent, createElement, type ReactNode } from "react";
 import type { Component, MessageStatus } from "../../protocol/types";
 import { rendererFor } from "./catalogue";
 
@@ -50,16 +50,16 @@ export function InteractiveComponent({
   }
   return (
     <RenderBoundary text={component.text}>
-      <Renderer
-        preview={component.preview}
-        sourceAssetId={component.source_asset_id}
-        answer={component.answer}
-        projectId={projectId}
-        messageId={messageId}
-        componentId={component.id}
-        replyStatus={replyStatus}
-        color={color}
-      />
+      {createElement(Renderer, {
+        preview: component.preview,
+        sourceAssetId: component.source_asset_id,
+        answer: component.answer,
+        projectId,
+        messageId,
+        componentId: component.id,
+        replyStatus,
+        color,
+      })}
     </RenderBoundary>
   );
 }

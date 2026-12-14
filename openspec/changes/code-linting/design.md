@@ -90,6 +90,10 @@ Measured while fixing, each against the sidecar's own code:
   or the user sees; none swallows it.
 - `SIM905` (`"a b".split()`): its fix rewrites short word lists into one string per line.
 - `S102` (`exec`): running the model's code is what `src-tauri/runner/run_code.py` is for.
+- `no-misused-promises` for JSX props (`checksVoidReturn.attributes`): React ignores what an event
+  handler returns, and wrapping each async handler in `void` handles a rejection no better.
+- `react-hooks/set-state-in-effect`: a hint about extra renders, not a bug; the effects it flags
+  load and reset each screen's data and work as written.
 
 ### One command, split by language
 
