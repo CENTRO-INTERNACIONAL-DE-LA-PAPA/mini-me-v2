@@ -42,8 +42,8 @@ export function ColorPicker({ value, onChange }: ColorPickerProps) {
         min={0}
         max={359}
         value={[current.hue]}
-        onValueChange={(value) => {
-          const hue = Array.isArray(value) ? value[0] : value;
+        onValueChange={(value: number | readonly number[]) => {
+          const hue = typeof value === "number" ? value : value[0];
           onChange({ hue, ...colorForHue(hue) });
         }}
         className="[&_[data-slot=slider-range]]:hidden [&_[data-slot=slider-thumb]]:size-5 [&_[data-slot=slider-track]]:h-4!"

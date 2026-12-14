@@ -22,7 +22,7 @@ interface DatasetData {
   sample?: Sample;
 }
 
-export interface Channel {
+interface Channel {
   name: string;
   column: string | null;
   value: Value;
@@ -50,7 +50,7 @@ export interface Scale {
   legend: boolean | null;
 }
 
-export interface Description {
+interface Description {
   title: string;
   height: number | null;
   /** Replaces the Mini-Me's colour for uncoloured marks and the legend's first value. */
@@ -62,7 +62,7 @@ export interface Description {
 export type Row = Record<string, Value | Date>;
 
 /** A dataset's rows as objects, dates as `Date`s, with its column types. */
-export interface Dataset {
+interface Dataset {
   columns: Column[];
   rows: Row[];
   sample?: Sample;

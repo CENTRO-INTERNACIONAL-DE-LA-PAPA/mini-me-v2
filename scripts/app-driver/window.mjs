@@ -52,7 +52,7 @@ export async function click(browser, text) {
   await element.click();
 }
 
-export async function readText(browser) {
+async function readText(browser) {
   return browser.execute(() => document.body.innerText);
 }
 

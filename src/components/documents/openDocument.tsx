@@ -25,7 +25,7 @@ export function OpenDocumentProvider({
 }
 
 /** Opens a document in the document view, or null outside a Conversation. */
-export const useOpenDocument = () => useContext(OpenDocumentContext);
+const useOpenDocument = () => useContext(OpenDocumentContext);
 
 interface OpenFileOptions {
   /** Opens documents where there is no Conversation's document view. */

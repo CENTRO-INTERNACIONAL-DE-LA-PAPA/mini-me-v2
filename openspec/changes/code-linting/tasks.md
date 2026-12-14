@@ -33,7 +33,7 @@
 - [x] 6.1 Fix the promise findings (`no-misused-promises`, `no-floating-promises`, about 54) so each error still reaches the place it shows today (design "Fixes that touch behaviour"). Verify with `npm run lint:ui` reporting none of them and `npx tsc --noEmit` passing.
 - [x] 6.2 Fix the React-hook findings (state set in effects, refs read while rendering, missing effect dependencies and the rest, about 44). Verify with `npm run lint:ui` reporting none of them and `npx tsc --noEmit` passing.
 - [x] 6.3 Check in the app the screens 6.1 and 6.2 touched: each action still works, and a failing one (for example "Test model" with no key) still shows its error.
-- [ ] 6.4 Remove what knip reports (unused files, exports, exported types and dependencies), checking each against dynamic use before deleting. Verify with `npx knip` passing and `npx tsc --noEmit` and `npm test` passing.
+- [x] 6.4 Remove what knip reports (unused files, exports, exported types and dependencies), checking each against dynamic use before deleting. Verify with `npx knip` passing and `npx tsc --noEmit` and `npm test` passing.
 - [ ] 6.5 Split the functions over 80 lines (about 30, mostly components) and over complexity 15 (about 13) into named steps or components. Verify with `npm run lint:ui` passing, `npx tsc --noEmit` and `npm test` passing, and a look in the app at each split screen.
 
 ## 7. Shared checks

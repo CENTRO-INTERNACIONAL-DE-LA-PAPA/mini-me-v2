@@ -3,12 +3,12 @@
 
 export type Uuid = string;
 
-export interface Origin {
+interface Origin {
   installation_id: Uuid;
   user_id: Uuid;
 }
 
-export type AuthorKind = "user" | "mini_me" | "system";
+type AuthorKind = "user" | "mini_me" | "system";
 
 export interface Author {
   kind: AuthorKind;
@@ -59,7 +59,7 @@ export interface MessageStep {
   done: boolean;
 }
 
-export type LogicKind = "action" | "assumption";
+type LogicKind = "action" | "assumption";
 
 /** One plain-language action or assumption recorded while a Mini-Me produced a reply. */
 export interface LogicEntry {
@@ -162,7 +162,7 @@ export interface JevRecord {
 /** Any event on the wire, including types this version of the UI does not know. */
 export type ProtocolEvent = Envelope & { type: string; payload: unknown };
 
-export type SidecarState = "starting" | "ready" | "restarting" | "stopped" | "incompatible";
+type SidecarState = "starting" | "ready" | "restarting" | "stopped" | "incompatible";
 
 export interface SidecarStatus {
   state: SidecarState;
@@ -199,7 +199,7 @@ export interface Overview {
 }
 
 /** The component featured on the Overview, with its data, and the reply it belongs to. */
-export interface FeaturedOutput {
+interface FeaturedOutput {
   component: Component;
   author: Author;
   conversation_id: Uuid;
@@ -220,13 +220,13 @@ export interface OverviewOutput {
 }
 
 /** A Conversation named in a listing, such as where a Project file is used. */
-export interface ConversationRef {
+interface ConversationRef {
   id: Uuid;
   title: string;
 }
 
 /** Where an Asset downloaded from outside the Project came from. */
-export type AssetOrigin = {
+type AssetOrigin = {
   kind: "dataverse";
   /** The file's ID in CIP's Dataverse. */
   file_id: number;
@@ -461,7 +461,7 @@ export interface TraitDraft {
 }
 
 /** A user-made entry of `library.json` left out because it breaks a rule. */
-export interface SkippedEntry {
+interface SkippedEntry {
   kind: "trait" | "mini_me";
   name: string | null;
   problems: string[];
@@ -538,7 +538,7 @@ export interface HomeSettings {
   show_mini_mes: boolean;
 }
 
-export type Trouble =
+type Trouble =
   "unconfigured" | "insecure" | "keychain" | "offline" | "unwritable" | "unanswerable";
 
 export interface UsageSharing {
@@ -550,7 +550,7 @@ export interface UsageSharing {
 }
 
 /** A listed feature flag: an experimental feature with its switch. */
-export interface FeatureFlag {
+interface FeatureFlag {
   id: string;
   name: string;
   description: string;
