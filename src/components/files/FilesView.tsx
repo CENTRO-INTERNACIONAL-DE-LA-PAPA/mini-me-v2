@@ -1,5 +1,6 @@
 import { Hint } from "../shell/Hint";
 import { Avatar, AvatarFallback } from "@/components/ui/avatar";
+import { Badge } from "@/components/ui/badge";
 import { Empty, EmptyDescription } from "@/components/ui/empty";
 import { Button } from "@/components/ui/button";
 import {
@@ -238,6 +239,26 @@ function FileRow({
         <span className="flex items-center gap-2">
           <FileMark miniMe={miniMe} icon={Icon} />
           <span className="truncate font-medium">{entry.name}</span>
+          {entry.version_count > 1 && (
+            <Hint label={count(entry.version_count, "version")}>
+              <Badge
+                variant="outline"
+                className="shrink-0 cursor-pointer tabular-nums"
+                aria-label={`${count(entry.version_count, "version")} of ${entry.name}`}
+                render={
+                  <button
+                    type="button"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      onVersions();
+                    }}
+                  />
+                }
+              >
+                V{entry.current_version}
+              </Badge>
+            </Hint>
+          )}
         </span>
       </TableCell>
       <TableCell>
