@@ -10,8 +10,8 @@
 
 ## 2. Formatting
 
-- [ ] 2.1 Run `npm run format` and commit only its result. Verify that `npm run lint` reports no formatting violation, that `git diff --stat` touches only checked files, and that `cargo test`, `npm test` and `uv run pytest` pass.
-- [ ] 2.2 Add `.git-blame-ignore-revs` with the formatting commit's hash. Verify with `git blame --ignore-revs-file .git-blame-ignore-revs` on a reformatted file, which shows the earlier authors.
+- [x] 2.1 Run `npm run format` and commit only its result. Verify that `npm run lint` reports no formatting violation, that `git diff --stat` touches only checked files, and that `cargo test`, `npm test` and `uv run pytest` pass.
+- [x] 2.2 Add `.git-blame-ignore-revs` with the formatting commit's hash. Verify with `git blame --ignore-revs-file .git-blame-ignore-revs` on a reformatted file, which shows the earlier authors.
 
 ## 3. Automatic fixes
 
