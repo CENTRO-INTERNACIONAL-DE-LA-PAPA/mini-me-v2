@@ -13,10 +13,10 @@
 
 ## 3. Commands
 
-- [ ] 3.1 Move the usage-data timer and enrollment to `ipc/usage_data.rs`
-- [ ] 3.2 Move the Projects, Conversations and replies commands to `ipc/projects.rs`, `ipc/conversations.rs` and `ipc/replies.rs`
-- [ ] 3.3 Move the settings, library and accounts commands to `ipc/settings.rs`, `ipc/library.rs` and `ipc/accounts.rs`
-- [ ] 3.4 Move the Assets, documents and app commands to `ipc/assets.rs`, `ipc/documents.rs` and `ipc/app.rs`; `ipc.rs` keeps only `AppState`
+- [x] 3.1 Move the usage-data timer and enrollment to `ipc/usage_data.rs`
+- [x] 3.2 Move the Projects, Conversations and replies commands to `ipc/projects.rs`, `ipc/conversations.rs` and `ipc/replies.rs`
+- [x] 3.3 Move the settings, library and accounts commands to `ipc/settings.rs`, `ipc/library.rs` and `ipc/accounts.rs`
+- [x] 3.4 Move the Assets, documents and app commands to `ipc/assets.rs`, `ipc/documents.rs` and `ipc/app.rs`; `ipc.rs` keeps only `AppState`
 
 ## 4. Core files
 
