@@ -41,7 +41,7 @@
 
 ## 8. CI and docs
 
-- [ ] 8.1 Add the checks to the `frontend`, `sidecar` and `rust` jobs in `.github/workflows/ci.yml` (design "CI: steps in the existing jobs"). Verify on the pull request that the three jobs run them and pass.
+- [x] 8.1 Add the checks to the `frontend`, `sidecar` and `rust` jobs in `.github/workflows/ci.yml` (design "CI: steps in the existing jobs"). Verify on the pull request that the three jobs run them and pass.
 - [x] 8.2 Add a "Checks" section to `docs/development.md` (what runs, `npm run lint` and `npm run format`, silencing one line with its reason, upgrading the pinned Rust), mention the checks next to the tests in "Tests", and point `CLAUDE.md`'s "Code conventions" to it. Verify that each documented command runs as written.
 
 ## Workflow follow-up
