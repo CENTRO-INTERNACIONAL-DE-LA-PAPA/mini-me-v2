@@ -35,11 +35,11 @@ core, sidecar) gains a responsibility and no durable state changes.
 |---|---|---|---|---|
 | Rust core | Clippy | rustfmt | compiler `dead_code` | Come with the toolchain; the standard |
 | Sidecar, `src-tauri/runner/` | Ruff | Ruff | Ruff (imports, variables) | One fast tool for both; already the Python standard |
-| UI, `scripts/`, `sidecar/evals/*.js` | ESLint + typescript-eslint | Prettier | knip, `tsc` | Only ESLint has every rule the spec needs (hooks, promises, imports, Vitest) |
+| UI, `scripts/`, `sidecar/evals/*.js` | ESLint + typescript-eslint | Prettier | knip, `tsc` | Only ESLint has every rule the spec needs (hooks, imports, Vitest) |
 | All | jscpd | | | The one duplicate finder covering all three languages |
 | All | `scripts/check-conventions.mjs` | | | Divider comments, `·`, skipped tests, Python imports inside functions without a reason above them: no tool checks these as `CLAUDE.md` states them |
 
-Alternatives measured and dropped: Biome and Oxlint (lack the hooks, promise and Vitest rules),
+Alternatives measured and dropped: Biome and Oxlint (lack the hooks and Vitest rules),
 vulture (every finding at its default confidence was a Pydantic field or a handler called by
 name), Clippy `pedantic` and `unreachable_pub` (848 hits that turn `pub` into `pub(crate)` with
 no gain in an app crate; the rest mostly casts).
@@ -62,8 +62,9 @@ and Linux with no system-level prerequisites.
   functions are checked by the conventions script instead of Ruff's `PLC0415`, which would also
   demand a `noqa` marker on each allowed one; `BLE001`, `SIM905` and `S102` are off (see "Rules turned off"). Ruff itself is in the sidecar's `dev`
   dependency group, so `uv.lock` pins it.
-- **UI**: `eslint.config.js` uses `recommendedTypeChecked` (the promise rules need types),
-  `react-hooks` recommended, `import-x/first` and `vitest/no-disabled-tests`.
+- **UI**: `eslint.config.js` uses ESLint's and typescript-eslint's `recommended` sets (without
+  type information), the two classic React-hooks rules (`rules-of-hooks`, `exhaustive-deps`),
+  `import-x/first` and `vitest/no-disabled-tests`.
   `src/components/ui/` is in ESLint's and knip's ignores. Node scripts get the same rules
   without type information.
 - **Prettier**: `.prettierrc.json` with `printWidth: 100` and `prettier-plugin-tailwindcss`;
@@ -88,15 +89,13 @@ Measured while fixing, each against the sidecar's own code:
   or the user sees; none swallows it.
 - `SIM905` (`"a b".split()`): its fix rewrites short word lists into one string per line.
 - `S102` (`exec`): running the model's code is what `src-tauri/runner/run_code.py` is for.
-- `no-misused-promises` for JSX props (`checksVoidReturn.attributes`): React ignores what an event
-  handler returns, and wrapping each async handler in `void` handles a rejection no better.
-- `react-hooks/set-state-in-effect`: a hint about extra renders, not a bug; the effects it flags
-  load and reset each screen's data and work as written.
-- `react-hooks/static-components`: it cannot tell a component looked up from a fixed table (the
-  Trait icons, the interactive renderers) from one made during render, and `createElement`, the
-  only way past it, reads worse than JSX.
-- `@typescript-eslint/require-await`: an `async` arrow that only calls a function is how a
-  callback is written to fit a prop that expects a promise.
+- typescript-eslint's type-checked rules (`no-floating-promises`, `no-misused-promises`,
+  `no-unsafe-*` and the rest): they asked for a `void` before every call started from an effect
+  and for typing around libraries' `any`, which no one writes by hand; `tsc` still checks types.
+- The React-hooks rules written for the React Compiler (`refs`, `immutability`, `purity`,
+  `set-state-in-effect`, `static-components` and the rest): they asked for refs assigned in
+  `useLayoutEffect` and `useEffectEvent` where a plain ref reads clearer, and this project does
+  not use the compiler.
 - Clippy `large_enum_variant`: boxing a variant only to shrink the enum adds a `Box` the reader
   must follow, for no measurable gain.
 - Function length limits (Clippy `too_many_lines`, Ruff `PLR0915`, ESLint
@@ -140,10 +139,8 @@ Clippy would still need the Windows runner.
 
 ### Fixes that touch behaviour
 
-The UI promise fixes (`no-misused-promises`, `no-floating-promises`) and hook fixes can change
-timing or error handling. Each keeps what the user sees: an async handler is wrapped so its
-error reaches the same place it shows today (`errorMessage()` and the existing error states),
-not swallowed. These tasks end with a check in the app.
+The hook fixes can change when an effect runs. Each keeps what the user sees, and the task ends
+with a check in the app.
 
 ## Risks / Trade-offs
 
@@ -152,9 +149,8 @@ not swallowed. These tasks end with a check in the app.
 - [`max-lines-per-function` counts Vitest `describe` callbacks and large React components] →
   Components are what the limit targets; if a test file's `describe` trips it, the test is
   split, as `CLAUDE.md` already asks for small tests.
-- [Typed ESLint is slow on the whole UI] → Acceptable for a check run before pushing and in CI;
-  editors lint only the open file.
 - [A pinned Rust version falls behind] → Upgrading is a one-line pull request; the pin trades
   automatic upgrades for no surprise failures.
 - [A check flags something it should not] → Silence it at that line with the tool's own
-  comment and the reason, never by turning the rule off for a whole file.
+  comment; when a rule makes code read worse than a person would write it, change the rule in
+  its config and list it under "Rules turned off".

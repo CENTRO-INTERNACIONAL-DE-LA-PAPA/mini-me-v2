@@ -3,7 +3,7 @@ import {
   requestPermission,
   sendNotification,
 } from "@tauri-apps/plugin-notification";
-import { useEffect, useEffectEvent, useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { api } from "../api";
 import type { MessageStatus, RunningReply, Uuid } from "../protocol/types";
 import { useRunningReplies } from "./useRunningReplies";
@@ -30,17 +30,10 @@ function replyNotice(
 export function useReplyNotifications(open: Uuid | null): ReadonlySet<Uuid> {
   const running = useRunningReplies();
   const previous = useRef(running);
+  // Read when a reply stops, which happens apart from renders.
+  const openNow = useRef(open);
+  openNow.current = open;
   const [unseen, setUnseen] = useState<ReadonlySet<Uuid>>(new Set());
-
-  const notify = useEffectEvent(async (reply: RunningReply) => {
-    const here = reply.conversation_id === open;
-    if (here && document.hasFocus()) return;
-    const status = await api.getMessageStatus(reply.project_id, reply.message_id).catch(() => null);
-    const notice = replyNotice(reply, status);
-    if (!notice) return;
-    if (!here) setUnseen((current) => new Set(current).add(reply.conversation_id));
-    if (await allowed()) sendNotification(notice);
-  });
 
   useEffect(() => {
     const still = new Set(running.map((r) => r.message_id));
@@ -58,6 +51,16 @@ export function useReplyNotifications(open: Uuid | null): ReadonlySet<Uuid> {
       return rest;
     });
   }, [open]);
+
+  async function notify(reply: RunningReply) {
+    const here = reply.conversation_id === openNow.current;
+    if (here && document.hasFocus()) return;
+    const status = await api.getMessageStatus(reply.project_id, reply.message_id).catch(() => null);
+    const notice = replyNotice(reply, status);
+    if (!notice) return;
+    if (!here) setUnseen((current) => new Set(current).add(reply.conversation_id));
+    if (await allowed()) sendNotification(notice);
+  }
 
   return unseen;
 }

@@ -1,5 +1,5 @@
 import { Empty, EmptyDescription } from "@/components/ui/empty";
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
 import { cn } from "@/lib/utils";
 import { NotebookPenIcon, SummaryIcon, PaperclipIcon } from "lucide-react";
@@ -86,16 +86,14 @@ export function ChatView({
   // Stable across renders, so the memoized messages that read it do not re-render with every
   // streamed event.
   const openDocumentRef = useRef(onOpenDocument);
-  useLayoutEffect(() => {
-    openDocumentRef.current = onOpenDocument;
-  });
+  openDocumentRef.current = onOpenDocument;
   const openDocument = useCallback((assetId: Uuid) => openDocumentRef.current(assetId), []);
   const [draggingFiles, setDraggingFiles] = useState(false);
 
   useEffect(() => {
     let active = true;
     let unlisten: (() => void) | undefined;
-    void getCurrentWebview()
+    getCurrentWebview()
       .onDragDropEvent(({ payload }) => {
         if (payload.type === "enter") {
           setDraggingFiles(payload.paths.length > 0);

@@ -68,7 +68,7 @@ export function SettingsView({
   }, []);
 
   useEffect(() => {
-    void refresh();
+    refresh();
   }, [refresh]);
 
   return (

@@ -1,11 +1,4 @@
-import {
-  createContext,
-  useCallback,
-  useContext,
-  useLayoutEffect,
-  useRef,
-  type ReactNode,
-} from "react";
+import { createContext, useCallback, useContext, useRef, type ReactNode } from "react";
 import { api } from "../../api";
 
 /** Opens `assetId` in the document view. */
@@ -38,9 +31,7 @@ interface OpenFileOptions {
 export function useOpenFile(projectId: string | undefined, options: OpenFileOptions = {}) {
   const fromConversation = useOpenDocument();
   const latest = useRef(options);
-  useLayoutEffect(() => {
-    latest.current = options;
-  });
+  latest.current = options;
   return useCallback(
     (assetId: string, asDocument: boolean) => {
       const { openDocument = fromConversation, onError = () => {} } = latest.current;

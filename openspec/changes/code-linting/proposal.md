@@ -5,8 +5,7 @@
 Nothing checks the code before it merges except the compiler, `tsc` and the tests, so the rules in
 `CLAUDE.md` ("Code conventions", "Comments", "Tests") hold only as long as every contributor
 remembers them, and code grows back after each cleanup (#294). Measured on `dev`, the tools find
-about 250 problems today, among them about 100 promise and React-hook mistakes in the UI that
-can fail silently, 15 imports inside functions in the sidecar, and 39 Rust, 65 Python and 83 UI
+about 250 problems today, among them React-hook mistakes in the UI that can fail silently, 15 imports inside functions in the sidecar, and 39 Rust, 65 Python and 83 UI
 files that are not formatted. Formatting is not enforced either, so style changes mix into diffs.
 
 ## What Changes

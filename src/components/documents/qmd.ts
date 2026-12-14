@@ -9,8 +9,7 @@ export function headerField(text: string, key: "title" | "author"): string {
   if (!match) return "";
   const header = parseDocument(match[1]);
   if (header.errors.length > 0) return "";
-  const fields = header.toJS() as Partial<Record<string, unknown>> | null;
-  const value = fields?.[key];
+  const value = header.toJS()?.[key];
   if (typeof value === "string") return value.trim();
   if (Array.isArray(value)) return value.filter((v) => typeof v === "string").join(", ");
   return "";

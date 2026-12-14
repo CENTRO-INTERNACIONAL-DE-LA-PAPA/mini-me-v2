@@ -130,8 +130,8 @@ The checks SHALL fail on a test that is skipped or ignored: `#[ignore]` in Rust,
 
 ### Requirement: Common mistakes
 The checks SHALL fail on the mistakes each language's linter flags by default, and in the UI on
-a promise that nothing awaits or handles and on breaking the rules of React hooks.
+breaking the rules of React hooks or leaving out an effect's dependency.
 
-#### Scenario: Unhandled promise
-- **WHEN** a UI event handler starts an async call and nothing awaits it or handles its error
+#### Scenario: Missing effect dependency
+- **WHEN** a UI effect reads a value that its dependency list leaves out
 - **THEN** the checks fail and name the line

@@ -71,7 +71,7 @@ export function FilesView({ project, onOpenConversation, onOpenDocument, onChang
   }, [project.id]);
 
   useEffect(() => {
-    void refresh();
+    refresh();
   }, [refresh]);
 
   const uploadButton = useRef<HTMLButtonElement>(null);
