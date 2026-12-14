@@ -27,14 +27,13 @@ import { api, errorMessage } from "../../api";
 import { useMiniMes } from "../../hooks/useMiniMes";
 import { recheckQuarto, useQuarto } from "../../hooks/useQuarto";
 import { formatRelative } from "../../lib/format";
-import type { AssetRef, CommentThread, Suggestion, Uuid } from "../../protocol/types";
+import type { AssetRef, Suggestion, Uuid } from "../../protocol/types";
 import { EditorHeader } from "../library/LibraryParts";
 import { MiniMeAvatar } from "../minime/MiniMeAvatar";
 import { MainSheet } from "../shell/Sheet";
 import {
   placeSuggestions,
   placeThreads,
-  savedAnchors,
   setSuggestionPlacements,
   setThreadPlacements,
   suggestionPlacements,
@@ -55,9 +54,9 @@ import { QuartoNotice } from "./QuartoNotice";
 import { blockPrefix, insertImage, wrapSelection } from "./sourceEdits";
 import { InsertImage } from "./InsertImage";
 import { SuggestionPopover, type PopoverAnchor } from "./SuggestionPopover";
+import { useAutosave } from "./useAutosave";
+import { useCommentThreads } from "./useCommentThreads";
 
-/** How long typing must pause before a document is saved. */
-const SAVE_DELAY_MS = 1000;
 /** How often the source shows newly drafted text. */
 const DRAFT_REFRESH_MS = 250;
 
@@ -104,7 +103,6 @@ const theme = EditorView.theme({
  * export, and its comment threads; a draft fills as Scribe writes, editable once it ends. */
 export function DocumentView({ projectId, assetId, back, draftFrom, onClose }: Props) {
   const [text, setText] = useState("");
-  const [editedAt, setEditedAt] = useState<number | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [drafting, setDrafting] = useState(Boolean(draftFrom));
   const [exported, setExported] = useState<AssetRef | null>(null);
@@ -115,15 +113,11 @@ export function DocumentView({ projectId, assetId, back, draftFrom, onClose }: P
   const [pages, setPages] = useState<string[]>([]);
   const [rendering, setRendering] = useState(false);
   const [previewError, setPreviewError] = useState<string | null>(null);
-  const [showComments, setShowComments] = useState(false);
-  const [threads, setThreads] = useState<CommentThread[]>([]);
-  const [placements, setPlacementsShown] = useState<ReadonlyMap<Uuid, Placement>>(new Map());
   const [suggestions, setSuggestions] = useState<Suggestion[]>([]);
   const [suggestionsPlaced, setSuggestionsPlaced] = useState<ReadonlyMap<Uuid, Placement>>(
     new Map(),
   );
   const [chosen, setChosen] = useState<{ id: Uuid; anchor: PopoverAnchor } | null>(null);
-  const [selected, setSelected] = useState<Uuid | null>(null);
   const [hasSelection, setHasSelection] = useState(false);
   const miniMes = useMiniMes();
   const scribe = miniMes.find((m) => m.name === "Scribe");
@@ -133,7 +127,6 @@ export function DocumentView({ projectId, assetId, back, draftFrom, onClose }: P
   const host = useRef<HTMLDivElement>(null);
   const view = useRef<EditorView | null>(null);
   const editable = useRef(new Compartment());
-  const pending = useRef<number | null>(null);
   const draftId = useRef<string | null>(null);
   // Set while the source is replaced by code, so the change is not saved as an edit.
   const loading = useRef(false);
@@ -143,27 +136,28 @@ export function DocumentView({ projectId, assetId, back, draftFrom, onClose }: P
   const blockedRef = useRef(false);
   blockedRef.current = blocked;
 
-  /** Saves the source; resolves false when the save failed, which the view then reports. */
-  const save = useCallback(async () => {
-    if (pending.current !== null) {
-      window.clearTimeout(pending.current);
-      pending.current = null;
-    }
-    const editor = view.current;
-    if (!editor || !editor.state.facet(EditorView.editable)) return true;
-    try {
-      const text = editor.state.doc.toString();
-      await api.saveDocument(projectId, assetId, text, savedAnchors(editor.state));
-      setEditedAt(Date.now());
-      setError(null);
-      return true;
-    } catch (e) {
-      setError(`Not saved: ${errorMessage(e)}`);
-      return false;
-    }
-  }, [projectId, assetId]);
-  const saveRef = useRef(save);
-  saveRef.current = save;
+  const { editedAt, setEditedAt, save, schedule, flush } = useAutosave(
+    view,
+    projectId,
+    assetId,
+    setError,
+  );
+  const {
+    threads,
+    setThreads,
+    placements,
+    setPlacementsShown,
+    selected,
+    setSelected,
+    showComments,
+    setShowComments,
+    comment,
+    resolve,
+    remove,
+    selectThread,
+    hideComments,
+    refreshThreads,
+  } = useCommentThreads(view, projectId, assetId, save, setError);
 
   /** Shows `next` as the source without saving it, with the threads' and suggestions'
    * placements if given. */
@@ -272,8 +266,7 @@ export function DocumentView({ projectId, assetId, back, draftFrom, onClose }: P
             }
             if (!update.docChanged || loading.current) return;
             setText(update.state.doc.toString());
-            if (pending.current !== null) window.clearTimeout(pending.current);
-            pending.current = window.setTimeout(() => void saveRef.current(), SAVE_DELAY_MS);
+            schedule();
           }),
         ],
       }),
@@ -281,11 +274,11 @@ export function DocumentView({ projectId, assetId, back, draftFrom, onClose }: P
     view.current = editor;
     return () => {
       if (draftId.current) void api.stopDraft(draftId.current);
-      if (pending.current !== null) void saveRef.current();
+      flush();
       editor.destroy();
       view.current = null;
     };
-  }, []);
+  }, [flush, schedule, setPlacementsShown, setSelected, setShowComments]);
 
   useEffect(() => {
     let active = true;
@@ -348,7 +341,7 @@ export function DocumentView({ projectId, assetId, back, draftFrom, onClose }: P
       active = false;
       window.clearInterval(timer);
     };
-  }, [projectId, assetId, draftFrom, render]);
+  }, [projectId, assetId, draftFrom, render, setEditedAt, setThreads]);
 
   // The source shows the open threads with their numbers, the selected one's passage
   // highlighted, and the waiting suggestions.
@@ -365,56 +358,6 @@ export function DocumentView({ projectId, assetId, back, draftFrom, onClose }: P
       effects: setHighlighted.of({ visible, selected, numbers, suggestions: suggested }),
     });
   }, [threads, placements, suggestions, selected, miniMes]);
-
-  // A thread left before its first comment was never used, so it goes.
-  const previous = useRef<Uuid | null>(null);
-  const dropIfUnused = useEffectEvent((left: Uuid | null) => {
-    const thread = threads.find((t) => t.conversation_id === left);
-    if (left && left !== selected && thread?.comments === 0) void remove(left);
-  });
-  useEffect(() => {
-    const left = previous.current;
-    previous.current = selected;
-    dropIfUnused(left);
-  }, [selected]);
-
-  const place = (next: Map<Uuid, Placement>) =>
-    view.current?.dispatch({ effects: setThreadPlacements.of(next) });
-
-  async function comment() {
-    const editor = view.current;
-    if (!editor || editor.state.selection.main.empty) return;
-    const { from, to } = editor.state.selection.main;
-    // Saved first, so the stored text matches the offsets the thread is created with.
-    if (!(await save())) return;
-    try {
-      const thread = await api.createThread(
-        projectId,
-        assetId,
-        from,
-        to,
-        editor.state.sliceDoc(from, to),
-      );
-      setThreads((current) => [...current, thread]);
-      const placed = new Map(editor.state.field(threadPlacements));
-      place(placed.set(thread.conversation_id, { from, to }));
-      setSelected(thread.conversation_id);
-      setShowComments(true);
-    } catch (e) {
-      setError(errorMessage(e));
-    }
-  }
-
-  async function resolve(id: Uuid, resolved: boolean) {
-    try {
-      await api.setThreadResolved(projectId, id, resolved);
-      setThreads((current) =>
-        current.map((t) => (t.conversation_id === id ? { ...t, resolved } : t)),
-      );
-    } catch (e) {
-      setError(errorMessage(e));
-    }
-  }
 
   /** Accepts a suggestion into the saved document and shows the merged text with every thread
    * and suggestion moved to fit; rejects with why it could not. */
@@ -448,43 +391,6 @@ export function DocumentView({ projectId, assetId, back, draftFrom, onClose }: P
       }
       editor.dispatch({ effects: setSuggestionPlacements.of(placed) });
       setSuggestions(waiting);
-    } catch (e) {
-      setError(errorMessage(e));
-    }
-  }
-
-  async function remove(id: Uuid) {
-    try {
-      await api.deleteThread(projectId, id);
-      setThreads((current) => current.filter((t) => t.conversation_id !== id));
-      const rest = new Map(view.current?.state.field(threadPlacements));
-      rest.delete(id);
-      place(rest);
-    } catch (e) {
-      setError(errorMessage(e));
-    }
-  }
-
-  /** Selects a thread's card, bringing its passage into view when it has one. */
-  function selectThread(id: Uuid) {
-    setSelected(id);
-    const placement = placements.get(id);
-    if (placement) {
-      view.current?.dispatch({
-        effects: EditorView.scrollIntoView(placement.from, { y: "center" }),
-      });
-    }
-  }
-
-  /** Hides the comments sheet, which leaves the selected thread. */
-  function hideComments() {
-    setSelected(null);
-    setShowComments(false);
-  }
-
-  async function refreshThreads() {
-    try {
-      setThreads(await api.listThreads(projectId, assetId));
     } catch (e) {
       setError(errorMessage(e));
     }

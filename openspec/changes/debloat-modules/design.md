@@ -69,10 +69,12 @@ Each fix moves one item to the lower of the two modules, or to a module both alr
 
 ### `DocumentView.tsx`
 
-Three hooks beside it in `src/components/documents/`: `useAutosave` (the save timer, the saved
-text and the save-before-leave), `useDraft` (starting, refreshing and stopping a live draft) and
-`useThreadPlacement` (where each comment thread sits beside the text). The component keeps the
-editor, the toolbar and the layout.
+Two hooks beside it in `src/components/documents/`: `useAutosave` (the save timer, the save and
+the time of the last edit) and `useCommentThreads` (the threads, the selected one, and
+commenting, resolving, deleting, selecting and hiding them). Drafting stays in the effect that
+loads the document: it is the first half of one flow, draft then load, and as a hook it would take
+the editor's `replace`, `load`, `render` and the error and drafting setters. The component keeps
+the editor, loading, suggestions, the toolbar and the layout.
 
 ### Tests removed
 

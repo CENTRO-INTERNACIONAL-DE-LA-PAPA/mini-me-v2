@@ -16,8 +16,8 @@ project cannot guess which file holds a feature, and models keep adding tests th
   `ipc/usage_data.rs`.
 - **Four core files are split along their jobs**, into the folders they already have:
   `conversations.rs`, `projects/store.rs`, `projects/assets.rs` and `sidecar/runs.rs`.
-- **`DocumentView.tsx`** keeps the editor and the layout; autosave, live drafting and
-  comment-thread placement move to three hooks beside it.
+- **`DocumentView.tsx`** keeps the editor and the layout; autosave and the comment
+  threads move to two hooks beside it.
 - **Every dependency between modules points one way.** Each of the six two-way links found in
   the file graph is fixed by moving the one piece both sides share.
 - **Shared test fixtures** (`#[cfg(test)] mod test_support`) move out of the code files into

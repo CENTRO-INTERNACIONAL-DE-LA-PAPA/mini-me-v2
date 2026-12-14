@@ -28,7 +28,7 @@
 
 ## 5. UI
 
-- [ ] 5.1 Move autosave, drafting and thread placement out of `DocumentView.tsx` into `useAutosave`, `useDraft` and `useThreadPlacement`; check in the app that a document saves, drafts and shows its comments as before
+- [x] 5.1 Move autosave and the comment threads out of `DocumentView.tsx` into `useAutosave` and `useCommentThreads`; check in the app that a document saves, drafts and shows its comments as before
 
 ## 6. Tests
 
