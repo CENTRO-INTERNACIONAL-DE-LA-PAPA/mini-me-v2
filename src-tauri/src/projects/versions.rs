@@ -21,6 +21,7 @@ const OPEN_DIR: &str = "assets/.versions/open";
 const HASH_HEX_LEN: usize = 64;
 const CHUNK_BYTES: usize = 64 * 1024;
 const MAX_OPEN_NAME_CHARS: usize = 255;
+const KEEP_LATEST_VERSIONS: usize = 3;
 
 /// A SHA-256 digest as 64 lowercase ASCII hex characters; safe to join under `assets/.versions/`.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -196,6 +197,29 @@ pub fn has_versions(conn: &Connection, asset_id: Uuid) -> AppResult<bool> {
     )?)
 }
 
+fn unreferenced_hashes(
+    conn: &Connection,
+    hashes: impl IntoIterator<Item = String>,
+) -> AppResult<Vec<Hash>> {
+    let mut seen = HashSet::new();
+    let mut unused = Vec::new();
+    for raw in hashes {
+        if !seen.insert(raw.clone()) {
+            continue;
+        }
+        let still_used: bool = conn.query_row(
+            "SELECT EXISTS (SELECT 1 FROM asset_versions \
+             WHERE hash = ?1 AND deleted_at IS NULL)",
+            params![raw],
+            |row| row.get(0),
+        )?;
+        if !still_used {
+            unused.push(Hash::parse(&raw)?);
+        }
+    }
+    Ok(unused)
+}
+
 /// Deletes `asset_id`'s version rows and returns stored hashes no other undeleted version uses.
 pub fn delete_for_asset(conn: &Connection, asset_id: Uuid) -> AppResult<Vec<Hash>> {
     let id = asset_id.to_string();
@@ -208,19 +232,7 @@ pub fn delete_for_asset(conn: &Connection, asset_id: Uuid) -> AppResult<Vec<Hash
         rows.collect::<Result<_, _>>()?
     };
     conn.execute("DELETE FROM asset_versions WHERE asset_id = ?1", params![id])?;
-    let mut unused = Vec::new();
-    for raw in hashes {
-        let still_used: bool = conn.query_row(
-            "SELECT EXISTS (SELECT 1 FROM asset_versions \
-             WHERE hash = ?1 AND deleted_at IS NULL)",
-            params![raw],
-            |row| row.get(0),
-        )?;
-        if !still_used {
-            unused.push(Hash::parse(&raw)?);
-        }
-    }
-    Ok(unused)
+    unreferenced_hashes(conn, hashes)
 }
 
 pub fn remove_unused_files(project: &Project, hashes: &[Hash]) -> AppResult<()> {
@@ -556,7 +568,7 @@ fn load_version_target(
     .ok_or_else(|| AppError::not_found("That version was not found."))
 }
 
-fn load_restore_target(
+fn load_version_with_latest(
     conn: &Connection,
     asset_id: Uuid,
     version_id: Uuid,
@@ -591,7 +603,7 @@ pub fn restore(
 ) -> AppResult<AssetVersions> {
     let rel_path = visible_rel_path(&project.lock().conn, asset_id)?;
     check_before_write(project, asset_id)?;
-    let (target, latest) = load_restore_target(&project.lock().conn, asset_id, version_id)?;
+    let (target, latest) = load_version_with_latest(&project.lock().conn, asset_id, version_id)?;
     if target.deleted_at.is_some() {
         return Err(AppError::invalid_input(
             "That version was deleted and cannot be restored.",
@@ -743,6 +755,94 @@ pub fn clear_open_copies(project: &Project) {
 /// Clears read-only open copies before deleting a Project folder on Windows.
 pub fn clear_open_copies_in(folder: &Path) {
     clear_open_dir(&folder.join(OPEN_DIR));
+}
+
+struct UndeletedVersion {
+    id: String,
+    number: i64,
+    hash: String,
+    name: Option<String>,
+}
+
+fn load_undeleted_versions(conn: &Connection, asset_id: Uuid) -> AppResult<Vec<UndeletedVersion>> {
+    let mut stmt = conn.prepare(
+        "SELECT id, number, hash, name FROM asset_versions \
+         WHERE asset_id = ?1 AND deleted_at IS NULL ORDER BY number DESC",
+    )?;
+    let rows = stmt.query_map(params![asset_id.to_string()], |row| {
+        Ok(UndeletedVersion {
+            id: row.get(0)?,
+            number: row.get(1)?,
+            hash: row.get(2)?,
+            name: row.get(3)?,
+        })
+    })?;
+    Ok(rows.collect::<Result<_, _>>()?)
+}
+
+/// Marks `version_id` deleted while keeping its history row, removing stored content only if no
+/// other undeleted version uses its hash.
+pub fn delete_version(
+    project: &Project,
+    asset_id: Uuid,
+    version_id: Uuid,
+) -> AppResult<AssetVersions> {
+    let orphaned = {
+        let state = project.lock();
+        let tx = state.conn.unchecked_transaction()?;
+        visible_rel_path(&tx, asset_id)?;
+        let (target, latest) = load_version_with_latest(&tx, asset_id, version_id)?;
+        if target.number == 1 {
+            return Err(AppError::invalid_input("The Original cannot be deleted."));
+        }
+        if target.number == latest {
+            return Err(AppError::invalid_input("The current version cannot be deleted."));
+        }
+        let orphaned = if target.deleted_at.is_none() {
+            tx.execute(
+                "UPDATE asset_versions SET deleted_at = ?1 WHERE id = ?2 AND deleted_at IS NULL",
+                params![now_ms(), version_id.to_string()],
+            )?;
+            unreferenced_hashes(&tx, [target.hash])?
+        } else {
+            Vec::new()
+        };
+        tx.commit()?;
+        orphaned
+    };
+    remove_unused_files(project, &orphaned)?;
+    list(project, asset_id)
+}
+
+/// Deletes stored content of every version except the Original, the latest 3 undeleted and named
+/// versions.
+pub fn delete_older(project: &Project, asset_id: Uuid) -> AppResult<AssetVersions> {
+    let orphaned = {
+        let state = project.lock();
+        let tx = state.conn.unchecked_transaction()?;
+        visible_rel_path(&tx, asset_id)?;
+        let undeleted = load_undeleted_versions(&tx, asset_id)?;
+        let deleted_at = now_ms();
+        let mut removed_hashes = Vec::new();
+        for (index, version) in undeleted.into_iter().enumerate() {
+            let keep = index < KEEP_LATEST_VERSIONS
+                || version.number == 1
+                || version.name.as_deref().is_some_and(|n| !n.trim().is_empty());
+            if keep {
+                continue;
+            }
+            tx.execute(
+                "UPDATE asset_versions SET deleted_at = ?1 WHERE id = ?2 AND deleted_at IS NULL",
+                params![deleted_at, version.id],
+            )?;
+            removed_hashes.push(version.hash);
+        }
+        let orphaned = unreferenced_hashes(&tx, removed_hashes)?;
+        tx.commit()?;
+        orphaned
+    };
+    remove_unused_files(project, &orphaned)?;
+    list(project, asset_id)
 }
 
 #[cfg(test)]
@@ -902,5 +1002,107 @@ mod tests {
             "invalid_input"
         );
         assert_eq!(std::fs::read(&file).unwrap(), b"original-bytes");
+    }
+
+    #[test]
+    fn deleting_versions_keeps_original_named_latest_and_shared_content() {
+        let (_dir, project) = temp_project();
+        let author = user();
+        let contents: [&[u8]; 9] = [
+            b"orig",
+            b"unique-2",
+            b"shared-self",
+            b"named-4",
+            b"unique-5",
+            b"shared-other",
+            b"keep-7",
+            b"shared-self",
+            b"keep-9",
+        ];
+        let mut asset_a = None;
+        for bytes in contents {
+            asset_a = Some(
+                assets::replace_or_write_generated(&project, "trial.csv", "text/csv", bytes, &author)
+                    .unwrap(),
+            );
+        }
+        let asset_a = asset_a.unwrap();
+        let asset_b = assets::replace_or_write_generated(
+            &project,
+            "other.csv",
+            "text/csv",
+            b"shared-other",
+            &author,
+        )
+        .unwrap();
+
+        let blob = |bytes: &[u8]| {
+            let hash = Hash::from_digest(Sha256::digest(bytes).into());
+            content_path(&project, &hash).unwrap()
+        };
+        let version_id = |versions: &AssetVersions, number: i64| {
+            versions.versions.iter().find(|v| v.number == number).unwrap().id
+        };
+
+        let initial = list(&project, asset_a.id).unwrap();
+        assert_eq!(initial.versions.len(), 9);
+        project
+            .lock()
+            .conn
+            .execute(
+                "UPDATE asset_versions SET name = 'After cleaning' WHERE id = ?1",
+                params![version_id(&initial, 4).to_string()],
+            )
+            .unwrap();
+
+        assert_eq!(
+            delete_version(&project, asset_a.id, version_id(&initial, 1)).unwrap_err().code,
+            "invalid_input"
+        );
+        assert_eq!(
+            delete_version(&project, asset_a.id, version_id(&initial, 9)).unwrap_err().code,
+            "invalid_input"
+        );
+
+        let after_v2 = delete_version(&project, asset_a.id, version_id(&initial, 2)).unwrap();
+        assert_eq!(after_v2.versions.len(), 9);
+        let v2_before = initial.versions.iter().find(|v| v.number == 2).unwrap();
+        let v2_after = after_v2.versions.iter().find(|v| v.number == 2).unwrap();
+        assert!(v2_after.deleted);
+        assert_eq!(v2_after.id, v2_before.id);
+        assert_eq!(v2_after.created_at, v2_before.created_at);
+        assert_eq!(v2_after.size_bytes, v2_before.size_bytes);
+        assert_eq!(v2_after.author, v2_before.author);
+        assert_eq!(v2_after.reason, v2_before.reason);
+        assert!(!blob(b"unique-2").exists());
+
+        let after_v3 = delete_version(&project, asset_a.id, version_id(&initial, 3)).unwrap();
+        let v3_after = after_v3.versions.iter().find(|v| v.number == 3).unwrap();
+        let v8_after = after_v3.versions.iter().find(|v| v.number == 8).unwrap();
+        assert!(v3_after.deleted);
+        assert!(!v8_after.deleted);
+        assert!(blob(b"shared-self").is_file());
+        let v8_copy = open_copy(&project, asset_a.id, v8_after.id).unwrap();
+        assert_eq!(std::fs::read(&v8_copy).unwrap(), b"shared-self");
+        clear_open_copies(&project);
+        assert!(!v8_copy.exists());
+
+        let after_older = delete_older(&project, asset_a.id).unwrap();
+        assert_eq!(after_older.versions.len(), 9);
+        let mut kept: Vec<i64> =
+            after_older.versions.iter().filter(|v| !v.deleted).map(|v| v.number).collect();
+        kept.sort();
+        assert_eq!(kept, vec![1, 4, 7, 8, 9]);
+        let mut deleted: Vec<i64> =
+            after_older.versions.iter().filter(|v| v.deleted).map(|v| v.number).collect();
+        deleted.sort();
+        assert_eq!(deleted, vec![2, 3, 5, 6]);
+
+        assert!(!blob(b"unique-5").exists());
+        assert!(blob(b"shared-other").is_file());
+        assert!(!list(&project, asset_b.id).unwrap().versions[0].deleted);
+        for surviving in [b"orig".as_slice(), b"named-4", b"keep-7", b"shared-self", b"keep-9"] {
+            assert!(blob(surviving).is_file());
+        }
     }
 }

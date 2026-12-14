@@ -1192,6 +1192,27 @@ pub async fn open_asset_version(
         .map_err(|e| AppError::new("open_failed", e.to_string()))
 }
 
+#[tauri::command(rename_all = "snake_case")]
+pub async fn delete_asset_version(
+    state: State<'_, AppState>,
+    project_id: Uuid,
+    asset_id: Uuid,
+    version_id: Uuid,
+) -> AppResult<versions::AssetVersions> {
+    let project = state.project(project_id)?;
+    blocking("storage", move || versions::delete_version(&project, asset_id, version_id)).await?
+}
+
+#[tauri::command(rename_all = "snake_case")]
+pub async fn delete_older_asset_versions(
+    state: State<'_, AppState>,
+    project_id: Uuid,
+    asset_id: Uuid,
+) -> AppResult<versions::AssetVersions> {
+    let project = state.project(project_id)?;
+    blocking("storage", move || versions::delete_older(&project, asset_id)).await?
+}
+
 /// The Project Overview: its header, summary, featured component and outputs.
 #[tauri::command(rename_all = "snake_case")]
 pub async fn get_overview(

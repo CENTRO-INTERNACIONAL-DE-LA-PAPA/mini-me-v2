@@ -78,6 +78,8 @@ pub fn run() {
             ipc::asset_versions,
             ipc::restore_asset_version,
             ipc::open_asset_version,
+            ipc::delete_asset_version,
+            ipc::delete_older_asset_versions,
             ipc::get_overview,
             ipc::feature_component,
             ipc::update_overview_summary,
