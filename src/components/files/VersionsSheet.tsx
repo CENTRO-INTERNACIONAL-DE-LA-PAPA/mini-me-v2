@@ -10,7 +10,7 @@ import {
   PopoverTrigger,
 } from "@/components/ui/popover";
 import { cn } from "@/lib/utils";
-import { FileIcon, MoreHorizontalIcon, UserRoundIcon } from "lucide-react";
+import { ChevronDownIcon, FileIcon, MoreHorizontalIcon, UserRoundIcon } from "lucide-react";
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { api, errorMessage } from "../../api";
 import { announceFilesChanged } from "../../hooks/useFilesChanged";
@@ -80,6 +80,64 @@ function versionReasonText(version: AssetVersion, miniMes: MiniMe[]): string {
   return phrase[0].toUpperCase() + phrase.slice(1);
 }
 
+type VersionItem =
+  | { kind: "single"; version: AssetVersion }
+  | { kind: "group"; id: Uuid; versions: AssetVersion[] };
+
+function canFold(version: AssetVersion): boolean {
+  return version.number !== 1 && !version.current && !version.name;
+}
+
+function sameAuthor(a: Author | null, b: Author | null): boolean {
+  if (a === null || b === null) return a === b;
+  return a.kind === b.kind && a.id === b.id;
+}
+
+function sameRun(a: AssetVersion, b: AssetVersion): boolean {
+  return a.reason === b.reason && a.deleted === b.deleted && sameAuthor(a.author, b.author);
+}
+
+/** Folds runs of two or more neighbouring unnamed versions sharing reason, author and deleted
+ * state; Original, current and named versions stay single rows. */
+function groupVersions(versions: AssetVersion[]): VersionItem[] {
+  const items: VersionItem[] = [];
+  let run: AssetVersion[] = [];
+
+  const flush = () => {
+    if (run.length === 1) {
+      items.push({ kind: "single", version: run[0] });
+    } else if (run.length > 1) {
+      items.push({ kind: "group", id: run[0].id, versions: run });
+    }
+    run = [];
+  };
+
+  for (const version of versions) {
+    if (!canFold(version)) {
+      flush();
+      items.push({ kind: "single", version });
+      continue;
+    }
+    if (run.length > 0 && !sameRun(run[0], version)) {
+      flush();
+    }
+    run.push(version);
+  }
+  flush();
+  return items;
+}
+
+function groupReasonText(versions: AssetVersion[], miniMes: MiniMe[]): string {
+  const first = versions[0];
+  if (
+    first.reason === "restored" &&
+    versions.some((v) => v.restored_from !== first.restored_from)
+  ) {
+    return "Restored";
+  }
+  return versionReasonText(first, miniMes);
+}
+
 /** A tool sheet listing an Asset's versions, newest first, with Open, Restore, Name and Delete. */
 export function VersionsSheet({
   projectId,
@@ -91,6 +149,7 @@ export function VersionsSheet({
   onClose,
 }: Props) {
   const [data, setData] = useState<AssetVersions | null>(null);
+  const [expanded, setExpanded] = useState<Set<Uuid>>(() => new Set());
   const [error, setError] = useState<string | null>(null);
   const miniMes = useMiniMes();
   const userName = useUserProfile()?.name ?? null;
@@ -98,6 +157,7 @@ export function VersionsSheet({
   useEffect(() => {
     let active = true;
     setData(null);
+    setExpanded(new Set());
     setError(null);
     const load = () => {
       api
@@ -120,6 +180,21 @@ export function VersionsSheet({
   const activeCount = data ? data.versions.filter((v) => !v.deleted).length : 0;
   const currentNumber =
     data?.versions.find((v) => v.current)?.number ?? data?.versions[0]?.number ?? 1;
+  const items = data ? groupVersions(data.versions) : [];
+
+  function toggleGroup(id: Uuid) {
+    setExpanded((current) => {
+      const next = new Set(current);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+  }
+
+  function handleUpdated(updated: AssetVersions) {
+    setData(updated);
+    setError(null);
+  }
 
   return (
     <ToolSheet
@@ -130,29 +205,143 @@ export function VersionsSheet({
       {error && <ErrorText className="mb-3">{error}</ErrorText>}
       {data && (
         <ul className="divide-y divide-border">
-          {data.versions.map((version) => (
+          {items.map((item) =>
+            item.kind === "single" ? (
+              <VersionRow
+                key={item.version.id}
+                projectId={projectId}
+                assetId={assetId}
+                assetName={data.asset_name}
+                currentNumber={currentNumber}
+                version={item.version}
+                miniMes={miniMes}
+                userName={userName}
+                marked={markedVersionId === item.version.id}
+                onBeforeRestore={onBeforeRestore}
+                onUpdated={handleUpdated}
+                onChanged={onChanged}
+                onRestored={onRestored}
+              />
+            ) : (
+              <FoldedVersionsRow
+                key={item.id}
+                projectId={projectId}
+                assetId={assetId}
+                assetName={data.asset_name}
+                currentNumber={currentNumber}
+                versions={item.versions}
+                miniMes={miniMes}
+                userName={userName}
+                markedVersionId={markedVersionId}
+                open={
+                  expanded.has(item.id) ||
+                  (Boolean(markedVersionId) &&
+                    item.versions.some((v) => v.id === markedVersionId))
+                }
+                onToggle={() => toggleGroup(item.id)}
+                onBeforeRestore={onBeforeRestore}
+                onUpdated={handleUpdated}
+                onChanged={onChanged}
+                onRestored={onRestored}
+              />
+            ),
+          )}
+        </ul>
+      )}
+    </ToolSheet>
+  );
+}
+
+function FoldedVersionsRow({
+  projectId,
+  assetId,
+  assetName,
+  currentNumber,
+  versions,
+  miniMes,
+  userName,
+  markedVersionId,
+  open,
+  onToggle,
+  onBeforeRestore,
+  onUpdated,
+  onChanged,
+  onRestored,
+}: {
+  projectId: Uuid;
+  assetId: Uuid;
+  assetName: string;
+  currentNumber: number;
+  versions: AssetVersion[];
+  miniMes: MiniMe[];
+  userName: string | null;
+  markedVersionId?: Uuid | null;
+  open: boolean;
+  onToggle: () => void;
+  onBeforeRestore?: () => Promise<boolean>;
+  onUpdated: (updated: AssetVersions) => void;
+  onChanged?: () => void;
+  onRestored?: () => void;
+}) {
+  const newest = versions[0];
+  const title = `${count(versions.length, "version")}${newest.deleted ? " (Deleted)" : ""}`;
+  const reason = groupReasonText(versions, miniMes);
+
+  return (
+    <li className="min-w-0">
+      <div className="-mx-2.5">
+        <ListRow
+          leading={
+            <VersionLeading
+              author={newest.author}
+              miniMes={miniMes}
+              userName={userName}
+              muted={newest.deleted}
+            />
+          }
+          name={newest.deleted ? <span className="text-muted-foreground">{title}</span> : title}
+          meta={
+            <span className="flex items-baseline justify-between gap-2">
+              <span className="truncate">{reason}</span>
+              <span className="shrink-0 tabular-nums">{formatRelative(newest.created_at)}</span>
+            </span>
+          }
+          trailing={
+            <span className="flex size-7 shrink-0 items-center justify-center">
+              <ChevronDownIcon
+                aria-hidden
+                className={cn(
+                  "size-4 shrink-0 text-muted-foreground transition-transform duration-150",
+                  open && "rotate-180",
+                )}
+              />
+            </span>
+          }
+          onOpen={onToggle}
+        />
+      </div>
+      {open && (
+        <ul className="divide-y divide-border border-t border-border pl-4">
+          {versions.map((version) => (
             <VersionRow
               key={version.id}
               projectId={projectId}
               assetId={assetId}
-              assetName={data.asset_name}
+              assetName={assetName}
               currentNumber={currentNumber}
               version={version}
               miniMes={miniMes}
               userName={userName}
               marked={markedVersionId === version.id}
               onBeforeRestore={onBeforeRestore}
-              onUpdated={(updated) => {
-                setData(updated);
-                setError(null);
-              }}
+              onUpdated={onUpdated}
               onChanged={onChanged}
               onRestored={onRestored}
             />
           ))}
         </ul>
       )}
-    </ToolSheet>
+    </li>
   );
 }
 
