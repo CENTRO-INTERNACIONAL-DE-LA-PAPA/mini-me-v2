@@ -22,6 +22,7 @@ const HASH_HEX_LEN: usize = 64;
 const CHUNK_BYTES: usize = 64 * 1024;
 const MAX_OPEN_NAME_CHARS: usize = 255;
 const KEEP_LATEST_VERSIONS: usize = 3;
+const MAX_VERSION_NAME_CHARS: usize = 60;
 
 /// A SHA-256 digest as 64 lowercase ASCII hex characters; safe to join under `assets/.versions/`.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -842,6 +843,52 @@ pub fn delete_older(project: &Project, asset_id: Uuid) -> AppResult<AssetVersion
         orphaned
     };
     remove_unused_files(project, &orphaned)?;
+    list(project, asset_id)
+}
+
+fn parse_version_name(typed: &str) -> AppResult<Option<&str>> {
+    let trimmed = typed.trim();
+    if trimmed.is_empty() {
+        return Ok(None);
+    }
+    if trimmed.chars().count() > MAX_VERSION_NAME_CHARS {
+        return Err(AppError::invalid_input(format!(
+            "A version name can be at most {MAX_VERSION_NAME_CHARS} characters. Choose a shorter name."
+        )));
+    }
+    if trimmed.chars().any(char::is_control) {
+        return Err(AppError::invalid_input(
+            "A version name cannot contain line breaks or control characters.",
+        ));
+    }
+    Ok(Some(trimmed))
+}
+
+/// Sets or clears a version's name (empty removes it) without changing its number or content.
+pub fn name(
+    project: &Project,
+    asset_id: Uuid,
+    version_id: Uuid,
+    typed: &str,
+) -> AppResult<AssetVersions> {
+    let parsed = parse_version_name(typed)?;
+    let target = {
+        let state = project.lock();
+        visible_rel_path(&state.conn, asset_id)?;
+        load_version_target(&state.conn, asset_id, version_id)?
+    };
+    if target.deleted_at.is_some() {
+        return Err(AppError::invalid_input("A deleted version cannot be named."));
+    }
+    existing_blob(project, &target.hash)?;
+    let updated = project.lock().conn.execute(
+        "UPDATE asset_versions SET name = ?1 WHERE id = ?2 AND asset_id = ?3 \
+         AND deleted_at IS NULL",
+        params![parsed, version_id.to_string(), asset_id.to_string()],
+    )?;
+    if updated == 0 {
+        return Err(AppError::invalid_input("A deleted version cannot be named."));
+    }
     list(project, asset_id)
 }
 

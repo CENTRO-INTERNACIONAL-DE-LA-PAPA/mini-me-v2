@@ -1213,6 +1213,18 @@ pub async fn delete_older_asset_versions(
     blocking("storage", move || versions::delete_older(&project, asset_id)).await?
 }
 
+#[tauri::command(rename_all = "snake_case")]
+pub async fn name_asset_version(
+    state: State<'_, AppState>,
+    project_id: Uuid,
+    asset_id: Uuid,
+    version_id: Uuid,
+    name: String,
+) -> AppResult<versions::AssetVersions> {
+    let project = state.project(project_id)?;
+    blocking("storage", move || versions::name(&project, asset_id, version_id, &name)).await?
+}
+
 /// The Project Overview: its header, summary, featured component and outputs.
 #[tauri::command(rename_all = "snake_case")]
 pub async fn get_overview(
