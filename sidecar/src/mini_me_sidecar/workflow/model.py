@@ -12,7 +12,7 @@ EARLIER_BUDGET_CHARS = 50_000
 @dataclass(frozen=True)
 class Branch:
     label: str
-    steps: tuple["Step", ...]
+    steps: tuple[Step, ...]
 
 
 @dataclass(frozen=True)
@@ -25,7 +25,7 @@ class Step:
     questions_by: str | None = None
     question: str = ""
     max_iterations: int = 1
-    steps: tuple["Step", ...] = ()
+    steps: tuple[Step, ...] = ()
     branches: tuple[Branch, ...] = ()
 
     def name(self, trait_names: dict[str, str]) -> str:
@@ -138,7 +138,7 @@ class Entry:
         }
 
     @staticmethod
-    def from_json(raw: dict[str, Any]) -> "Entry":
+    def from_json(raw: dict[str, Any]) -> Entry:
         return Entry(**raw)
 
 

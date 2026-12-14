@@ -157,10 +157,10 @@ pub fn list(
     let mut projects = Vec::new();
     for entry in std::fs::read_dir(data_root)? {
         let path = entry?.path();
-        if path.is_dir() {
-            if let Some(summary) = read_summary(&path) {
-                projects.push(summary);
-            }
+        if path.is_dir()
+            && let Some(summary) = read_summary(&path)
+        {
+            projects.push(summary);
         }
     }
     projects.sort_by_key(|p| {

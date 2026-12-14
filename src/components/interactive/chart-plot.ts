@@ -239,7 +239,7 @@ function scaleOptions(scale: Scale): Plot.ScaleOptions {
     legend: scale.legend,
   };
   const set = Object.entries(options).filter(([, v]) => v !== null);
-  return Object.fromEntries(set) as Plot.ScaleOptions;
+  return Object.fromEntries(set);
 }
 
 /** The colour scale: the legend's values in the Mini-Me's colour, then the theme's series
@@ -285,7 +285,7 @@ function markOf(
   const shown = [...new Set(mark.channels.flatMap((c) => (c.column ? [c.column] : [])))];
   if (mark.dataset && ROW_MARKS.has(mark.mark) && shown.length) {
     const lines = (row: Row): TipLines => shown.map((name) => [name, show(row[name])]);
-    tips.push({ data: data as unknown[], lines: lines as (row: never) => TipLines });
+    tips.push({ data: data, lines: lines });
     options.className = tipClass(tips.length - 1);
   }
   return MARKS[mark.mark](data, options);

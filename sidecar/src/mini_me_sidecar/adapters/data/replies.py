@@ -16,16 +16,6 @@ from mini_me_sidecar.adapters.data.catalogue import (
     problem,
 )
 from mini_me_sidecar.adapters.data.charts import ChartDescription
-from mini_me_sidecar.adapters.data.templates import (
-    ChartChoice,
-    ChartPlan,
-    choice_problem,
-    fill_template,
-    slots_text,
-    suggestions,
-    templates_text,
-    unplaced_columns,
-)
 from mini_me_sidecar.adapters.data.choose import UnusableAnswer, choose
 from mini_me_sidecar.adapters.data.clean import apply_actions, log_frame
 from mini_me_sidecar.adapters.data.describe import describe
@@ -48,6 +38,16 @@ from mini_me_sidecar.adapters.data.tables import (
     plural,
     table_file,
     table_sources,
+)
+from mini_me_sidecar.adapters.data.templates import (
+    ChartChoice,
+    ChartPlan,
+    choice_problem,
+    fill_template,
+    slots_text,
+    suggestions,
+    templates_text,
+    unplaced_columns,
 )
 from mini_me_sidecar.adapters.data.validate import results_frame, run_checks
 from mini_me_sidecar.adapters.data.worker import WORKERS
@@ -77,7 +77,7 @@ class _Logic:
         self._groups: dict[int, list[str]] = {}
         self._flushed = False
 
-    def __enter__(self) -> "_Logic":
+    def __enter__(self) -> _Logic:
         return self
 
     def __exit__(self, *_: object) -> None:

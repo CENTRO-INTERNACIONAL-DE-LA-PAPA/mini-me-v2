@@ -84,7 +84,7 @@ export function StepInspector({
               <Select
                 value={step.trait}
                 disabled={!editable}
-                onValueChange={(id) => id && change({ ...step, trait: id as string })}
+                onValueChange={(id) => id && change({ ...step, trait: id })}
               >
                 <SelectTrigger aria-label="Trait" className="w-full">
                   <SelectValue>

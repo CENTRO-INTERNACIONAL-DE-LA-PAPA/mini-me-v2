@@ -7,7 +7,6 @@ from typing import Literal, Union
 
 from pydantic import BaseModel
 
-
 ColumnType = Literal["number", "text", "date", "boolean"]
 
 

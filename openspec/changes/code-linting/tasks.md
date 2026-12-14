@@ -15,8 +15,8 @@
 
 ## 3. Automatic fixes
 
-- [ ] 3.1 Apply `ruff check --fix` (safe fixes only) and `cargo clippy --fix`, and review each diff. Verify that `npm run lint:py` and `lint:rust` no longer report those rules, and `uv run pytest` and `cargo test` pass.
-- [ ] 3.2 Apply `eslint --fix` and review the diff. Verify that `npm run lint:ui` no longer reports the fixed rules, and `npx tsc --noEmit` and `npm test` pass.
+- [x] 3.1 Apply `ruff check --fix` (safe fixes only) and `cargo clippy --fix`, and review each diff. Verify that `npm run lint:py` and `lint:rust` no longer report those rules, and `uv run pytest` and `cargo test` pass.
+- [x] 3.2 Apply `eslint --fix` and review the diff. Verify that `npm run lint:ui` no longer reports the fixed rules, and `npx tsc --noEmit` and `npm test` pass.
 
 ## 4. Rust core: manual fixes
 

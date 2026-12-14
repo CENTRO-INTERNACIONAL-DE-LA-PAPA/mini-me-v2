@@ -82,7 +82,7 @@ impl Runs {
             .lock()
             .adapters
             .get(adapter)
-            .is_some_and(|info| info.providers.iter().any(|p| *p == params.provider));
+            .is_some_and(|info| info.providers.contains(&params.provider));
         // The CIP Dataverse token is the core's own, for its requests to Dataverse.
         let allowed = params.provider != dataverse::ACCOUNT
             && (!is_provider(&params.provider) || provider == Some(params.provider.as_str()));

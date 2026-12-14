@@ -12,6 +12,8 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
+from code_runs import CodeRunRefused, run_code
+
 from mini_me_sidecar.adapters import load_adapters
 from mini_me_sidecar.app import frame_handlers
 from mini_me_sidecar.context import Requests
@@ -20,8 +22,6 @@ from mini_me_sidecar.link import PROTOCOL
 from mini_me_sidecar.routing import Router
 from mini_me_sidecar.runs import Runs
 from mini_me_sidecar.summary import Summarizer
-
-from code_runs import CodeRunRefused, run_code
 
 Frame = dict[str, Any]
 

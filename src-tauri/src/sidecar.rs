@@ -224,10 +224,10 @@ impl Backoff {
 
     /// The delay before the next start, or `None` to stop retrying.
     pub fn failed(&mut self, now: Instant) -> Option<Duration> {
-        if let Some(since) = self.ready_since.take() {
-            if now.duration_since(since) >= STABLE_AFTER {
-                self.failures = 0;
-            }
+        if let Some(since) = self.ready_since.take()
+            && now.duration_since(since) >= STABLE_AFTER
+        {
+            self.failures = 0;
         }
         self.failures += 1;
         RESTART_DELAYS.get(self.failures - 1).copied()
@@ -801,13 +801,13 @@ fn spawn_reader(stdout: impl std::io::Read + Send + 'static, tx: Sender<Incoming
 }
 
 fn kill(child: &Arc<Mutex<Child>>) {
-    let mut child = locked(&child);
+    let mut child = locked(child);
     let _ = child.kill();
     let _ = child.wait();
 }
 
 fn exit(child: &Arc<Mutex<Child>>) -> String {
-    let mut child = locked(&child);
+    let mut child = locked(child);
     match child.wait() {
         Ok(status) => status.to_string(),
         Err(err) => err.to_string(),

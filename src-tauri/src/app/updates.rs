@@ -92,10 +92,10 @@ impl Updates {
         let this = Arc::clone(self);
         std::thread::spawn(move || {
             loop {
-                if this.should_check() {
-                    if let Err(e) = tauri::async_runtime::block_on(this.check(&app)) {
-                        this.check_failed(&e.to_string());
-                    }
+                if this.should_check()
+                    && let Err(e) = tauri::async_runtime::block_on(this.check(&app))
+                {
+                    this.check_failed(&e.to_string());
                 }
                 std::thread::sleep(CHECK_INTERVAL);
             }

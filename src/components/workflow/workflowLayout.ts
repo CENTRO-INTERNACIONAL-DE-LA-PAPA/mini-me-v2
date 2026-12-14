@@ -1,6 +1,6 @@
 import type { Edge, Node } from "@xyflow/react";
 import type { WorkflowStep } from "../../protocol/types";
-import type { ListPath, PathPart, Slot } from "./workflowEdit";
+import type { ListPath, Slot } from "./workflowEdit";
 
 const TRAIT_NODE = { width: 220, height: 40 };
 const APPROVAL_NODE = { width: 220, height: 56 };
@@ -138,7 +138,7 @@ class Builder {
         const total = widths.reduce((sum, w) => sum + w, 0) + GAP_X * (widths.length - 1);
         let left = cx - total / 2;
         step.branches.forEach((branch, j) => {
-          const inner: ListPath = [...path, { step: index, branch: j } as PathPart];
+          const inner: ListPath = [...path, { step: index, branch: j }];
           const ends = this.list(branch.steps, inner, left + widths[j] / 2, branchesTop);
           const empty = branch.steps.length === 0;
           this.edge(step.id, ends.entry, {

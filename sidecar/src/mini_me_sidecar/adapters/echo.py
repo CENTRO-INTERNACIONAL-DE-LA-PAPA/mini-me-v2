@@ -2,8 +2,8 @@ import asyncio
 import re
 from typing import Any
 
-from mini_me_sidecar.context import CallContext
 from mini_me_sidecar.adapters.base import Adapter, AdapterInfo
+from mini_me_sidecar.context import CallContext
 
 CHUNK_DELAY_S = 0.06
 

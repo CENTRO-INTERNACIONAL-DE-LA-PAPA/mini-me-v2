@@ -1,7 +1,8 @@
 """Compiles a Workflow to a LangGraph graph that only orders the Steps; an `Env` runs them."""
 
 import operator
-from typing import Annotated, Any, Awaitable, Callable, Protocol, TypedDict
+from collections.abc import Awaitable, Callable
+from typing import Annotated, Any, Protocol, TypedDict
 
 from langgraph.checkpoint.base import BaseCheckpointSaver
 from langgraph.graph import END, START, StateGraph

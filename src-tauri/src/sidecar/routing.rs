@@ -398,10 +398,10 @@ fn questions(asks: Asks) -> Vec<String> {
 }
 
 fn react(project: &Project, message_id: Uuid, reaction: Option<String>, author: Author) {
-    if let Some(emoji) = reaction {
-        if let Err(err) = conversations::add_reaction(project, message_id, &emoji, author) {
-            eprintln!("could not add the reaction: {err}");
-        }
+    if let Some(emoji) = reaction
+        && let Err(err) = conversations::add_reaction(project, message_id, &emoji, author)
+    {
+        eprintln!("could not add the reaction: {err}");
     }
 }
 

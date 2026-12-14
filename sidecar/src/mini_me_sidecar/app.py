@@ -9,6 +9,7 @@ from collections.abc import Callable
 from typing import BinaryIO
 
 from mini_me_sidecar import __version__
+from mini_me_sidecar.adapters import Adapter, load_adapters
 from mini_me_sidecar.adapters.data.worker import WORKERS
 from mini_me_sidecar.context import Requests
 from mini_me_sidecar.documents import Documents
@@ -16,7 +17,6 @@ from mini_me_sidecar.link import PROTOCOL, Frame, Link, log, parse
 from mini_me_sidecar.routing import Router
 from mini_me_sidecar.runs import Runs
 from mini_me_sidecar.summary import Summarizer
-from mini_me_sidecar.adapters import Adapter, load_adapters
 
 Handler = Callable[[Frame], None]
 

@@ -96,8 +96,8 @@ class Theorize(Adapter):
 
     async def run(self, ctx: CallContext, input: dict[str, Any]) -> None:
         # Imported here for the same reason as in `FindPapers.run`.
-        from asta_agent.a2a.client import A2AClient
         from asta.utils.config import get_api_config
+        from asta_agent.a2a.client import A2AClient
 
         token = await _token(ctx)
         client = A2AClient(get_api_config("theorizer")["base_url"], api_key=token)

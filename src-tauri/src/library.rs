@@ -179,10 +179,10 @@ impl Workflow {
     pub fn trait_ids(&self) -> Vec<Uuid> {
         let mut ids = Vec::new();
         for step in self.all_steps() {
-            if let StepKind::Trait { trait_id, .. } = step.kind {
-                if !ids.contains(&trait_id) {
-                    ids.push(trait_id);
-                }
+            if let StepKind::Trait { trait_id, .. } = step.kind
+                && !ids.contains(&trait_id)
+            {
+                ids.push(trait_id);
             }
         }
         ids
@@ -493,12 +493,12 @@ fn flag_on(feature_flag: &Option<String>, on: &HashSet<String>) -> bool {
 }
 
 fn flag_problem(kind: &str, name: &str, feature_flag: &Option<String>, problems: &mut Vec<String>) {
-    if let Some(flag) = feature_flag {
-        if !FEATURES.iter().any(|feature| feature.id == flag) {
-            problems.push(format!(
-                "{kind} {name} is gated by a feature flag the release does not carry: {flag}"
-            ));
-        }
+    if let Some(flag) = feature_flag
+        && !FEATURES.iter().any(|feature| feature.id == flag)
+    {
+        problems.push(format!(
+            "{kind} {name} is gated by a feature flag the release does not carry: {flag}"
+        ));
     }
 }
 

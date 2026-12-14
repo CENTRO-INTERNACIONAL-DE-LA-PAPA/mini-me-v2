@@ -247,10 +247,10 @@ impl Replayer {
                     }
                     self.runs.handle(parsed);
                     let live = self.answer_to(&request_id)?;
-                    if ASSIGNS_IDS.contains(&method.as_str()) {
-                        if let (Some(recorded), Some(live)) = (recorded, live) {
-                            ids.learn(&recorded["result"], &live);
-                        }
+                    if ASSIGNS_IDS.contains(&method.as_str())
+                        && let (Some(recorded), Some(live)) = (recorded, live)
+                    {
+                        ids.learn(&recorded["result"], &live);
                     }
                 }
                 SidecarFrame::RunPaused { .. } => {
@@ -368,10 +368,9 @@ impl Replayer {
                 result,
                 ..
             } = self.next_frame()?
+                && id == request_id
             {
-                if id == request_id {
-                    return Ok(result);
-                }
+                return Ok(result);
             }
         }
     }

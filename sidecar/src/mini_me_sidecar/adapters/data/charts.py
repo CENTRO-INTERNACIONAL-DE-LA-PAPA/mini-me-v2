@@ -2,7 +2,7 @@
 structure is checked by the template format test, not at runtime."""
 
 import re
-from typing import Annotated, Literal, Union
+from typing import Annotated, Literal
 
 from pydantic import BaseModel, Field
 
@@ -109,7 +109,7 @@ class Top(BaseModel):
 
 
 Operation = Annotated[
-    Union[Filter, Group, Bin, Correlate, Unpivot, SortRows, Top], Field(discriminator="kind")
+    Filter | Group | Bin | Correlate | Unpivot | SortRows | Top, Field(discriminator="kind")
 ]
 
 # Operations whose rows are no longer the table's own rows; such datasets are never sampled.
