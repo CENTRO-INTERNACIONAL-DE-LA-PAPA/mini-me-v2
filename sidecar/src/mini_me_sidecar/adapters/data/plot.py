@@ -112,9 +112,7 @@ def _missing_note(dropped: int) -> str:
 
 
 def _used_columns(chart: ChartDescription, dataset: str) -> list[str]:
-    named = [
-        c.column for m in chart.marks if m.dataset == dataset for c in m.channels if c.column
-    ]
+    named = [c.column for m in chart.marks if m.dataset == dataset for c in m.channels if c.column]
     return list(dict.fromkeys(named))
 
 

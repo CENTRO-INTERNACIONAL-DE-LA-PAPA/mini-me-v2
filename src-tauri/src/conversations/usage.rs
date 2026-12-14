@@ -11,7 +11,6 @@ use crate::projects::store::{Project, parse_id};
 use crate::protocol::now_ms;
 use crate::sidecar::link::ModelCallStatus;
 
-
 pub struct Started {
     pub id: Uuid,
     pub message_id: Uuid,
@@ -172,7 +171,9 @@ fn record_response_metrics(
     let span = reply_span(conn, &conversation_id, &id)?;
     let completed_at = span.ended_at.unwrap_or_else(now_ms);
     let latency_ms = (completed_at - reply.created_at).max(0);
-    let ttft_ms = span.first_text_at.map(|at| (at - reply.created_at).clamp(0, latency_ms));
+    let ttft_ms = span
+        .first_text_at
+        .map(|at| (at - reply.created_at).clamp(0, latency_ms));
     let active_duration_ms = (latency_ms - span.paused_ms).max(0);
     conn.execute(
         "INSERT INTO response_metrics (message_id, latency_ms, active_duration_ms, ttft_ms, \
@@ -240,12 +241,15 @@ mod tests {
         SendMessageInput, append_delta, cancel_reply, complete_reply, create, fail_reply,
         recover_interrupted, send_message, start_reply,
     };
-    use crate::projects::test_support::temp_project;
     use crate::projects::store::Project;
+    use crate::projects::test_support::temp_project;
     use crate::protocol::{Author, AuthorKind, EventKind, new_id};
 
     fn echo() -> Author {
-        Author { kind: AuthorKind::System, id: "echo".to_string() }
+        Author {
+            kind: AuthorKind::System,
+            id: "echo".to_string(),
+        }
     }
 
     fn streaming_reply(project: &Project) -> (Uuid, Uuid) {
@@ -335,9 +339,11 @@ mod tests {
 
         let still_running: i64 = state
             .conn
-            .query_row("SELECT COUNT(*) FROM model_calls WHERE status = 'running'", [], |row| {
-                row.get(0)
-            })
+            .query_row(
+                "SELECT COUNT(*) FROM model_calls WHERE status = 'running'",
+                [],
+                |row| row.get(0),
+            )
             .unwrap();
         let metrics: Option<String> = state
             .conn
@@ -407,12 +413,19 @@ mod tests {
             },
         )
         .unwrap();
-        state.persist(conversation, EventKind::MessagePaused { message_id: reply }).unwrap();
+        state
+            .persist(conversation, EventKind::MessagePaused { message_id: reply })
+            .unwrap();
         drop(state);
 
         std::thread::sleep(WAIT);
         let mut state = project.lock();
-        state.persist(conversation, EventKind::MessageResumed { message_id: reply }).unwrap();
+        state
+            .persist(
+                conversation,
+                EventKind::MessageResumed { message_id: reply },
+            )
+            .unwrap();
         drop(state);
 
         running_call(&project, reply);

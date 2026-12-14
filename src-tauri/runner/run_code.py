@@ -14,15 +14,36 @@ from pathlib import Path
 
 NETWORK = {"socket.connect", "socket.bind", "socket.getaddrinfo", "socket.sendto", "socket.sendmsg"}
 PROCESSES = {
-    "subprocess.Popen", "os.system", "os.exec", "os.spawn", "os.posix_spawn", "os.fork",
-    "os.forkpty", "os.startfile",
+    "subprocess.Popen",
+    "os.system",
+    "os.exec",
+    "os.spawn",
+    "os.posix_spawn",
+    "os.fork",
+    "os.forkpty",
+    "os.startfile",
 }
 READS = {"os.listdir", "os.scandir", "os.chdir", "glob.glob"}
 WRITES = {
-    "os.remove", "os.rmdir", "os.mkdir", "os.chmod", "os.chown", "os.truncate", "os.utime",
-    "shutil.rmtree", "shutil.copymode", "shutil.copystat",
+    "os.remove",
+    "os.rmdir",
+    "os.mkdir",
+    "os.chmod",
+    "os.chown",
+    "os.truncate",
+    "os.utime",
+    "shutil.rmtree",
+    "shutil.copymode",
+    "shutil.copystat",
 }
-TWO_PATH_WRITES = {"os.rename", "os.link", "os.symlink", "shutil.copyfile", "shutil.copytree", "shutil.move"}
+TWO_PATH_WRITES = {
+    "os.rename",
+    "os.link",
+    "os.symlink",
+    "shutil.copyfile",
+    "shutil.copytree",
+    "shutil.move",
+}
 WRITE_FLAGS = os.O_WRONLY | os.O_RDWR | os.O_CREAT | os.O_APPEND | os.O_TRUNC
 
 

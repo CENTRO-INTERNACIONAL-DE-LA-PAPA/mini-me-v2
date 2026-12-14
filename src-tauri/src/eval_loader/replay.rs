@@ -86,9 +86,11 @@ impl Ids {
         match value {
             Value::String(s) => Value::String(self.0.get(s).cloned().unwrap_or_else(|| s.clone())),
             Value::Array(items) => Value::Array(items.iter().map(|v| self.applied(v)).collect()),
-            Value::Object(map) => {
-                Value::Object(map.iter().map(|(k, v)| (k.clone(), self.applied(v))).collect())
-            }
+            Value::Object(map) => Value::Object(
+                map.iter()
+                    .map(|(k, v)| (k.clone(), self.applied(v)))
+                    .collect(),
+            ),
             other => other.clone(),
         }
     }
@@ -141,7 +143,10 @@ struct RecordedOutcome(Arc<Mutex<Option<AppResult<Outcome>>>>);
 impl CodeRunner for RecordedOutcome {
     fn run(&self, _project: &ProjectPaths, _job: Job, _stop: Stop) -> AppResult<Outcome> {
         locked(&self.0).take().unwrap_or_else(|| {
-            Err(AppError::new("not_recorded", "This code run has no recorded outcome."))
+            Err(AppError::new(
+                "not_recorded",
+                "This code run has no recorded outcome.",
+            ))
         })
     }
 }
@@ -178,7 +183,13 @@ impl Replayer {
         runs.set_code_approval(CodeApproval::Automatic);
         let (sender, outbox) = mpsc::channel();
         let sink: Arc<dyn FrameSink> = Arc::new(Outbox(Mutex::new(sender)));
-        Ok(Self { runs, sink, outbox, outcome, scratch })
+        Ok(Self {
+            runs,
+            sink,
+            outbox,
+            outcome,
+            scratch,
+        })
     }
 
     /// Stores the run recorded in `folder` as a message and its reply in `conversation`.
@@ -192,7 +203,10 @@ impl Replayer {
         let raw = std::fs::read_to_string(folder.join(super::RECORDING))?;
         let recording: Recording = serde_json::from_str(&raw)?;
         let mut ids = Ids::default();
-        let user = Author { kind: AuthorKind::User, id: user_id.to_string() };
+        let user = Author {
+            kind: AuthorKind::User,
+            id: user_id.to_string(),
+        };
         import_inputs(project, folder, &user, &mut ids)?;
         let start: RecordedStart = serde_json::from_value(ids.applied(&recording.start))?;
         let message = conversations::send_message(
@@ -202,7 +216,13 @@ impl Replayer {
             user_id,
         )?;
         let (spec, model) = self.prepare(&start);
-        let reply = self.runs.start(Arc::clone(project), conversation, &message, spec, model.clone())?;
+        let reply = self.runs.start(
+            Arc::clone(project),
+            conversation,
+            &message,
+            spec,
+            model.clone(),
+        )?;
         ids.insert(start.run_id, self.next_run()?);
         let responses = recorded_responses(&recording.exchange);
         for frame in &recording.exchange {
@@ -215,7 +235,11 @@ impl Replayer {
                 AppError::invalid_input(format!("unknown recorded frame {kind}: {e}"))
             })?;
             match parsed {
-                SidecarFrame::CoreRequest { ref request_id, ref method, .. } => {
+                SidecarFrame::CoreRequest {
+                    ref request_id,
+                    ref method,
+                    ..
+                } => {
                     let (request_id, method) = (request_id.clone(), method.clone());
                     let recorded = responses.get(request_id.as_str()).copied();
                     if method == "code.run" {
@@ -232,7 +256,14 @@ impl Replayer {
                 SidecarFrame::RunPaused { .. } => {
                     self.runs.handle(parsed);
                     if let Some(resume) = &recording.resume {
-                        self.answer_approval(project, conversation, reply, resume, &start, model.clone())?;
+                        self.answer_approval(
+                            project,
+                            conversation,
+                            reply,
+                            resume,
+                            &start,
+                            model.clone(),
+                        )?;
                         ids.insert(start.run_id, self.next_run()?);
                     }
                 }
@@ -262,11 +293,17 @@ impl Replayer {
         let providers: Vec<String> = start.model.iter().map(|m| m.provider.clone()).collect();
         let adapters = traits
             .iter()
-            .map(|t| AdapterInfo { id: t.adapter.clone(), providers: providers.clone() })
+            .map(|t| AdapterInfo {
+                id: t.adapter.clone(),
+                providers: providers.clone(),
+            })
             .collect();
         self.runs.connect(Arc::clone(&self.sink), adapters);
         let spec = RunSpec {
-            author: Author { kind: AuthorKind::MiniMe, id: start.mini_me.id.to_string() },
+            author: Author {
+                kind: AuthorKind::MiniMe,
+                id: start.mini_me.id.to_string(),
+            },
             mini_me: start.mini_me.clone(),
             workflow: start.workflow.clone(),
             traits,
@@ -294,14 +331,23 @@ impl Replayer {
         let (step_id, component_id) = paused_approval(project, reply)?;
         let written = matches!(
             start.workflow.step(&step_id).map(|s| &s.kind),
-            Some(StepKind::Approval { answer: Some(_), .. })
+            Some(StepKind::Approval {
+                answer: Some(_),
+                ..
+            })
         );
         let answer = match &resume.text {
             Some(text) if written => Answer::Written { text: text.clone() },
             _ => Answer::Approved { approved: true },
         };
         let answered = conversations::answer_approval(project, reply, component_id, &answer)?;
-        self.runs.resume(Arc::clone(project), conversation, answered.paused, model, answered.output);
+        self.runs.resume(
+            Arc::clone(project),
+            conversation,
+            answered.paused,
+            model,
+            answered.output,
+        );
         Ok(())
     }
 
@@ -317,7 +363,12 @@ impl Replayer {
     /// The core's result for `request_id`; `None` when it answered with an error.
     fn answer_to(&self, request_id: &str) -> AppResult<Option<Value>> {
         loop {
-            if let CoreFrame::CoreResponse { request_id: id, result, .. } = self.next_frame()? {
+            if let CoreFrame::CoreResponse {
+                request_id: id,
+                result,
+                ..
+            } = self.next_frame()?
+            {
                 if id == request_id {
                     return Ok(result);
                 }
@@ -327,7 +378,10 @@ impl Replayer {
 
     fn next_frame(&self) -> AppResult<CoreFrame> {
         self.outbox.recv_timeout(ANSWER_TIMEOUT).map_err(|_| {
-            AppError::new("replay_stalled", "The core did not answer a replayed frame.")
+            AppError::new(
+                "replay_stalled",
+                "The core did not answer a replayed frame.",
+            )
         })
     }
 }
@@ -369,7 +423,10 @@ fn recorded_responses(exchange: &[Value]) -> HashMap<&str, &Value> {
 /// folder, where the stand-in kept each at `written/<id>/<name>`.
 fn recorded_outcome(response: Option<&Value>, folder: &Path) -> AppResult<Outcome> {
     let Some(response) = response else {
-        return Err(AppError::new("not_recorded", "This code run has no recorded outcome."));
+        return Err(AppError::new(
+            "not_recorded",
+            "This code run has no recorded outcome.",
+        ));
     };
     if let Some(error) = response.get("error").filter(|e| !e.is_null()) {
         let text = |key: &str| error[key].as_str().unwrap_or_default().to_string();
@@ -383,8 +440,15 @@ fn recorded_outcome(response: Option<&Value>, folder: &Path) -> AppResult<Outcom
         .flatten()
         .map(|file| {
             let name = file["name"].as_str().unwrap_or_default().to_string();
-            let path = folder.join("written").join(file["id"].as_str().unwrap_or_default()).join(&name);
-            SavedFile { size: file["size_bytes"].as_u64().unwrap_or(0), name, path }
+            let path = folder
+                .join("written")
+                .join(file["id"].as_str().unwrap_or_default())
+                .join(&name);
+            SavedFile {
+                size: file["size_bytes"].as_u64().unwrap_or(0),
+                name,
+                path,
+            }
         })
         .collect();
     let dropped = result["dropped"]

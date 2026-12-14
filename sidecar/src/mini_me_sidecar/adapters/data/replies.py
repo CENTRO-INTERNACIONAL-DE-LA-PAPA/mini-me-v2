@@ -470,7 +470,9 @@ def _profile_logic(table: Table) -> str:
     details = [plural(duplicates, "duplicate row") if duplicates else "no duplicate rows"]
     if empty:
         details.append(plural(len(empty), "empty column"))
-    return f"Profiled {plural(table.frame.shape[1], 'column')} of {table.name} ({', '.join(details)})"
+    return (
+        f"Profiled {plural(table.frame.shape[1], 'column')} of {table.name} ({', '.join(details)})"
+    )
 
 
 async def _save(

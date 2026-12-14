@@ -84,7 +84,9 @@ function DatasetFiles({ projectId, dataset }: { projectId: string; dataset: Data
         files.map(({ file, error }) => {
           const result = byId.get(file.id);
           if (!result) return { file, error };
-          return result.asset ? { file: { ...file, asset: result.asset } } : { file, error: result.error };
+          return result.asset
+            ? { file: { ...file, asset: result.asset } }
+            : { file, error: result.error };
         }),
       );
       setTicked(new Set());
@@ -111,7 +113,10 @@ function DatasetFiles({ projectId, dataset }: { projectId: string; dataset: Data
     <div className="flex flex-col gap-2">
       <ul className="flex flex-col">
         {files.map(({ file, error }) => (
-          <li key={file.id} className="flex flex-col gap-0.5 border-t border-border py-2 first:border-t-0">
+          <li
+            key={file.id}
+            className="flex flex-col gap-0.5 border-t border-border py-2 first:border-t-0"
+          >
             <div className="flex items-center gap-2 text-ui">
               {file.asset ? (
                 <span className="w-4.5 shrink-0" aria-hidden />
@@ -129,7 +134,8 @@ function DatasetFiles({ projectId, dataset }: { projectId: string; dataset: Data
                 />
               )}
               <span className="min-w-0 flex-1 truncate text-foreground">
-                {file.name} <span className="text-muted-foreground">({formatSize(file.size_bytes)})</span>
+                {file.name}{" "}
+                <span className="text-muted-foreground">({formatSize(file.size_bytes)})</span>
               </span>
               {file.restricted && !file.asset && (
                 <LockIcon
@@ -224,7 +230,12 @@ function DatasetResults({ preview, projectId }: RendererProps) {
       ))}
       {error && <ErrorText>{error}</ErrorText>}
       {datasets.length < first.total && (
-        <Button variant="secondary" className="self-start" disabled={loading} onClick={() => void showMore()}>
+        <Button
+          variant="secondary"
+          className="self-start"
+          disabled={loading}
+          onClick={() => void showMore()}
+        >
           {loading ? "Loading…" : "Show more"}
         </Button>
       )}

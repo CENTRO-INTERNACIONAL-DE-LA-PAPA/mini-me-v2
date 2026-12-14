@@ -14,7 +14,13 @@ interface Featuring {
 const FeaturingContext = createContext<Featuring | null>(null);
 
 /** Gives the components of `projectId`'s replies a "Feature on Overview" button. */
-export function FeaturingProvider({ projectId, children }: { projectId: string; children: ReactNode }) {
+export function FeaturingProvider({
+  projectId,
+  children,
+}: {
+  projectId: string;
+  children: ReactNode;
+}) {
   const { value, setValue: setFeaturedId } = useLoad(
     () => api.getOverview(projectId).then((overview) => overview.featured?.component.id ?? null),
     [projectId],

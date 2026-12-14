@@ -94,12 +94,12 @@ export function TraitEditor({
     <>
       {saved && !library.unreadable && (
         <ConfirmButton
-                    trigger={<Button variant="secondary" />}
-                    question={`Delete ${draft.name}? This can't be undone.`}
-                    onConfirm={remove}
-                  >
-                    Delete
-                  </ConfirmButton>
+          trigger={<Button variant="secondary" />}
+          question={`Delete ${draft.name}? This can't be undone.`}
+          onConfirm={remove}
+        >
+          Delete
+        </ConfirmButton>
       )}
       <SaveButton saved="Saved Trait" savedAt={savedAt} disabled={readOnly} onSave={save} />
     </>
@@ -149,11 +149,7 @@ export function TraitEditor({
             />
           </LabelledField>
           <LabelledField label="Adapter" htmlFor="trait-adapter">
-            <Input
-              id="trait-adapter"
-              value={saved?.adapter ?? PROMPT}
-              disabled
-            />
+            <Input id="trait-adapter" value={saved?.adapter ?? PROMPT} disabled />
           </LabelledField>
           {promptBased || draft.instructions ? (
             <>
@@ -202,9 +198,7 @@ function UsedBy({ users, builtIn }: { users: (MiniMe | undefined)[]; builtIn: bo
               <span className="grid min-w-0">
                 <span className="truncate font-medium text-foreground">{m?.name ?? "Mini-Me"}</span>
                 {!builtIn && (
-                  <span className="text-meta text-mm-ink">
-                    Saving changes this Mini-Me too
-                  </span>
+                  <span className="text-meta text-mm-ink">Saving changes this Mini-Me too</span>
                 )}
               </span>
             </MiniMeSurface>

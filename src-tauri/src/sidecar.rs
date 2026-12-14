@@ -99,7 +99,9 @@ pub enum Launch {
 impl Launch {
     pub fn dev() -> Self {
         Launch::Dev {
-            project_dir: Path::new(env!("CARGO_MANIFEST_DIR")).join("..").join("sidecar"),
+            project_dir: Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("..")
+                .join("sidecar"),
         }
     }
 
@@ -198,7 +200,11 @@ impl SidecarLog {
             let _ = std::fs::remove_file(&previous);
             let _ = std::fs::rename(path, &previous);
         }
-        if let Ok(mut file) = std::fs::OpenOptions::new().create(true).append(true).open(path) {
+        if let Ok(mut file) = std::fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(path)
+        {
             let _ = writeln!(file, "{} {text}", now_ms());
         }
     }
@@ -509,7 +515,8 @@ impl Supervisor {
             if newest > seen {
                 seen = newest;
                 if !stale {
-                    self.log.line("sidecar sources changed; reloading once idle");
+                    self.log
+                        .line("sidecar sources changed; reloading once idle");
                 }
                 stale = true;
             }
@@ -558,7 +565,10 @@ impl Supervisor {
                 Outcome::Reloaded => state = SidecarState::Restarting,
                 Outcome::Incompatible(detail) => {
                     self.log.line(&detail);
-                    self.set_status(SidecarStatus::new(SidecarState::Incompatible, Some(&detail)));
+                    self.set_status(SidecarStatus::new(
+                        SidecarState::Incompatible,
+                        Some(&detail),
+                    ));
                     if !self.wait_for_restart() {
                         return;
                     }
@@ -670,7 +680,12 @@ impl Supervisor {
     }
 
     /// Routes frames to the runs and checks the sidecar answers `ping` in time.
-    fn serve(&self, rx: &Receiver<Incoming>, sink: &dyn FrameSink, child: &Arc<Mutex<Child>>) -> Outcome {
+    fn serve(
+        &self,
+        rx: &Receiver<Incoming>,
+        sink: &dyn FrameSink,
+        child: &Arc<Mutex<Child>>,
+    ) -> Outcome {
         let mut next_ping = Instant::now() + self.timing.ping_interval;
         let mut awaiting: Option<(String, Instant)> = None;
         let mut nonce: u64 = 0;
@@ -681,7 +696,10 @@ impl Supervisor {
             match rx.recv_timeout(wake_at.saturating_duration_since(Instant::now())) {
                 Ok(Incoming::Line(line)) => match link::parse_line(&line) {
                     Some(SidecarFrame::Pong { nonce }) => {
-                        if awaiting.as_ref().is_some_and(|(expected, _)| *expected == nonce) {
+                        if awaiting
+                            .as_ref()
+                            .is_some_and(|(expected, _)| *expected == nonce)
+                        {
                             awaiting = None;
                         }
                     }
@@ -707,7 +725,10 @@ impl Supervisor {
                 }
                 Err(RecvTimeoutError::Timeout) => {
                     let now = Instant::now();
-                    if awaiting.as_ref().is_some_and(|(_, deadline)| now >= *deadline) {
+                    if awaiting
+                        .as_ref()
+                        .is_some_and(|(_, deadline)| now >= *deadline)
+                    {
                         kill(child);
                         return Outcome::Failed("the process stopped answering".into());
                     }
@@ -820,9 +841,15 @@ mod tests {
         backoff.failed(now);
         backoff.failed(now);
         backoff.ready(now);
-        assert_eq!(backoff.failed(now + Duration::from_secs(10)), Some(Duration::from_secs(2)));
+        assert_eq!(
+            backoff.failed(now + Duration::from_secs(10)),
+            Some(Duration::from_secs(2))
+        );
         backoff.ready(now);
-        assert_eq!(backoff.failed(now + STABLE_AFTER), Some(Duration::from_millis(500)));
+        assert_eq!(
+            backoff.failed(now + STABLE_AFTER),
+            Some(Duration::from_millis(500))
+        );
     }
 
     fn line(value: serde_json::Value) -> Incoming {
@@ -830,7 +857,9 @@ mod tests {
     }
 
     fn hello(protocol: u32) -> Incoming {
-        line(json!({ "type": "hello", "protocol": protocol, "sidecar_version": "0.1.0", "python_version": "3.14.0" }))
+        line(
+            json!({ "type": "hello", "protocol": protocol, "sidecar_version": "0.1.0", "python_version": "3.14.0" }),
+        )
     }
 
     fn soon() -> Instant {
@@ -856,9 +885,7 @@ mod tests {
         let (tx, rx) = std::sync::mpsc::channel();
         tx.send(hello(SIDECAR_PROTOCOL + 1)).unwrap();
         let sink = Recorder::default();
-        let err = handshake(&rx, &sink, soon(), false, &log)
-            .err()
-            .unwrap();
+        let err = handshake(&rx, &sink, soon(), false, &log).err().unwrap();
         assert!(matches!(err, HandshakeError::Incompatible(_)));
         assert!(sink.0.lock().unwrap().is_empty());
 

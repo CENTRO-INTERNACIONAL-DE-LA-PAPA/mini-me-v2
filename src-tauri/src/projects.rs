@@ -65,7 +65,10 @@ pub fn validate_name(name: &str) -> AppResult<String> {
     let trimmed = name.trim();
     let length = trimmed.chars().count();
     if length == 0 {
-        return Err(AppError::new("invalid_name", "The Project name cannot be empty."));
+        return Err(AppError::new(
+            "invalid_name",
+            "The Project name cannot be empty.",
+        ));
     }
     if length > MAX_NAME_CHARS {
         return Err(AppError::new(
@@ -130,9 +133,11 @@ fn read_summary(folder: &Path) -> Option<ProjectSummary> {
     }
     let conn = db::open_read_only(&database).ok()?;
     let (id, name, created_at): (String, String, i64) = conn
-        .query_row("SELECT id, name, created_at FROM project LIMIT 1", [], |row| {
-            Ok((row.get(0)?, row.get(1)?, row.get(2)?))
-        })
+        .query_row(
+            "SELECT id, name, created_at FROM project LIMIT 1",
+            [],
+            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+        )
         .optional()
         .ok()??;
     Some(ProjectSummary {
@@ -213,7 +218,10 @@ pub mod test_support {
 
     /// The user, as the author of the files tests import.
     pub fn user() -> crate::protocol::Author {
-        crate::protocol::Author { kind: crate::protocol::AuthorKind::User, id: "u".into() }
+        crate::protocol::Author {
+            kind: crate::protocol::AuthorKind::User,
+            id: "u".into(),
+        }
     }
 
     pub fn temp_project() -> (tempfile::TempDir, Project) {

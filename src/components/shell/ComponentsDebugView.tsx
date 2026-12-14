@@ -12,7 +12,13 @@ import {
 } from "@/components/ui/dropdown-menu";
 import { Empty, EmptyDescription } from "@/components/ui/empty";
 import { Input } from "@/components/ui/input";
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Slider } from "@/components/ui/slider";
 import { Switch } from "@/components/ui/switch";
@@ -88,7 +94,10 @@ function Grid({ children }: { children: ReactNode }) {
 function Buttons() {
   const [pressed, setPressed] = useState(true);
   return (
-    <SheetSection title="Buttons" description="Each variant at rest, pressed (aria-pressed) and disabled.">
+    <SheetSection
+      title="Buttons"
+      description="Each variant at rest, pressed (aria-pressed) and disabled."
+    >
       <div className="grid gap-6">
         {BUTTON_VARIANTS.map((variant) => (
           <Grid key={variant}>
@@ -228,7 +237,12 @@ function Inputs() {
         </Grid>
         <div className="grid grid-cols-2 gap-6">
           <Textarea placeholder="Notes" />
-          <LabelledField label="Project name" htmlFor="debug-name" hint="Shown in the navigation." error="A name is needed.">
+          <LabelledField
+            label="Project name"
+            htmlFor="debug-name"
+            hint="Shown in the navigation."
+            error="A name is needed."
+          >
             <Input id="debug-name" />
           </LabelledField>
         </div>
@@ -379,7 +393,9 @@ function StatusAndMenus() {
         </Specimen>
         <Specimen label="Menu">
           <DropdownMenu>
-            <DropdownMenuTrigger render={<Button variant="secondary" size="sm" />}>Open menu</DropdownMenuTrigger>
+            <DropdownMenuTrigger render={<Button variant="secondary" size="sm" />}>
+              Open menu
+            </DropdownMenuTrigger>
             <DropdownMenuContent>
               <DropdownMenuItem>Rename</DropdownMenuItem>
               <DropdownMenuSeparator />

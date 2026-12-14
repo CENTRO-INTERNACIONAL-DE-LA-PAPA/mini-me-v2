@@ -28,7 +28,11 @@ export function ComponentCard({
     <Card
       variant="outline"
       size="sm"
-      className={cn("w-full min-w-0 [--mm-press-hover:var(--accent)]", banded && "gap-0 p-0", className)}
+      className={cn(
+        "w-full min-w-0 [--mm-press-hover:var(--accent)]",
+        banded && "gap-0 p-0",
+        className,
+      )}
       {...props}
     >
       {(title !== undefined || actions !== undefined) && (

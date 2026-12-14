@@ -13,4 +13,3 @@ def test_unknown_columns_and_bad_parameters_are_problems():
     assert problem(InRange(kind="in_range", column="yield", min=80, max=0), COLUMNS)
     assert problem(Matches(kind="matches", column="plot_id", pattern="("), COLUMNS)
     assert problem(InRange(kind="in_range", column="yield", min=0, max=80), COLUMNS) is None
-

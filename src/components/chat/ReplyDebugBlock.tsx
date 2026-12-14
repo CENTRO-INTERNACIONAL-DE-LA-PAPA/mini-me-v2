@@ -57,7 +57,7 @@ export function ReplyDebugBlock({
                 <summary className="cursor-pointer select-none">
                   What the AI read ({count(input.length, "message")})
                 </summary>
-                <div className="mt-1 ms-3 flex flex-col gap-2">
+                <div className="ms-3 mt-1 flex flex-col gap-2">
                   {input.map((message, i) => (
                     <InputMessage key={i} message={message} />
                   ))}
@@ -66,11 +66,11 @@ export function ReplyDebugBlock({
               {tools.map((tool, i) => (
                 <div key={i} className="ms-3 flex flex-col gap-1">
                   <p className="text-foreground">Tool: {tool.name}</p>
-                  <pre className="font-mono whitespace-pre-wrap wrap-anywhere">
+                  <pre className="font-mono wrap-anywhere whitespace-pre-wrap">
                     {json(tool.args)}
                   </pre>
                   <p>Result</p>
-                  <pre className="font-mono whitespace-pre-wrap wrap-anywhere">{tool.result}</pre>
+                  <pre className="font-mono wrap-anywhere whitespace-pre-wrap">{tool.result}</pre>
                 </div>
               ))}
             </div>
@@ -95,10 +95,10 @@ function InputMessage({ message }: { message: DebugMessage }) {
         {message.tool_call_id && ` (result of ${message.tool_call_id})`}
       </p>
       {message.content !== "" && (
-        <pre className="font-mono whitespace-pre-wrap wrap-anywhere">{json(message.content)}</pre>
+        <pre className="font-mono wrap-anywhere whitespace-pre-wrap">{json(message.content)}</pre>
       )}
       {message.tool_calls?.map((call, i) => (
-        <pre key={i} className="font-mono whitespace-pre-wrap wrap-anywhere">
+        <pre key={i} className="font-mono wrap-anywhere whitespace-pre-wrap">
           {`Calls ${call.name}${call.id ? ` (${call.id})` : ""}: ${json(call.args)}`}
         </pre>
       ))}

@@ -76,9 +76,14 @@ fn search_params(search: &Search) -> Vec<(&'static str, String)> {
 
 /// A page of results from a search response's body.
 fn parse_search(body: &Value) -> AppResult<SearchPage> {
-    let data = body.get("data").ok_or_else(|| unreadable("search results"))?;
+    let data = body
+        .get("data")
+        .ok_or_else(|| unreadable("search results"))?;
     let text = |item: &Value, key: &str| {
-        item.get(key).and_then(Value::as_str).unwrap_or("").to_string()
+        item.get(key)
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .to_string()
     };
     let datasets = data
         .get("items")
@@ -92,9 +97,16 @@ fn parse_search(body: &Value) -> AppResult<SearchPage> {
             authors: item
                 .get("authors")
                 .and_then(Value::as_array)
-                .map(|a| a.iter().filter_map(Value::as_str).map(String::from).collect())
+                .map(|a| {
+                    a.iter()
+                        .filter_map(Value::as_str)
+                        .map(String::from)
+                        .collect()
+                })
                 .unwrap_or_default(),
-            year: text(item, "published_at").get(..4).and_then(|y| y.parse().ok()),
+            year: text(item, "published_at")
+                .get(..4)
+                .and_then(|y| y.parse().ok()),
             url: text(item, "url"),
             description: text(item, "description"),
             files: item.get("fileCount").and_then(Value::as_u64).unwrap_or(0),
@@ -107,12 +119,18 @@ fn parse_search(body: &Value) -> AppResult<SearchPage> {
 /// A dataset's files from a file-list response's body. A tabular file that Dataverse ingested
 /// is named and sized as its original, which is what a download fetches.
 fn parse_files(body: &Value) -> AppResult<Vec<DataverseFile>> {
-    let entries =
-        body.get("data").and_then(Value::as_array).ok_or_else(|| unreadable("file list"))?;
+    let entries = body
+        .get("data")
+        .and_then(Value::as_array)
+        .ok_or_else(|| unreadable("file list"))?;
     let mut files = Vec::new();
     for entry in entries {
-        let Some(file) = entry.get("dataFile") else { continue };
-        let Some(id) = file.get("id").and_then(Value::as_u64) else { continue };
+        let Some(file) = entry.get("dataFile") else {
+            continue;
+        };
+        let Some(id) = file.get("id").and_then(Value::as_u64) else {
+            continue;
+        };
         let original = |key: &str| file.get(key).filter(|v| !v.is_null());
         let name = original("originalFileName")
             .or_else(|| file.get("filename"))
@@ -128,7 +146,10 @@ fn parse_files(body: &Value) -> AppResult<Vec<DataverseFile>> {
             name: name.to_string(),
             media_type: media_type.to_string(),
             size_bytes: size.and_then(Value::as_u64).unwrap_or(0),
-            restricted: entry.get("restricted").and_then(Value::as_bool).unwrap_or(false),
+            restricted: entry
+                .get("restricted")
+                .and_then(Value::as_bool)
+                .unwrap_or(false),
         });
     }
     Ok(files)
@@ -197,13 +218,18 @@ fn check_status(status: u16) -> AppResult<()> {
             "dataverse_needs_access",
             "Needs access: add your CIP Dataverse token in Settings.",
         )),
-        404 => Err(AppError::not_found("CIP Dataverse has no such dataset or file.")),
+        404 => Err(AppError::not_found(
+            "CIP Dataverse has no such dataset or file.",
+        )),
         _ => Err(unavailable()),
     }
 }
 
 fn unavailable() -> AppError {
-    AppError::new("dataverse_unavailable", "CIP Dataverse could not be reached. Try again later.")
+    AppError::new(
+        "dataverse_unavailable",
+        "CIP Dataverse could not be reached. Try again later.",
+    )
 }
 
 fn network_error(_: reqwest::Error) -> AppError {
@@ -220,5 +246,7 @@ fn unreadable(what: &str) -> AppError {
 fn off_runtime<T: Send + 'static>(
     work: impl FnOnce() -> AppResult<T> + Send + 'static,
 ) -> AppResult<T> {
-    std::thread::spawn(work).join().unwrap_or_else(|_| Err(unavailable()))
+    std::thread::spawn(work)
+        .join()
+        .unwrap_or_else(|_| Err(unavailable()))
 }

@@ -23,4 +23,3 @@ def test_written_csv_keeps_delimiter_and_plain_dates():
     name, media, data = table_file(table, table.frame, "cleaned")
     assert (name, media) == ("t-cleaned.csv", "text/csv")
     assert data.decode() == "a;d\n1;2024-05-01\n"
-

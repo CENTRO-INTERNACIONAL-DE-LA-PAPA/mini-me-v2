@@ -36,23 +36,27 @@ def test_the_sidecar_sends_frames_the_fixture_describes(link) -> None:
         handle = handlers_for(link)
         handle["ping"]({"type": "ping", "nonce": "1"})
         handle["adapters.list"]({"type": "adapters.list"})
-        handle["run.start"]({
-            "type": "run.start",
-            "run_id": "r",
-            "workflow": {"steps": [{"id": "echo", "trait": "t"}]},
-            "traits": [{"id": "t", "name": "Echo", "adapter": "echo"}],
-            "input": {"text": "hi"},
-        })
-        handle["route.start"]({
-            "type": "route.start",
-            "route_id": "q",
-            "state": {"message": "hi"},
-            "mini_mes": [],
-            "files": [],
-            "components": [],
-            "ask": ["reaction"],
-            "jev_timeout_ms": 1000,
-        })
+        handle["run.start"](
+            {
+                "type": "run.start",
+                "run_id": "r",
+                "workflow": {"steps": [{"id": "echo", "trait": "t"}]},
+                "traits": [{"id": "t", "name": "Echo", "adapter": "echo"}],
+                "input": {"text": "hi"},
+            }
+        )
+        handle["route.start"](
+            {
+                "type": "route.start",
+                "route_id": "q",
+                "state": {"message": "hi"},
+                "mini_mes": [],
+                "files": [],
+                "components": [],
+                "ask": ["reaction"],
+                "jev_timeout_ms": 1000,
+            }
+        )
         handle["summary.start"]({"type": "summary.start", "summary_id": "s", "model": MODEL})
         handle["draft.start"]({"type": "draft.start", "draft_id": "d", "model": MODEL})
         answered: set[str] = set()
@@ -60,16 +64,25 @@ def test_the_sidecar_sends_frames_the_fixture_describes(link) -> None:
             for frame in link.sent:
                 if frame["type"] == "core.request" and frame["request_id"] not in answered:
                     answered.add(frame["request_id"])
-                    handle["core.response"]({
-                        "type": "core.response",
-                        "request_id": frame["request_id"],
-                        "error": {"code": "secret_unavailable", "message": "No key."},
-                    })
+                    handle["core.response"](
+                        {
+                            "type": "core.response",
+                            "request_id": frame["request_id"],
+                            "error": {"code": "secret_unavailable", "message": "No key."},
+                        }
+                    )
             await asyncio.sleep(0.01)
 
     asyncio.run(asyncio.wait_for(go(), 5))
     sent = {frame["type"] for frame in link.sent}
-    assert {"pong", "adapters", "step.started", "run.delta", "step.completed", "core.request"} <= sent
+    assert {
+        "pong",
+        "adapters",
+        "step.started",
+        "run.delta",
+        "step.completed",
+        "core.request",
+    } <= sent
 
 
 def test_logic_frames_match_the_shared_fixture(link) -> None:

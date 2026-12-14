@@ -70,4 +70,3 @@ def test_own_rows_are_kept_while_they_fit_and_sampled_the_same_way_after():
     grouped = dataset("d", {"kind": "group", "by": ["plot"], "aggregates": [COUNT]})
     result = draw(frame, [grouped], [mark("barY", "d", x="plot", y="count")])
     assert not result.fits
-

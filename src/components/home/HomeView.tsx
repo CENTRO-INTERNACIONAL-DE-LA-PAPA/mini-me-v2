@@ -6,12 +6,7 @@ import { Input } from "@/components/ui/input";
 import { PlusIcon } from "lucide-react";
 import { useState, type FormEvent } from "react";
 import { api } from "../../api";
-import type {
-  MiniMe,
-  ProjectActivity,
-  ProjectSummary,
-  Uuid,
-} from "../../protocol/types";
+import type { MiniMe, ProjectActivity, ProjectSummary, Uuid } from "../../protocol/types";
 import { MiniMeAvatar } from "../minime/MiniMeAvatar";
 import { MiniMeSurface } from "../minime/MiniMeSurface";
 import { relativeInSentence, summaryLine } from "../overview/overview";
@@ -53,8 +48,7 @@ export function HomeView({ projects, onOpen, onCreate, onOpenReply }: Props) {
       api
         .listProjectActivity()
         .then(
-          (list): ReadonlyMap<Uuid, ProjectActivity> =>
-            new Map(list.map((a) => [a.project_id, a])),
+          (list): ReadonlyMap<Uuid, ProjectActivity> => new Map(list.map((a) => [a.project_id, a])),
         ),
     [replies, projects],
   );
@@ -91,11 +85,7 @@ export function HomeView({ projects, onOpen, onCreate, onOpenReply }: Props) {
             </li>
           ))}
           <li>
-            <NewProjectCard
-              editing={creating}
-              onEditing={setCreating}
-              onCreate={onCreate}
-            />
+            <NewProjectCard editing={creating} onEditing={setCreating} onCreate={onCreate} />
           </li>
         </ul>
       </SheetSection>
@@ -245,11 +235,7 @@ function NeedsYou({
                   variant="secondary"
                   size="sm"
                   onClick={() =>
-                    onOpenReply(
-                      approval.project_id,
-                      approval.conversation_id,
-                      approval.message_id,
-                    )
+                    onOpenReply(approval.project_id, approval.conversation_id, approval.message_id)
                   }
                 >
                   Review

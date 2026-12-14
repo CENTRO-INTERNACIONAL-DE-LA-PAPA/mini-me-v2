@@ -19,7 +19,10 @@ const WEBVIEW2_KEYS = [
 export function webview2Version() {
   for (const key of WEBVIEW2_KEYS) {
     try {
-      const out = execFileSync("reg", ["query", key, "/v", "pv"], { encoding: "utf8", stdio: "pipe" });
+      const out = execFileSync("reg", ["query", key, "/v", "pv"], {
+        encoding: "utf8",
+        stdio: "pipe",
+      });
       const version = out.match(/pv\s+REG_SZ\s+(\S+)/)?.[1];
       if (version && version !== "0.0.0.0") return version;
     } catch {
@@ -60,7 +63,11 @@ export async function setupDriver() {
   // The paths go through the environment: `-Command` does not pass extra arguments as `$args`.
   execFileSync(
     "powershell",
-    ["-NoProfile", "-Command", "Expand-Archive -LiteralPath $env:DRIVER_ZIP -DestinationPath $env:DRIVER_DIR -Force"],
+    [
+      "-NoProfile",
+      "-Command",
+      "Expand-Archive -LiteralPath $env:DRIVER_ZIP -DestinationPath $env:DRIVER_DIR -Force",
+    ],
     { stdio: "pipe", env: { ...process.env, DRIVER_ZIP: zip, DRIVER_DIR: folder } },
   );
   rmSync(zip);

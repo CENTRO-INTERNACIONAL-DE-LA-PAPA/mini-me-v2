@@ -38,7 +38,6 @@ pub struct HandedOff {
     pub route: Option<RouteSettings>,
 }
 
-
 #[derive(Deserialize)]
 pub(super) struct HandOffParams {
     mini_me_id: Uuid,
@@ -51,7 +50,12 @@ fn hand_off_refused(message: &str) -> AppError {
 }
 
 impl Runs {
-    pub(super) fn accept_hand_off(&self, call_id: Uuid, place: &Place, p: HandOffParams) -> AppResult<Value> {
+    pub(super) fn accept_hand_off(
+        &self,
+        call_id: Uuid,
+        place: &Place,
+        p: HandOffParams,
+    ) -> AppResult<Value> {
         let hand_off = self.hand_off_allowed(place, p)?;
         let card = self.hand_off_card(&hand_off);
         self.hold_hand_off(call_id, hand_off)?;
@@ -66,7 +70,9 @@ impl Runs {
 
     fn hand_off_card(&self, hand_off: &HandOff) -> NewComponent {
         let library = self.library.current();
-        let name = library.mini_me(hand_off.mini_me_id).map_or("", |m| m.name.as_str());
+        let name = library
+            .mini_me(hand_off.mini_me_id)
+            .map_or("", |m| m.name.as_str());
         NewComponent {
             kind: "hand-off".into(),
             version: 1,
@@ -88,10 +94,22 @@ impl Runs {
         if run.spec.traits.iter().any(|t| has_model(&t.adapter)) {
             return None;
         }
-        let message = run.project.lock().load_message_with(run.answers, false).ok()??.1;
+        let message = run
+            .project
+            .lock()
+            .load_message_with(run.answers, false)
+            .ok()??
+            .1;
         let file = conversations::message_files(&message).into_iter().next();
-        let request = run.spec.input["text"].as_str().unwrap_or_default().to_string();
-        let hand_off = HandOff { mini_me_id, request, file: file.or(run.spec.file.clone()) };
+        let request = run.spec.input["text"]
+            .as_str()
+            .unwrap_or_default()
+            .to_string();
+        let hand_off = HandOff {
+            mini_me_id,
+            request,
+            file: file.or(run.spec.file.clone()),
+        };
         let card = self.hand_off_card(&hand_off);
         conversations::add_core_component(&run.project, run.message_id, None, card).ok()?;
         Some(hand_off)
@@ -115,12 +133,25 @@ impl Runs {
                     .assets
                     .into_iter()
                     .find(|a| a.asset.id == id)
-                    .ok_or_else(|| hand_off_refused("That file is not one of this Conversation's."))?;
-                Some(RunFile { asset_id: asset.asset.id, name: asset.asset.name })
+                    .ok_or_else(|| {
+                        hand_off_refused("That file is not one of this Conversation's.")
+                    })?;
+                Some(RunFile {
+                    asset_id: asset.asset.id,
+                    name: asset.asset.name,
+                })
             }
         };
-        let request = params.request.split_whitespace().collect::<Vec<_>>().join(" ");
-        Ok(HandOff { mini_me_id: params.mini_me_id, request, file })
+        let request = params
+            .request
+            .split_whitespace()
+            .collect::<Vec<_>>()
+            .join(" ");
+        Ok(HandOff {
+            mini_me_id: params.mini_me_id,
+            request,
+            file,
+        })
     }
 
     /// A run may hand off once.
@@ -140,7 +171,11 @@ impl Runs {
 
     fn drop_hand_off(&self, call_id: Uuid) {
         let mut inner = self.lock();
-        if let Some(run) = inner.runs.values_mut().find(|run| run.calls.contains_key(&call_id)) {
+        if let Some(run) = inner
+            .runs
+            .values_mut()
+            .find(|run| run.calls.contains_key(&call_id))
+        {
             run.hand_off = None;
         }
     }

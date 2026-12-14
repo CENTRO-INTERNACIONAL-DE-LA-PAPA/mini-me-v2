@@ -70,7 +70,7 @@ class ModelTest(BaseModel):
 
 
 async def _test_model(chat: Any, model: Model) -> str:
-    """"ok" when `model` calls the tool offered, as Mini-Mes need; else `tools_unsupported`."""
+    """ "ok" when `model` calls the tool offered, as Mini-Mes need; else `tools_unsupported`."""
     turns = [("system", "Call the tool you are given."), ("human", "Call it now with ok true.")]
     if not isinstance(await structured_answer(chat, ModelTest, turns), ModelTest):
         raise TraitError(

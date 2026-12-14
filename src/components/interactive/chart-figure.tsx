@@ -1,7 +1,13 @@
 import * as Plot from "@observablehq/plot";
 import { type PointerEvent, useEffect, useRef, useState } from "react";
 import { type ChartData, type ChartState, SERIES_TOKENS } from "./chart-model";
-import { type ChartColours, type ChartSpec, chartSpec, TIP_CLASS, type TipLines } from "./chart-plot";
+import {
+  type ChartColours,
+  type ChartSpec,
+  chartSpec,
+  TIP_CLASS,
+  type TipLines,
+} from "./chart-plot";
 
 function token(element: Element, name: string): string {
   return getComputedStyle(element).getPropertyValue(name).trim();
@@ -88,7 +94,12 @@ export default function ChartFigure({
   }
 
   return (
-    <div ref={frame} className="relative" onPointerMove={onPointerMove} onPointerLeave={() => setTip(null)}>
+    <div
+      ref={frame}
+      className="relative"
+      onPointerMove={onPointerMove}
+      onPointerLeave={() => setTip(null)}
+    >
       <div ref={container} className="min-h-[300px] w-full overflow-x-auto overscroll-x-contain" />
       {tip && (
         <div

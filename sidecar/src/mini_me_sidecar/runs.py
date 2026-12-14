@@ -214,8 +214,12 @@ class Runs:
             return
         run = Run(self._link, self._requests, self._adapters, frame)
         if (missing := run.missing_adapter()) is not None:
-            self._end(run, "error", code="unknown_adapter",
-                      message=f"There is no adapter called {missing!r}.")
+            self._end(
+                run,
+                "error",
+                code="unknown_adapter",
+                message=f"There is no adapter called {missing!r}.",
+            )
             return
         task = asyncio.create_task(self._run(run))
         self._runs[run_id] = (task, run)
@@ -223,14 +227,17 @@ class Runs:
     async def _run(self, run: Run) -> None:
         try:
             await run.execute()
-        except (asyncio.CancelledError, RunCancelled):
+        except asyncio.CancelledError, RunCancelled:
             outcome: dict[str, str] = {"kind": "cancelled"}
         except TraitError as error:
             outcome = {"kind": "error", "code": error.code, "message": str(error)}
         except Exception as error:
             traceback.print_exc(file=sys.stderr)
-            outcome = {"kind": "error", "code": "trait_error",
-                       "message": str(error) or type(error).__name__}
+            outcome = {
+                "kind": "error",
+                "code": "trait_error",
+                "message": str(error) or type(error).__name__,
+            }
         else:
             outcome = {"kind": "cancelled" if run.cancelled else "done"}
         # Stops Trait calls of other parallel branches that are still running.

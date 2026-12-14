@@ -133,4 +133,3 @@ def test_every_template_loads_fills_and_draws():
             statistical = [m for m in chart.marks if m.mark in STATISTICAL_MARKS]
             assert all(m.dataset in own_rows for m in statistical), label
             assert build_chart(TABLE, chart).fits, label
-

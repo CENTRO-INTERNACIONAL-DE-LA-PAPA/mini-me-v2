@@ -53,8 +53,8 @@ pub struct Output {
 }
 
 fn author(kind: &str, id: String) -> AppResult<Author> {
-    let kind =
-        AuthorKind::parse(kind).ok_or_else(|| AppError::storage("stored author is not readable"))?;
+    let kind = AuthorKind::parse(kind)
+        .ok_or_else(|| AppError::storage("stored author is not readable"))?;
     Ok(Author { kind, id })
 }
 
@@ -164,7 +164,11 @@ fn featured(conn: &Connection, id: &str) -> AppResult<Option<Featured>> {
                 .as_deref()
                 .map(|id| parse_id(id, "ID"))
                 .transpose()?,
-            answer: row.answer.map(|a| serde_json::from_str(&a)).transpose()?.unwrap_or_default(),
+            answer: row
+                .answer
+                .map(|a| serde_json::from_str(&a))
+                .transpose()?
+                .unwrap_or_default(),
             // The Overview draws the component on its own, outside its reply.
             step_index: None,
         },
@@ -256,7 +260,10 @@ fn file_outputs(conn: &Connection) -> AppResult<Vec<Output>> {
         let rows = stmt.query_map([], |row| {
             Ok((
                 row.get::<_, String>(0)?,
-                GeneratedFile { name: row.get(1)?, created_at: row.get(2)? },
+                GeneratedFile {
+                    name: row.get(1)?,
+                    created_at: row.get(2)?,
+                },
             ))
         })?;
         let mut generated = HashMap::new();
@@ -291,7 +298,9 @@ fn file_outputs(conn: &Connection) -> AppResult<Vec<Output>> {
         let row = row?;
         let attached: Vec<AssetRef> = serde_json::from_str(&row.attachments)?;
         for asset in attached {
-            let Some(file) = generated.get(&asset.id) else { continue };
+            let Some(file) = generated.get(&asset.id) else {
+                continue;
+            };
             if !seen.insert(asset.id) {
                 continue;
             }
@@ -323,7 +332,11 @@ pub fn feature(project: &Project, component_id: Option<Uuid>) -> AppResult<()> {
             )
             .optional()?;
         match kind {
-            None => return Err(AppError::not_found("That component is not part of this Project.")),
+            None => {
+                return Err(AppError::not_found(
+                    "That component is not part of this Project.",
+                ));
+            }
             Some(kind) if !FEATURABLE.contains(&kind.as_str()) => {
                 return Err(AppError::invalid_input(
                     "Only charts, tables and images can be featured on the Overview.",
@@ -421,7 +434,12 @@ fn message_lines(
                 .map_or("A Mini-Me".to_string(), |m| m.name.clone()),
         };
         let text = if message.content.trim().is_empty() {
-            message.components.iter().map(|c| c.text.as_str()).collect::<Vec<_>>().join("\n")
+            message
+                .components
+                .iter()
+                .map(|c| c.text.as_str())
+                .collect::<Vec<_>>()
+                .join("\n")
         } else {
             message.content.clone()
         };

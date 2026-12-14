@@ -33,7 +33,10 @@ export function SectionPage<Id extends string>({
       orientation="vertical"
       className="flex-row justify-center gap-8 px-8 pt-6 pb-8"
     >
-      <nav aria-label={`${title} sections`} className="sticky top-6 flex w-[210px] shrink-0 flex-col gap-3 self-start">
+      <nav
+        aria-label={`${title} sections`}
+        className="sticky top-6 flex w-[210px] shrink-0 flex-col gap-3 self-start"
+      >
         <h2 className="px-1 font-serif text-column-title font-medium text-foreground">{title}</h2>
         <TabsList>
           {sections.map(({ id, name, icon: Icon, count }) => (

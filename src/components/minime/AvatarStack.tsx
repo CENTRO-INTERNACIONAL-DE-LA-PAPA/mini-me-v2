@@ -18,9 +18,9 @@ export function AvatarStack({
   className?: string;
 }) {
   const miniMes = useMiniMes();
-  const shown = STACKED.slice(0, limit).map((name) => miniMes.find((m) => m.name === name)).filter(
-    (m) => m !== undefined,
-  );
+  const shown = STACKED.slice(0, limit)
+    .map((name) => miniMes.find((m) => m.name === name))
+    .filter((m) => m !== undefined);
   return (
     // Buttons size every svg as an icon; avatar bodies are svgs that fill their box.
     <span className={cn("flex shrink-0 [&_svg]:size-full!", className)}>

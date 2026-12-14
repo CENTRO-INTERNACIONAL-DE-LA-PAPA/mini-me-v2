@@ -72,8 +72,12 @@ describe("anchors", () => {
     });
     expect(typed.state.sliceDoc(18, 31)).toBe("above 3,800 m");
 
-    const deleted = typed.state.update({ changes: [{ from: 7, to: 12 }, { from: 18, to: 31 }] })
-      .state;
+    const deleted = typed.state.update({
+      changes: [
+        { from: 7, to: 12 },
+        { from: 18, to: 31 },
+      ],
+    }).state;
     expect(deleted.field(threadPlacements).get("t")).toBeNull();
     expect(deleted.field(suggestionPlacements).get("s")).toBeNull();
     expect(savedAnchors(deleted)).toEqual({ threads: [], suggestions: [] });

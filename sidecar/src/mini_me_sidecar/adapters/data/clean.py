@@ -40,9 +40,7 @@ class Applied:
     held_back: bool = False
 
 
-def apply_actions(
-    frame: pd.DataFrame, actions: list[Action]
-) -> tuple[pd.DataFrame, list[Applied]]:
+def apply_actions(frame: pd.DataFrame, actions: list[Action]) -> tuple[pd.DataFrame, list[Applied]]:
     """The cleaned table and one entry per action: applied, held back or ignored."""
     frame = frame.copy()
     log: list[Applied] = []

@@ -282,8 +282,13 @@ class StandIn:
         return {
             "assets": [a.listed() for a in reversed(self.assets.values())],
             "components": [
-                {"id": c.id, "kind": c.kind, "version": c.version, "message_id": "",
-                 "author": "mini_me"}
+                {
+                    "id": c.id,
+                    "kind": c.kind,
+                    "version": c.version,
+                    "message_id": "",
+                    "author": "mini_me",
+                }
                 for c in reversed(self.components)
             ],
         }
@@ -354,8 +359,7 @@ class StandIn:
             record.error = {"type": refused.code, "message": str(refused), "traceback": ""}
             raise CoreError(refused.code, str(refused)) from None
         saved = [
-            self._keep(f.name, f.path.read_bytes(), "written", hidden=False)
-            for f in outcome.saved
+            self._keep(f.name, f.path.read_bytes(), "written", hidden=False) for f in outcome.saved
         ]
         record.printed, record.error = outcome.printed, outcome.error
         record.saved, record.dropped = [a.name for a in saved], outcome.dropped

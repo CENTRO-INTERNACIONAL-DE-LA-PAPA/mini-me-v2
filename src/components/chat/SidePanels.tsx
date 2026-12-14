@@ -27,10 +27,7 @@ import {
 import { MetaParts } from "@/components/ui/meta-parts";
 
 /** A panel docked to the right of a Conversation. */
-export type Panel =
-  | { kind: "outline" }
-  | { kind: "report" }
-  | { kind: "steps"; messageId: string };
+export type Panel = { kind: "outline" } | { kind: "report" } | { kind: "steps"; messageId: string };
 
 type OutlineGroupKind = "mini-mes" | "files" | "components";
 
@@ -111,8 +108,7 @@ export function OutlinePanel({ outline, onClose }: { outline: Outline; onClose: 
             {group.entries.map((entry) => {
               const miniMe =
                 group.kind === "mini-mes" ? miniMes.find((m) => m.id === entry.id) : undefined;
-              const projectFile =
-                group.kind === "files" ? projectFiles?.get(entry.id) : undefined;
+              const projectFile = group.kind === "files" ? projectFiles?.get(entry.id) : undefined;
               const producer = outlineProducer(group.kind, entry, projectFile, miniMes);
               const name = miniMe?.name ?? entry.label;
               return (
@@ -177,60 +173,66 @@ export function StepsPanel({ message, onClose }: { message: MessageView; onClose
       onClose={onClose}
     >
       <ReplyLogicContext.Provider value={replyLogic}>
-      <ol aria-label="Workflow steps">
-        {message.steps.map((step, index) => {
-          const state = stepState(step, message.status);
-          const decision = step.type === "condition" || step.type === "loop";
-          const answer = answers[index];
-          const outcome = step.done ? (decision ? step.output : answer && ANSWER_LABELS[answer]) : undefined;
-          const last = index === message.steps.length - 1;
-          return (
-            <li key={index} className="relative flex gap-3 pb-5 last:pb-0">
-              {!last && (
-                <span
-                  aria-hidden
-                  className={cn(
-                    "absolute top-5 bottom-0 left-[8.5px] w-px",
-                    step.done ? "bg-primary" : "bg-border",
-                  )}
-                />
-              )}
-              <StepMark state={state} color={miniMe?.colors.solid} />
-              <div className="grid min-w-0 flex-1 gap-1">
-                <span className={cn("font-semibold", state === "pending" && "text-muted-foreground")}>
-                  {step.name}
-                  {outcome && (
-                    <span className="ms-2 font-normal text-muted-foreground">{outcome}</span>
-                  )}
-                </span>
-                {state === "running" && message.progress && (
-                  <span className="text-meta" style={{ color: miniMe?.colors.ink }}>
-                    {message.progress.label}
+        <ol aria-label="Workflow steps">
+          {message.steps.map((step, index) => {
+            const state = stepState(step, message.status);
+            const decision = step.type === "condition" || step.type === "loop";
+            const answer = answers[index];
+            const outcome = step.done
+              ? decision
+                ? step.output
+                : answer && ANSWER_LABELS[answer]
+              : undefined;
+            const last = index === message.steps.length - 1;
+            return (
+              <li key={index} className="relative flex gap-3 pb-5 last:pb-0">
+                {!last && (
+                  <span
+                    aria-hidden
+                    className={cn(
+                      "absolute top-5 bottom-0 left-[8.5px] w-px",
+                      step.done ? "bg-primary" : "bg-border",
+                    )}
+                  />
+                )}
+                <StepMark state={state} color={miniMe?.colors.solid} />
+                <div className="grid min-w-0 flex-1 gap-1">
+                  <span
+                    className={cn("font-semibold", state === "pending" && "text-muted-foreground")}
+                  >
+                    {step.name}
+                    {outcome && (
+                      <span className="ms-2 font-normal text-muted-foreground">{outcome}</span>
+                    )}
                   </span>
-                )}
-                {answer === "answered" && asked[index] && (
-                  <WrittenAnswer approval={asked[index]} />
-                )}
-                {step.type === "trait" && step.done && step.output && (
-                  <div className="text-ink-2">
-                    <Markdown content={step.output} size="ui" />
-                  </div>
-                )}
-                {byStep.has(index) && (
-                  <div className="mt-2 flex min-w-0 flex-col gap-3">
-                    <StepComponents
-                      components={byStep.get(index) ?? []}
-                      messageId={message.id}
-                      replyStatus={message.status}
-                      color={miniMe?.colors.solid}
-                    />
-                  </div>
-                )}
-              </div>
-            </li>
-          );
-        })}
-      </ol>
+                  {state === "running" && message.progress && (
+                    <span className="text-meta" style={{ color: miniMe?.colors.ink }}>
+                      {message.progress.label}
+                    </span>
+                  )}
+                  {answer === "answered" && asked[index] && (
+                    <WrittenAnswer approval={asked[index]} />
+                  )}
+                  {step.type === "trait" && step.done && step.output && (
+                    <div className="text-ink-2">
+                      <Markdown content={step.output} size="ui" />
+                    </div>
+                  )}
+                  {byStep.has(index) && (
+                    <div className="mt-2 flex min-w-0 flex-col gap-3">
+                      <StepComponents
+                        components={byStep.get(index) ?? []}
+                        messageId={message.id}
+                        replyStatus={message.status}
+                        color={miniMe?.colors.solid}
+                      />
+                    </div>
+                  )}
+                </div>
+              </li>
+            );
+          })}
+        </ol>
       </ReplyLogicContext.Provider>
     </ToolSheet>
   );

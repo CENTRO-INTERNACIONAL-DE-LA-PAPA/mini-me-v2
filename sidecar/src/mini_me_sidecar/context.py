@@ -122,9 +122,7 @@ class CallContext:
             name=str(trait.get("name", "")),
             instructions=trait.get("instructions"),
         )
-        self.model = (
-            Model.from_frame(model) if isinstance(model, dict) else None
-        )
+        self.model = Model.from_frame(model) if isinstance(model, dict) else None
         self.project_id: str | None = context.get("project_id")
         self.conversation_id: str | None = context.get("conversation_id")
         self.message: dict[str, Any] = context.get("message") or {}

@@ -28,7 +28,11 @@ export function ReferenceChip({
     <Hint label={title}>
       <Badge
         variant="outline"
-        className={cn("max-w-full justify-start align-middle", onOpen && "cursor-pointer", className)}
+        className={cn(
+          "max-w-full justify-start align-middle",
+          onOpen && "cursor-pointer",
+          className,
+        )}
         render={onOpen ? <button type="button" onClick={onOpen} /> : undefined}
       >
         {icon && <FileMark miniMe={miniMe} icon={icon} />}

@@ -158,8 +158,17 @@ class Scale(BaseModel):
     scale: Literal["x", "y", "fx", "fy", "color", "r", "opacity", "symbol", "length"]
     type: (
         Literal[
-            "linear", "log", "sqrt", "symlog", "time", "utc", "band", "point", "ordinal",
-            "sequential", "diverging",
+            "linear",
+            "log",
+            "sqrt",
+            "symlog",
+            "time",
+            "utc",
+            "band",
+            "point",
+            "ordinal",
+            "sequential",
+            "diverging",
         ]
         | None
     ) = None

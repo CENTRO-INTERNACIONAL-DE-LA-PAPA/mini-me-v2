@@ -4,7 +4,9 @@ import { ItemMenu } from "../shell/ItemMenu";
 /** A file's name split at its last dot, so a rename can keep the extension. */
 function splitName(name: string): { stem: string; suffix: string } {
   const dot = name.lastIndexOf(".");
-  return dot > 0 ? { stem: name.slice(0, dot), suffix: name.slice(dot) } : { stem: name, suffix: "" };
+  return dot > 0
+    ? { stem: name.slice(0, dot), suffix: name.slice(dot) }
+    : { stem: name, suffix: "" };
 }
 
 /** A file's "…" menu; Rename keeps the extension, and `onChanged` runs after a rename, copy or

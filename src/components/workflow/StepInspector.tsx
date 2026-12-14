@@ -288,7 +288,10 @@ function Branches({
               }
             />
             {editable && (
-              <Hint label={branches.length <= 2 ? "Keeps at least two branches" : undefined} disabled>
+              <Hint
+                label={branches.length <= 2 ? "Keeps at least two branches" : undefined}
+                disabled
+              >
                 <ConfirmButton
                   trigger={
                     <Button
@@ -329,4 +332,3 @@ function Branches({
 function stepCount(steps: WorkflowStep[]): string {
   return count(allIds(steps).length, "Step");
 }
-

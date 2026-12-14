@@ -150,7 +150,10 @@ export function MiniMeEditor({
           }
           actions={
             draft.built_in ? (
-              <Button variant="secondary" onClick={() => onOpen({ kind: "mini-me", from: draft.id })}>
+              <Button
+                variant="secondary"
+                onClick={() => onOpen({ kind: "mini-me", from: draft.id })}
+              >
                 Duplicate
               </Button>
             ) : (
@@ -270,7 +273,9 @@ function Appearance({
           aria-label="Group"
           disabled={readOnly}
           value={[draft.group]}
-          onValueChange={(value) => value.length > 0 && onChange({ group: value[0] as MiniMeGroup })}
+          onValueChange={(value) =>
+            value.length > 0 && onChange({ group: value[0] as MiniMeGroup })
+          }
         >
           {MINI_ME_GROUPS.map(({ group, label }) => (
             <ToggleGroupItem key={group} value={group}>

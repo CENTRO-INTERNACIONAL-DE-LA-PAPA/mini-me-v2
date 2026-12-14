@@ -39,7 +39,10 @@ impl ProfileStore {
     pub fn open(config_dir: &Path) -> Self {
         let path = config_dir.join(FILE_NAME);
         let state = load(&path);
-        Self { path, state: RwLock::new(state) }
+        Self {
+            path,
+            state: RwLock::new(state),
+        }
     }
 
     pub fn current(&self) -> UserProfile {
@@ -83,17 +86,26 @@ fn name_of(raw: &Map<String, Value>) -> Option<String> {
 }
 
 fn load(path: &Path) -> State {
-    let unreadable = |reason: String| State { raw: Map::new(), unreadable: Some(reason) };
+    let unreadable = |reason: String| State {
+        raw: Map::new(),
+        unreadable: Some(reason),
+    };
     let text = match std::fs::read_to_string(path) {
         Ok(text) => text,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
-            return State { raw: Map::new(), unreadable: None };
+            return State {
+                raw: Map::new(),
+                unreadable: None,
+            };
         }
         Err(e) => return unreadable(e.to_string()),
     };
     match serde_json::from_str::<Value>(&text) {
         Ok(Value::Object(raw)) => match raw.get("name") {
-            None | Some(Value::String(_)) => State { raw, unreadable: None },
+            None | Some(Value::String(_)) => State {
+                raw,
+                unreadable: None,
+            },
             Some(_) => unreadable("\"name\" is not text".into()),
         },
         Ok(_) => unreadable("the file is not a JSON object".into()),

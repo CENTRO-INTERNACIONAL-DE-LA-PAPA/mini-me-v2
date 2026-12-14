@@ -96,7 +96,7 @@ def start(folder: Path, private: Path) -> int:
 def read_outcome(folder: Path, status: int) -> Outcome:
     try:
         result = json.loads((folder / "result.json").read_text(encoding="utf-8"))
-    except (OSError, ValueError):
+    except OSError, ValueError:
         result = {
             "printed": "",
             "error": {

@@ -101,9 +101,7 @@ pub struct RoutingSettings {
 
 impl Default for RoutingSettings {
     fn default() -> Self {
-        Self {
-            threshold: 0.5,
-        }
+        Self { threshold: 0.5 }
     }
 }
 
@@ -111,7 +109,9 @@ impl RoutingSettings {
     /// Clamped to 0..=1; a value that is not finite is refused.
     pub fn set_threshold(&mut self, threshold: f64) -> AppResult<()> {
         if !threshold.is_finite() {
-            return Err(AppError::invalid_input("The threshold must be a number from 0 to 1."));
+            return Err(AppError::invalid_input(
+                "The threshold must be a number from 0 to 1.",
+            ));
         }
         self.threshold = threshold.clamp(0.0, 1.0);
         Ok(())
@@ -151,7 +151,9 @@ impl AiSettings {
     /// Refuses `custom` without an http(s) endpoint; for other providers `custom` is kept unchecked.
     pub fn new(provider: &str, model: &str, custom: CustomEndpoint) -> AppResult<Self> {
         if !is_provider(provider) {
-            return Err(AppError::invalid_input(format!("Unknown provider {provider:?}.")));
+            return Err(AppError::invalid_input(format!(
+                "Unknown provider {provider:?}."
+            )));
         }
         let custom = CustomEndpoint {
             endpoint: custom.endpoint.trim().to_string(),
@@ -181,7 +183,9 @@ impl AiSettings {
 
 fn check_endpoint(endpoint: &str) -> AppResult<()> {
     if endpoint.is_empty() {
-        return Err(AppError::invalid_input("Type the URL of the custom endpoint."));
+        return Err(AppError::invalid_input(
+            "Type the URL of the custom endpoint.",
+        ));
     }
     let is_web_address = reqwest::Url::parse(endpoint).is_ok_and(|url| {
         matches!(url.scheme(), "http" | "https") && url.host_str().is_some_and(|h| !h.is_empty())
@@ -230,7 +234,10 @@ impl Settings {
     /// Writes to a temporary file and renames it, so a crash never leaves a half-written file.
     pub fn save(&self, config_dir: &Path) -> AppResult<()> {
         std::fs::create_dir_all(config_dir)?;
-        write_atomic(&config_dir.join(FILE_NAME), serde_json::to_string_pretty(self)?.as_bytes())?;
+        write_atomic(
+            &config_dir.join(FILE_NAME),
+            serde_json::to_string_pretty(self)?.as_bytes(),
+        )?;
         Ok(())
     }
 
@@ -272,7 +279,10 @@ impl Settings {
     fn switch_feature(&mut self, id: &str, on: bool) {
         match self.feature_flags.iter_mut().find(|flag| flag.id == id) {
             Some(flag) => flag.on = on,
-            None => self.feature_flags.push(StoredFlag { id: id.to_string(), on }),
+            None => self.feature_flags.push(StoredFlag {
+                id: id.to_string(),
+                on,
+            }),
         }
     }
 

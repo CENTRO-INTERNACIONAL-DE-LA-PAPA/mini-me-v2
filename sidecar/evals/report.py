@@ -34,14 +34,16 @@ def answers(eval_file: Path) -> list[Answer]:
     found = []
     for row in json.loads(eval_file.read_text(encoding="utf-8"))["results"]["results"]:
         grading = row.get("gradingResult") or {}
-        found.append(Answer(
-            case=row["testCase"].get("description") or row["vars"].get("message", ""),
-            variant=row["provider"].get("label") or row["provider"].get("id", ""),
-            output=(row.get("response") or {}).get("output") or {},
-            score=grading.get("score"),
-            checks=grading.get("componentResults") or [],
-            vars=row.get("vars") or {},
-        ))
+        found.append(
+            Answer(
+                case=row["testCase"].get("description") or row["vars"].get("message", ""),
+                variant=row["provider"].get("label") or row["provider"].get("id", ""),
+                output=(row.get("response") or {}).get("output") or {},
+                score=grading.get("score"),
+                checks=grading.get("componentResults") or [],
+                vars=row.get("vars") or {},
+            )
+        )
     return found
 
 
@@ -54,9 +56,12 @@ def folder_links(folder: Path, page: Path) -> list[str]:
     """The run's result, the files it wrote and the code it ran, as links."""
     links = [link(folder / "result.json", page, "result.json")]
     links += [link(f, page, f.name) for f in sorted(folder.glob("written/*/*"))]
-    links += [link(f, page, f"code run {i}")
-              for i, f in enumerate(sorted(folder.glob("sandboxes/*/run.py"),
-                                           key=lambda p: p.stat().st_mtime), start=1)]
+    links += [
+        link(f, page, f"code run {i}")
+        for i, f in enumerate(
+            sorted(folder.glob("sandboxes/*/run.py"), key=lambda p: p.stat().st_mtime), start=1
+        )
+    ]
     return links
 
 
@@ -70,13 +75,20 @@ def check_lines(checks: list[dict[str, Any]]) -> str:
         if kind is None or (not check.get("componentResults") and check.get("reason") in nested):
             continue
         mark = "✓" if check.get("pass") else "✗"
-        lines.append(f"<li>{mark} <b>{html.escape(kind)}</b> {check.get('score', 0):.2f}: "
-                     f"{html.escape(check.get('reason') or '')}")
+        lines.append(
+            f"<li>{mark} <b>{html.escape(kind)}</b> {check.get('score', 0):.2f}: "
+            f"{html.escape(check.get('reason') or '')}"
+        )
         parts = [p for p in check.get("componentResults") or [] if p.get("reason")]
         if parts:
-            lines.append("<ul>" + "".join(
-                f"<li>{'✓' if p.get('pass') else '✗'} {html.escape(p['reason'])}</li>"
-                for p in parts) + "</ul>")
+            lines.append(
+                "<ul>"
+                + "".join(
+                    f"<li>{'✓' if p.get('pass') else '✗'} {html.escape(p['reason'])}</li>"
+                    for p in parts
+                )
+                + "</ul>"
+            )
         lines.append("</li>")
     return "<ul>" + "".join(lines) + "</ul>"
 
@@ -93,24 +105,33 @@ def preview(path: Path) -> str:
 
 def context(case: str, case_vars: dict[str, Any], page: Path) -> str:
     """What the case asked, of which Mini-Me, with which table, and how it is judged."""
-    parts = [f"<b>{html.escape(case)}</b>",
-             f"<p><i>{html.escape(case_vars.get('mini_me', ''))}</i></p>",
-             f"<p>Message: <q>{html.escape(case_vars.get('message', ''))}</q></p>"]
+    parts = [
+        f"<b>{html.escape(case)}</b>",
+        f"<p><i>{html.escape(case_vars.get('mini_me', ''))}</i></p>",
+        f"<p>Message: <q>{html.escape(case_vars.get('message', ''))}</q></p>",
+    ]
     if case_vars.get("answer"):
         parts.append(f"<p>Answer to its questions: <q>{html.escape(case_vars['answer'])}</q></p>")
     for name in (case_vars.get("files") or "").splitlines():
         if name.strip():
             table = REPO / name.strip()
-            parts.append(f"<details><summary>Table {link(table, page, table.name)}</summary>"
-                         f"{preview(table)}</details>")
-    expected = [f"reaches {case_vars['reaches']}" if case_vars.get("reaches") else "",
-                f"avoids {case_vars['avoids']}" if case_vars.get("avoids") else ""]
+            parts.append(
+                f"<details><summary>Table {link(table, page, table.name)}</summary>"
+                f"{preview(table)}</details>"
+            )
+    expected = [
+        f"reaches {case_vars['reaches']}" if case_vars.get("reaches") else "",
+        f"avoids {case_vars['avoids']}" if case_vars.get("avoids") else "",
+    ]
     if any(expected):
-        parts.append(f"<p><small>Steps: {html.escape('; '.join(e for e in expected if e))}"
-                     "</small></p>")
+        parts.append(
+            f"<p><small>Steps: {html.escape('; '.join(e for e in expected if e))}</small></p>"
+        )
     if case_vars.get("rubric"):
-        parts.append(f"<details><summary>Rubric</summary><pre>"
-                     f"{html.escape(case_vars['rubric'])}</pre></details>")
+        parts.append(
+            f"<details><summary>Rubric</summary><pre>"
+            f"{html.escape(case_vars['rubric'])}</pre></details>"
+        )
     return "".join(parts)
 
 
@@ -125,8 +146,10 @@ def cell(answer: Answer | None, earlier: Answer | None, page: Path) -> str:
     head = f"<b>{score}</b>{was} · {html.escape(end)}"
     if error:
         head += f"<br><span class=error>{html.escape(json.dumps(error, ensure_ascii=False))}</span>"
-    usage = (f"{out.get('seconds', '?')} s · {out.get('tokens_in', 0):,} in / "
-             f"{out.get('tokens_out', 0):,} out · ${out.get('cost_usd', 0)}")
+    usage = (
+        f"{out.get('seconds', '?')} s · {out.get('tokens_in', 0):,} in / "
+        f"{out.get('tokens_out', 0):,} out · ${out.get('cost_usd', 0)}"
+    )
     folder = Path(out["folder"]) if out.get("folder") else None
     links = " · ".join(folder_links(folder, page)) if folder and folder.exists() else ""
     return (
@@ -150,8 +173,7 @@ def page(current: list[Answer], earlier: list[Answer], path: Path) -> str:
         cells = "".join(cell(now.get((case, v)), before.get((case, v)), path) for v in variants)
         first = next(a for a in current if a.case == case)
         rows.append(f"<tr><th>{context(case, first.vars, path)}</th>{cells}</tr>")
-    means = "".join(
-        f"<td><b>{mean_score(current, v):.2f}</b> mean score</td>" for v in variants)
+    means = "".join(f"<td><b>{mean_score(current, v):.2f}</b> mean score</td>" for v in variants)
     header = "".join(f"<th>{html.escape(v)}</th>" for v in variants)
     return f"""<!DOCTYPE html>
 <html lang="en"><head><meta charset="utf-8"><title>{html.escape(path.stem)}</title>

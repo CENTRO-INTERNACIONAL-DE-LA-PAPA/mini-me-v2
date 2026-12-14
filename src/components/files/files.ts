@@ -36,8 +36,7 @@ const FILE_ICONS: Record<FileKind, LucideIcon> = {
   other: FileIcon,
 };
 
-export const fileIcon = (mediaType: string, name: string) =>
-  FILE_ICONS[fileKind(mediaType, name)];
+export const fileIcon = (mediaType: string, name: string) => FILE_ICONS[fileKind(mediaType, name)];
 
 const OUTPUT_ICONS: Record<string, LucideIcon> = {
   chart: ChartColumnIcon,

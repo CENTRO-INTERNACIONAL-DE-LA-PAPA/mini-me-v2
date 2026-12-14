@@ -147,9 +147,7 @@ export function Composer({
       HardBreak,
       UndoRedo,
       Placeholder.configure({
-        placeholder: thread
-          ? "Reply, or @ a Mini-Me…"
-          : "Ask a Mini-Me, or type @ to choose one…",
+        placeholder: thread ? "Reply, or @ a Mini-Me…" : "Ask a Mini-Me, or type @ to choose one…",
       }),
       ReferenceNode.configure({
         suggestions: SIGNS.map(([char, kind]) => suggestion(char, kind)),
@@ -167,7 +165,7 @@ export function Composer({
           thread
             ? "max-h-32 min-h-7 overflow-y-auto px-2 py-1 text-ui outline-none"
             : "max-h-48 min-h-9 overflow-y-auto px-4 pt-3 pb-1 text-body outline-none",
-          "wrap-break-word [scrollbar-gutter:stable]",
+          "[scrollbar-gutter:stable] wrap-break-word",
         ),
       },
     },
@@ -353,7 +351,11 @@ export function Composer({
     // A reference before the caret counts as a word, so the sign gets a space after it.
     const before = editor.state.doc.textBetween(Math.max(0, from - 1), from, "\n", "x");
     const spaced = before !== "" && !/\s/.test(before);
-    editor.chain().focus().insertContent(spaced ? ` ${sign}` : sign).run();
+    editor
+      .chain()
+      .focus()
+      .insertContent(spaced ? ` ${sign}` : sign)
+      .run();
   }
 
   async function stop() {
@@ -402,9 +404,7 @@ export function Composer({
       {suggestions.length > 0 && (
         <div
           role="listbox"
-          aria-label={
-            query?.kind === "mini_me" ? "Mini-Mes" : "Files"
-          }
+          aria-label={query?.kind === "mini_me" ? "Mini-Mes" : "Files"}
           className={cn(
             "absolute bottom-full left-9 mb-2 max-h-80 w-80 overflow-y-auto rounded-xl border",
             "border-border bg-popover p-1 text-popover-foreground",
@@ -542,12 +542,7 @@ function SuggestionRow({
       {suggestion.miniMe ? (
         <>
           <MiniMePill miniMe={suggestion.miniMe}>{suggestion.target.label}</MiniMePill>
-          <span
-            className={cn(
-              "line-clamp-1 text-meta",
-              "text-muted-foreground",
-            )}
-          >
+          <span className={cn("line-clamp-1 text-meta", "text-muted-foreground")}>
             {suggestion.miniMe.description}
           </span>
         </>

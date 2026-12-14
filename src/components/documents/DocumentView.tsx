@@ -102,13 +102,7 @@ const theme = EditorView.theme({
 
 /** A document's Quarto source, saved as the user types, beside a preview rendered like the PDF
  * export, and its comment threads; a draft fills as Scribe writes, editable once it ends. */
-export function DocumentView({
-  projectId,
-  assetId,
-  back,
-  draftFrom,
-  onClose,
-}: Props) {
+export function DocumentView({ projectId, assetId, back, draftFrom, onClose }: Props) {
   const [text, setText] = useState("");
   const [editedAt, setEditedAt] = useState<number | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -183,10 +177,7 @@ export function DocumentView({
     editor.dispatch({
       changes: { from: 0, to: editor.state.doc.length, insert: next },
       effects: placed
-        ? [
-            setThreadPlacements.of(placed.threads),
-            setSuggestionPlacements.of(placed.suggestions),
-          ]
+        ? [setThreadPlacements.of(placed.threads), setSuggestionPlacements.of(placed.suggestions)]
         : [],
     });
     loading.current = false;
@@ -560,7 +551,9 @@ export function DocumentView({
                   onOpenChange={(open) => !open && setShowExported(false)}
                 >
                   <PopoverTrigger
-                    render={<Button variant="secondary" disabled={drafting || exporting || blocked} />}
+                    render={
+                      <Button variant="secondary" disabled={drafting || exporting || blocked} />
+                    }
                     onClick={exportPdf}
                   >
                     <FileDownIcon />

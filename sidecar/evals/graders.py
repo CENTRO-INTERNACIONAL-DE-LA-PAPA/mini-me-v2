@@ -41,7 +41,7 @@ def number_check(line: str, text: str) -> Check:
     tolerance = float(match["tol"] or 0)
     reported = []
     for found in re.finditer(re.escape(keyword), text, re.IGNORECASE):
-        window = text[max(0, found.start() - NEAR):found.end() + NEAR]
+        window = text[max(0, found.start() - NEAR) : found.end() + NEAR]
         reported += [float(n.replace(",", ".")) for n in NUMBER.findall(window)]
     hit = any(abs(r - v) <= tolerance for r in reported for v in values)
     expected = " or ".join(f"{v:g}" for v in values) + (f" ± {tolerance:g}" if tolerance else "")
@@ -66,8 +66,11 @@ def exact_checks(output: Any, context: dict[str, Any]) -> dict[str, Any]:
         output = json.loads(output)
     case = context.get("vars", {})
     text = output["shown"]
-    checks = [number_check(line, text)
-              for line in (case.get("numbers") or "").splitlines() if line.strip()]
+    checks = [
+        number_check(line, text)
+        for line in (case.get("numbers") or "").splitlines()
+        if line.strip()
+    ]
     if case.get("components"):
         checks.append(component_check(case["components"], output))
     if case.get("saves_file") == "yes":
@@ -75,8 +78,15 @@ def exact_checks(output: Any, context: dict[str, Any]) -> dict[str, Any]:
         checks.append(Check("saves_file", bool(files), f"Saved files: {files or 'none'}."))
     if case.get("not_cause") == "yes":
         said = NOT_CAUSE.search(text) is not None
-        checks.append(Check("not_cause", said, "Says an association is not a cause."
-                            if said else "Never says an association is not a cause."))
+        checks.append(
+            Check(
+                "not_cause",
+                said,
+                "Says an association is not a cause."
+                if said
+                else "Never says an association is not a cause.",
+            )
+        )
     if not checks:
         return {"pass": True, "score": 1, "reason": "This case has no exact checks."}
     passed = sum(c.passed for c in checks)

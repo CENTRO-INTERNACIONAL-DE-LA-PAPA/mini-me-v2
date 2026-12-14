@@ -43,7 +43,11 @@ const REFUSED_KEYS: [&str; 7] = [
     "template-partials",
 ];
 /// The program names looked for in each folder of the PATH.
-const NAMES: &[&str] = if cfg!(windows) { &["quarto.exe", "quarto.cmd"] } else { &["quarto"] };
+const NAMES: &[&str] = if cfg!(windows) {
+    &["quarto.exe", "quarto.cmd"]
+} else {
+    &["quarto"]
+};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
@@ -118,7 +122,10 @@ fn install_candidates() -> Vec<PathBuf> {
     let mut found = Vec::new();
     if cfg!(target_os = "macos") {
         found.push(PathBuf::from("/Applications/quarto/bin/quarto"));
-        found.extend(home.as_ref().map(|h| h.join("Applications/quarto/bin/quarto")));
+        found.extend(
+            home.as_ref()
+                .map(|h| h.join("Applications/quarto/bin/quarto")),
+        );
     }
     if cfg!(windows) {
         found.extend(env("LOCALAPPDATA").map(|d| d.join(r"Programs\Quarto\bin\quarto.exe")));
@@ -142,9 +149,15 @@ pub fn locate(
     if let Some(chosen) = setting.map(str::trim).filter(|s| !s.is_empty()) {
         return Some(PathBuf::from(chosen));
     }
-    let on_path = path_var.into_iter().flat_map(std::env::split_paths).find_map(|dir| {
-        NAMES.iter().map(|name| dir.join(name)).find(|candidate| candidate.is_file())
-    });
+    let on_path = path_var
+        .into_iter()
+        .flat_map(std::env::split_paths)
+        .find_map(|dir| {
+            NAMES
+                .iter()
+                .map(|name| dir.join(name))
+                .find(|candidate| candidate.is_file())
+        });
     on_path.or_else(|| candidates.iter().find(|c| c.is_file()).cloned())
 }
 
@@ -164,7 +177,11 @@ pub fn status(setting: Option<&str>) -> Status {
         None => Status::new(State::Broken, None, Some(&program), chosen),
         Some((major, minor, patch)) => {
             let version = format!("{major}.{minor}.{patch}");
-            let state = if (major, minor) >= MINIMUM { State::Found } else { State::TooOld };
+            let state = if (major, minor) >= MINIMUM {
+                State::Found
+            } else {
+                State::TooOld
+            };
             Status::new(state, Some(version), Some(&program), chosen)
         }
     }
@@ -187,7 +204,10 @@ impl Known {
         setting: Option<String>,
         lookup: Box<dyn Fn(Option<&str>) -> Status + Send + Sync>,
     ) -> Self {
-        Self { lookup, state: Mutex::new((setting, None)) }
+        Self {
+            lookup,
+            state: Mutex::new((setting, None)),
+        }
     }
 
     fn lock(&self) -> std::sync::MutexGuard<'_, (Option<String>, Option<Status>)> {
@@ -269,10 +289,14 @@ fn kill_tree(child: &mut Child) {
         libc::kill(-(child.id() as i32), libc::SIGKILL);
     }
     #[cfg(windows)]
-    let _ = command(Path::new("taskkill"), &["/PID", &child.id().to_string(), "/T", "/F"], None)
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .status();
+    let _ = command(
+        Path::new("taskkill"),
+        &["/PID", &child.id().to_string(), "/T", "/F"],
+        None,
+    )
+    .stdout(Stdio::null())
+    .stderr(Stdio::null())
+    .status();
     let _ = child.kill();
     let _ = child.wait();
 }
@@ -280,7 +304,10 @@ fn kill_tree(child: &mut Child) {
 /// Runs `command` and waits at most `limit`, then ends it and everything it started. Its output
 /// is read as it runs, so a program that writes a lot cannot stall.
 fn run_limited(mut command: Command, limit: Duration) -> AppResult<Finished> {
-    command.stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped());
+    command
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
     #[cfg(unix)]
     {
         // Its own process group, so that the whole tree can be ended at once.
@@ -301,7 +328,10 @@ fn run_limited(mut command: Command, limit: Duration) -> AppResult<Finished> {
                 // The pipes close with the processes, which ends the reader threads.
                 return Err(AppError::new(
                     "render_timeout",
-                    format!("Quarto took longer than {} seconds. Try again.", limit.as_secs()),
+                    format!(
+                        "Quarto took longer than {} seconds. Try again.",
+                        limit.as_secs()
+                    ),
                 ));
             }
             None => std::thread::sleep(Duration::from_millis(50)),
@@ -329,7 +359,11 @@ fn last_lines(output: &str, count: usize) -> String {
             plain.push(c);
         }
     }
-    let lines: Vec<&str> = plain.lines().map(str::trim_end).filter(|l| !l.is_empty()).collect();
+    let lines: Vec<&str> = plain
+        .lines()
+        .map(str::trim_end)
+        .filter(|l| !l.is_empty())
+        .collect();
     lines[lines.len().saturating_sub(count)..].join("\n")
 }
 
@@ -344,7 +378,10 @@ impl RenderFolder {
     fn create(project: &Project) -> AppResult<Self> {
         let path = project.paths.resolve(&format!("render/{}", new_id()))?;
         std::fs::create_dir_all(&path)?;
-        Ok(Self { path, copied: Vec::new() })
+        Ok(Self {
+            path,
+            copied: Vec::new(),
+        })
     }
 }
 
@@ -366,7 +403,9 @@ impl Drop for RenderFolder {
 
 /// The header of `source`, between its opening and closing `---` lines.
 fn front_matter(source: &str) -> Option<&str> {
-    let rest = source.strip_prefix("---\n").or_else(|| source.strip_prefix("---\r\n"))?;
+    let rest = source
+        .strip_prefix("---\n")
+        .or_else(|| source.strip_prefix("---\r\n"))?;
     let end = rest.find("\n---")?;
     Some(&rest[..end])
 }
@@ -392,14 +431,18 @@ fn check_source(source: &str) -> AppResult<()> {
             .take_while(|c| c.is_ascii_alphanumeric() || *c == '-')
             .collect();
         if REFUSED_SHORTCODES.contains(&name.as_str()) {
-            return refuse(format!("its `{{{{< {name} >}}}}` shortcode reads files or the environment"));
+            return refuse(format!(
+                "its `{{{{< {name} >}}}}` shortcode reads files or the environment"
+            ));
         }
         rest = after;
     }
     for line in front_matter(source).unwrap_or("").lines() {
         let key = line.split(':').next().unwrap_or("").trim();
         if REFUSED_KEYS.contains(&key) {
-            return refuse(format!("its header sets `{key}`, which runs filters or inserts files"));
+            return refuse(format!(
+                "its header sets `{key}`, which runs filters or inserts files"
+            ));
         }
     }
     Ok(())
@@ -445,24 +488,42 @@ fn output_file(folder: &RenderFolder, ext: &str) -> AppResult<PathBuf> {
     }
     for entry in std::fs::read_dir(&folder.path)? {
         let path = entry?.path();
-        let name = path.file_name().and_then(|n| n.to_str()).unwrap_or("").to_string();
+        let name = path
+            .file_name()
+            .and_then(|n| n.to_str())
+            .unwrap_or("")
+            .to_string();
         let right_kind = path.extension().is_some_and(|e| e == ext);
         if right_kind && path.is_file() && !folder.copied.contains(&name) {
             return Ok(path);
         }
     }
-    Err(AppError::new("quarto_failed", format!("Quarto made no .{ext} file for this document.")))
+    Err(AppError::new(
+        "quarto_failed",
+        format!("Quarto made no .{ext} file for this document."),
+    ))
 }
 
 /// Renders `document.qmd` to Typst without running code. `metadata` is one `key:value` option:
 /// `keep-typ:true` makes the PDF and keeps the Typst, `output-ext:typ` stops at the Typst.
 fn render(quarto: &Path, folder: &Path, metadata: &str) -> AppResult<()> {
-    let args = ["render", "document.qmd", "--to", "typst", "--no-execute", "-M", metadata];
+    let args = [
+        "render",
+        "document.qmd",
+        "--to",
+        "typst",
+        "--no-execute",
+        "-M",
+        metadata,
+    ];
     let finished = run_limited(command(quarto, &args, Some(folder)), RENDER_LIMIT)?;
     if finished.success {
         return Ok(());
     }
-    Err(AppError::new("quarto_failed", last_lines(&finished.output, 12)))
+    Err(AppError::new(
+        "quarto_failed",
+        last_lines(&finished.output, 12),
+    ))
 }
 
 /// The document `source` rendered by `quarto` as PDF bytes.
@@ -477,11 +538,24 @@ pub fn preview_pages(project: &Project, quarto: &Path, source: &str) -> AppResul
     let folder = prepare(project, source)?;
     render(quarto, &folder.path, "output-ext:typ")?;
     let typ = output_file(&folder, "typ")?;
-    let typ_name = typ.file_name().and_then(|n| n.to_str()).unwrap_or("document.typ");
-    let args = ["typst", "compile", "--format", "svg", typ_name, "page-{p}.svg"];
+    let typ_name = typ
+        .file_name()
+        .and_then(|n| n.to_str())
+        .unwrap_or("document.typ");
+    let args = [
+        "typst",
+        "compile",
+        "--format",
+        "svg",
+        typ_name,
+        "page-{p}.svg",
+    ];
     let finished = run_limited(command(quarto, &args, Some(&folder.path)), PAGES_LIMIT)?;
     if !finished.success {
-        return Err(AppError::new("quarto_failed", last_lines(&finished.output, 12)));
+        return Err(AppError::new(
+            "quarto_failed",
+            last_lines(&finished.output, 12),
+        ));
     }
     let mut pages = Vec::new();
     for entry in std::fs::read_dir(&folder.path)? {
@@ -499,7 +573,10 @@ pub fn preview_pages(project: &Project, quarto: &Path, source: &str) -> AppResul
 
 /// The page number in a name like `page-12.svg`.
 fn page_number(name: &str) -> Option<u32> {
-    name.strip_prefix("page-")?.strip_suffix(".svg")?.parse().ok()
+    name.strip_prefix("page-")?
+        .strip_suffix(".svg")?
+        .parse()
+        .ok()
 }
 
 #[cfg(test)]
@@ -527,7 +604,13 @@ mod tests {
                       | a | b |\n|---|---|\n| 1 | 2 |\n\nPress {{< kbd Ctrl-C >}}.\n";
         check_source(ordinary).unwrap();
 
-        for name in ["_quarto.yml", "_metadata.yml", "page-1.svg", "Filter.LUA", "document.pdf"] {
+        for name in [
+            "_quarto.yml",
+            "_metadata.yml",
+            "page-1.svg",
+            "Filter.LUA",
+            "document.pdf",
+        ] {
             assert!(is_reserved(name), "{name}");
         }
         assert!(!is_reserved("sites.png") && !is_reserved("field-trial.csv"));

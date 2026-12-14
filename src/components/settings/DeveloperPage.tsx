@@ -38,7 +38,8 @@ export function DeveloperPage({
 }) {
   return (
     <>
-      <PageTitle className="mb-7"
+      <PageTitle
+        className="mb-7"
         title="Developer"
         description="Options for developing and testing Mini-Me. This page is listed while Developer mode (Settings → About) is on."
       />
@@ -99,7 +100,8 @@ function FeatureFlagsSection() {
   }
 
   return (
-    <SheetSection className="mt-7 first:mt-0"
+    <SheetSection
+      className="mt-7 first:mt-0"
       title="Feature flags"
       description="Experimental features this version carries switched off."
     >
@@ -132,7 +134,9 @@ function FeatureFlagsSection() {
       {flags.length === 0 ? (
         <Empty>
           <EmptyDescription>
-            {entering_ids ? "No feature flags are added." : "This version carries no feature flags."}
+            {entering_ids
+              ? "No feature flags are added."
+              : "This version carries no feature flags."}
           </EmptyDescription>
         </Empty>
       ) : (
@@ -185,8 +189,8 @@ function ThresholdRow({ settings, onChanged }: { settings: AiSettings; onChanged
         htmlFor="threshold"
         description={
           <>
-            From 0 to 1. When Jev is less sure than this of its choice, Assistant answers
-            instead, and Jev adds no reaction.
+            From 0 to 1. When Jev is less sure than this of its choice, Assistant answers instead,
+            and Jev adds no reaction.
           </>
         }
         status={status}

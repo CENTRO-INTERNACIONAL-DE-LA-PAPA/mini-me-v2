@@ -16,4 +16,3 @@ export const useUsageSharing = usageSharing.use;
 export const showUsageSharing = usageSharing.show;
 
 export const reloadUsageSharing = usageSharing.reload;
-

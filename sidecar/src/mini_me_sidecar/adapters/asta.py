@@ -69,7 +69,9 @@ class FindPapers(Adapter):
         narrative = _summary(str(widget.get("response_text") or ""))
         count = len(papers)
         shown = _short_query(query)
-        prefix = f'Searched Ai2 Paper Finder for "{shown}"' if shown else "Searched Ai2 Paper Finder"
+        prefix = (
+            f'Searched Ai2 Paper Finder for "{shown}"' if shown else "Searched Ai2 Paper Finder"
+        )
         ctx.logic("action", f"{prefix} ({count:,} {'paper' if count == 1 else 'papers'} found)")
         if not papers:
             ctx.write(papers_reply([]))

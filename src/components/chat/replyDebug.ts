@@ -31,10 +31,7 @@ export function modelCalls(records: ReplyRecord[]): ModelCallView[] {
   return views;
 }
 
-function wholeInput(
-  call: ModelCallRecord,
-  earlier: Map<string, ModelCallView>,
-): DebugMessage[] {
+function wholeInput(call: ModelCallRecord, earlier: Map<string, ModelCallView>): DebugMessage[] {
   const before = call.continues ? earlier.get(call.continues)?.input : null;
   return before ? [...before, ...call.messages] : call.messages;
 }

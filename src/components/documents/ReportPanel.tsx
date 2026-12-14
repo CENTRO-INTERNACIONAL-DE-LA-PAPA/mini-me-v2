@@ -104,8 +104,8 @@ export function ReportPanel({
             )}
           </div>
           <p className="text-ui text-ink-2">
-            Scribe turns the replies so far into a report with sections, noting which Mini-Me
-            found what. You can edit it as it fills in.
+            Scribe turns the replies so far into a report with sections, noting which Mini-Me found
+            what. You can edit it as it fills in.
           </p>
           <span>
             <Button

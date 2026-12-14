@@ -43,12 +43,16 @@ export function AboutPage({
 }) {
   return (
     <>
-      <PageTitle className="mb-7" title="About" description="What Mini-Me is, who makes it, and which version is running." />
+      <PageTitle
+        className="mb-7"
+        title="About"
+        description="What Mini-Me is, who makes it, and which version is running."
+      />
       <div className="grid gap-3 text-body text-foreground">
         <p>
           Mini-Me is a local-first desktop app for building Mini-Mes: small versions of yourself
-          that work the way you do. Instead of asking you to adopt a new way of working, it lets
-          you build Mini-Mes around yours, from your first ideas to your finished results.
+          that work the way you do. Instead of asking you to adopt a new way of working, it lets you
+          build Mini-Mes around yours, from your first ideas to your finished results.
         </p>
       </div>
       <div className="mt-6">
@@ -123,8 +127,8 @@ function DeveloperModeRow() {
       label="Developer mode"
       description={
         <>
-          Shows the Developer page, and the right-click menu with Inspect.
-          Inspect follows this switch from the next time Mini-Me starts.
+          Shows the Developer page, and the right-click menu with Inspect. Inspect follows this
+          switch from the next time Mini-Me starts.
         </>
       }
       checked={developer}
@@ -141,14 +145,19 @@ function Collaboration() {
   return (
     <figure className="flex flex-col items-center gap-4 py-8">
       <div className="flex items-center gap-6">
-        <img src={cipLogo} alt="International Potato Center (CIP) and CGIAR" className="h-10 w-auto" />
+        <img
+          src={cipLogo}
+          alt="International Potato Center (CIP) and CGIAR"
+          className="h-10 w-auto"
+        />
         <span aria-hidden className="text-heading text-muted-foreground">
           ×
         </span>
         <img src={ai2Logo} alt="Ai2" className="h-10 w-auto" />
       </div>
       <figcaption className="text-meta text-muted-foreground">
-        A collaboration between the International Potato Center (CIP) and The Allen Institute for Artificial Intelligence (Ai2).
+        A collaboration between the International Potato Center (CIP) and The Allen Institute for
+        Artificial Intelligence (Ai2).
       </figcaption>
     </figure>
   );
@@ -156,10 +165,7 @@ function Collaboration() {
 
 function AboutRow({ onOpenWhatsNew }: { onOpenWhatsNew: () => void }) {
   const { value: about } = useLoad(
-    () =>
-      Promise.all([getName(), getVersion()]).then(([name, version]) =>
-        appLabel(name, version),
-      ),
+    () => Promise.all([getName(), getVersion()]).then(([name, version]) => appLabel(name, version)),
     [],
   );
 

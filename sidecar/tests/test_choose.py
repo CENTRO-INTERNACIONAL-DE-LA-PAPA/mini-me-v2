@@ -18,4 +18,3 @@ def test_malformed_entries_are_left_out_with_their_reason():
 
     assert fit_plan(CleanPlan, {"actions": []}) == (CleanPlan(actions=[]), [])
     assert fit_plan(CleanPlan, None) == (None, [])
-

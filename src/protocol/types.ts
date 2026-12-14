@@ -519,9 +519,7 @@ export interface ProjectActivity {
 
 /** What arrives while Scribe drafts a document: some text, or the draft's end. */
 export type DraftEvent =
-  | { type: "delta"; text: string }
-  | { type: "done" }
-  | { type: "error"; error: ErrorInfo };
+  { type: "delta"; text: string } | { type: "done" } | { type: "error"; error: ErrorInfo };
 
 /** A reply whose Mini-Me run is in flight, in any Project. */
 export interface RunningReply {
@@ -541,12 +539,7 @@ export interface HomeSettings {
 }
 
 export type Trouble =
-  | "unconfigured"
-  | "insecure"
-  | "keychain"
-  | "offline"
-  | "unwritable"
-  | "unanswerable";
+  "unconfigured" | "insecure" | "keychain" | "offline" | "unwritable" | "unanswerable";
 
 export interface UsageSharing {
   share_usage_data: boolean;

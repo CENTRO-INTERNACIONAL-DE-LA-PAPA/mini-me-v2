@@ -58,9 +58,7 @@ def _argument(name: str, value: Any, schema: dict[str, Any]) -> Any:
     return value
 
 
-CELL = {
-    "anyOf": [{"type": "string"}, {"type": "number"}, {"type": "boolean"}, {"type": "null"}]
-}
+CELL = {"anyOf": [{"type": "string"}, {"type": "number"}, {"type": "boolean"}, {"type": "null"}]}
 
 MODEL_TOOLS: dict[str, ModelTool] = {
     tool.name: tool
@@ -223,7 +221,7 @@ MODEL_TOOLS: dict[str, ModelTool] = {
                 "reply as if the user had asked it. Use it only for work another Mini-Me does "
                 "clearly better than you, at most once, and call it before you write your "
                 "answer; say in your reply what you handed off. `mini_me` is a name from "
-                "\"Mini-Mes you can hand off to\". Keep `request` to one short sentence: the "
+                '"Mini-Mes you can hand off to". Keep `request` to one short sentence: the '
                 "other Mini-Me sees the Conversation. Give `file` as the ID of the "
                 "Conversation's file it needs, if any."
             ),

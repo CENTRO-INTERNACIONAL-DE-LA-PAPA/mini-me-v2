@@ -1,4 +1,10 @@
-import { Field, FieldContent, FieldDescription, FieldError, FieldLabel } from "@/components/ui/field";
+import {
+  Field,
+  FieldContent,
+  FieldDescription,
+  FieldError,
+  FieldLabel,
+} from "@/components/ui/field";
 import type { ReactNode } from "react";
 
 /** A control under its label, with an optional hint and error between them. */

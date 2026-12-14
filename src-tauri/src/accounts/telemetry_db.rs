@@ -53,7 +53,10 @@ pub fn forget(conn: &Connection, folder: &Path) -> AppResult<()> {
 
 pub fn remove(conn: &Connection, operations: &[Uuid]) -> AppResult<()> {
     for operation in operations {
-        conn.execute("DELETE FROM pending_deletes WHERE id = ?1", params![operation.to_string()])?;
+        conn.execute(
+            "DELETE FROM pending_deletes WHERE id = ?1",
+            params![operation.to_string()],
+        )?;
     }
     Ok(())
 }

@@ -11,4 +11,3 @@ def test_values_are_json_safe():
     assert data["columns"] == [{"name": "y", "type": "number"}, {"name": "d", "type": "date"}]
     assert data["rows"] == [[1.5, "2024-05-01"], [None, None]]
     assert "total_rows" not in data
-

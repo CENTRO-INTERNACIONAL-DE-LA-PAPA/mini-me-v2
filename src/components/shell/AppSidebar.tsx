@@ -86,7 +86,9 @@ export function AppSidebar({
   return (
     <Sidebar variant="floating" collapsible="icon">
       <SidebarHeader className="gap-5.5 px-3.5 pt-5 pb-0">
-        <div className={cn("flex items-center", collapsed ? "justify-center" : "justify-between px-2")}>
+        <div
+          className={cn("flex items-center", collapsed ? "justify-center" : "justify-between px-2")}
+        >
           {!collapsed && (
             <Hint label="Home">
               <button
@@ -133,11 +135,7 @@ export function AppSidebar({
         <SidebarGroup className="gap-1.5 py-0">
           {/* Collapsed, there is no wordmark and no switcher: the Home row leads Home. */}
           {!collapsed && (
-            <ProjectSwitcher
-              project={project}
-              projects={projects}
-              onOpen={onOpenProject}
-            />
+            <ProjectSwitcher project={project} projects={projects} onOpen={onOpenProject} />
           )}
           {project && (
             <SidebarMenu className="gap-0.5">
@@ -210,7 +208,9 @@ export function AppSidebar({
                           <SidebarMenuButton
                             isActive={active}
                             className={cn("pr-9", !active && ROW_HOVER)}
-                            onClick={() => onNavigate({ kind: "conversation", id: conversation.id })}
+                            onClick={() =>
+                              onNavigate({ kind: "conversation", id: conversation.id })
+                            }
                           >
                             <ConversationTitle
                               title={conversation.title}

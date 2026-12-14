@@ -284,7 +284,9 @@ async def _record_tool_logic(
     elif name == "read_component":
         kind = str(result.get("kind") or "component").replace("-", " ").replace("_", " ")
         author = await _component_author(ctx, str(args.get("component_id") or ""))
-        ctx.logic("action", f"Read {kind} component from {author}" if author else f"Read {kind} component")
+        ctx.logic(
+            "action", f"Read {kind} component from {author}" if author else f"Read {kind} component"
+        )
     elif name == "save_file":
         saved_name = str(result.get("name") or args.get("name") or "")
         if saved_name:

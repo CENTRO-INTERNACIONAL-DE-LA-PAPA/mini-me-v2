@@ -102,7 +102,6 @@ export const api = {
   /** The most recently active Conversations across all Projects, newest first. */
   listProjectActivity: () => invoke<ProjectActivity[]>("list_project_activity"),
 
-
   /** Opens the native file picker; resolves with the imported Assets and the taken names. */
   importAssets: (project_id: Uuid) => invoke<Imported>("import_assets", { project_id }),
   resolveImport: (project_id: Uuid, pending_id: Uuid, choice: TakenChoice) =>
@@ -140,7 +139,8 @@ export const api = {
   openAsset: (project_id: Uuid, asset_id: Uuid) =>
     invoke<void>("open_asset", { project_id, asset_id }),
   /** A page of CIP Dataverse's datasets matching `search`. */
-  dataverseSearch: (search: DataverseSearch) => invoke<DataversePage>("dataverse_search", { search }),
+  dataverseSearch: (search: DataverseSearch) =>
+    invoke<DataversePage>("dataverse_search", { search }),
   /** A dataset's files, with the Asset each already is in the Project. */
   dataverseFiles: (project_id: Uuid, dataset_id: string) =>
     invoke<DatasetFile[]>("dataverse_files", { project_id, dataset_id }),
@@ -324,7 +324,6 @@ export const api = {
     return invoke<void>("subscribe_ai2_status", { on_status });
   },
   ai2SignOut: () => invoke<void>("ai2_sign_out"),
-
 
   /** Calls `onStatus` with the current update status, then with every change. */
   subscribeUpdateStatus: (onStatus: (status: UpdateStatus) => void) => {

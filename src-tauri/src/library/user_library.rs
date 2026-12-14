@@ -75,7 +75,10 @@ impl LibraryStore {
     pub fn open(data_root: &Path) -> Self {
         let path = data_root.join(FILE_NAME);
         let state = load(&path);
-        Self { path, state: RwLock::new(state) }
+        Self {
+            path,
+            state: RwLock::new(state),
+        }
     }
 
     pub fn current(&self) -> Arc<Library> {
@@ -92,7 +95,11 @@ impl LibraryStore {
 
     /// Returns the Trait as saved.
     pub fn save_trait(&self, draft: TraitDraft) -> AppResult<TraitDef> {
-        let id = if draft.id.is_nil() { Uuid::now_v7() } else { draft.id };
+        let id = if draft.id.is_nil() {
+            Uuid::now_v7()
+        } else {
+            draft.id
+        };
         let saved = TraitDef {
             id,
             name: draft.name.trim().to_string(),
@@ -198,7 +205,9 @@ impl LibraryStore {
 
 fn refuse_built_in(library: &Library, id: Uuid) -> AppResult<()> {
     if library.is_built_in(id) {
-        return Err(AppError::invalid_input("Built-in definitions can only be duplicated"));
+        return Err(AppError::invalid_input(
+            "Built-in definitions can only be duplicated",
+        ));
     }
     Ok(())
 }
@@ -234,7 +243,12 @@ fn load(path: &Path) -> State {
             Err(e) => vec![e.to_string()],
         };
         if !problems.is_empty() {
-            skipped.push(Skipped { kind: EntryKind::Trait, name: name_of(&value), problems, raw: value });
+            skipped.push(Skipped {
+                kind: EntryKind::Trait,
+                name: name_of(&value),
+                problems,
+                raw: value,
+            });
         }
     }
     for value in raw.mini_mes {
@@ -250,27 +264,48 @@ fn load(path: &Path) -> State {
             Err(e) => vec![e.to_string()],
         };
         if !problems.is_empty() {
-            skipped.push(Skipped { kind: EntryKind::MiniMe, name: name_of(&value), problems, raw: value });
+            skipped.push(Skipped {
+                kind: EntryKind::MiniMe,
+                name: name_of(&value),
+                problems,
+                raw: value,
+            });
         }
     }
-    State { library: Arc::new(library), skipped, unreadable: None }
+    State {
+        library: Arc::new(library),
+        skipped,
+        unreadable: None,
+    }
 }
 
 fn name_of(value: &Value) -> Option<String> {
-    value.get("name").and_then(Value::as_str).map(str::to_string)
+    value
+        .get("name")
+        .and_then(Value::as_str)
+        .map(str::to_string)
 }
 
 /// Writes the user-made entries, then the skipped ones unchanged, through a temporary file so
 /// a failed write leaves the previous file whole.
 fn write(path: &Path, library: &Library, skipped: &[Skipped]) -> AppResult<()> {
-    let raw_of = |kind| skipped.iter().filter(move |s| s.kind == kind).map(|s| s.raw.clone());
+    let raw_of = |kind| {
+        skipped
+            .iter()
+            .filter(move |s| s.kind == kind)
+            .map(|s| s.raw.clone())
+    };
     let mut traits = Vec::new();
     for t in library.traits.iter().filter(|t| !library.is_built_in(t.id)) {
         traits.push(serde_json::to_value(t)?);
     }
     traits.extend(raw_of(EntryKind::Trait));
     let mut mini_mes = Vec::new();
-    for m in library.mini_mes.iter().filter(|m| !library.is_built_in(m.id)) {
+    for m in library
+        .mini_mes
+        .iter()
+        .filter(|m| !library.is_built_in(m.id))
+    {
         mini_mes.push(serde_json::to_value(m)?);
     }
     mini_mes.extend(raw_of(EntryKind::MiniMe));
@@ -320,11 +355,7 @@ mod tests {
 
     fn names(library: &Library) -> Vec<String> {
         let on: HashSet<String> = FEATURES.iter().map(|f| f.id.to_string()).collect();
-        library
-            .summaries(&on)
-            .into_iter()
-            .map(|m| m.name)
-            .collect()
+        library.summaries(&on).into_iter().map(|m| m.name).collect()
     }
 
     #[test]
@@ -362,8 +393,11 @@ mod tests {
         std::fs::write(dir.path().join(FILE_NAME), file.to_string()).unwrap();
 
         let store = LibraryStore::open(dir.path());
-        let skipped: Vec<_> =
-            store.skipped().into_iter().map(|s| (s.kind, s.name.unwrap())).collect();
+        let skipped: Vec<_> = store
+            .skipped()
+            .into_iter()
+            .map(|s| (s.kind, s.name.unwrap()))
+            .collect();
         assert_eq!(
             skipped,
             [
@@ -374,7 +408,10 @@ mod tests {
             ]
         );
         assert!(store.skipped()[0].problems[0].contains("has no instructions"));
-        assert_eq!(names(&store.current()).len(), Library::builtin().mini_mes.len());
+        assert_eq!(
+            names(&store.current()).len(),
+            Library::builtin().mini_mes.len()
+        );
 
         store.save_trait(draft("Translate")).unwrap();
         let written: Value =
@@ -390,10 +427,16 @@ mod tests {
         std::fs::write(dir.path().join(FILE_NAME), "{ not json").unwrap();
         let store = LibraryStore::open(dir.path());
         assert!(store.unreadable().is_some());
-        assert_eq!(names(&store.current()).len(), Library::builtin().mini_mes.len());
+        assert_eq!(
+            names(&store.current()).len(),
+            Library::builtin().mini_mes.len()
+        );
         let error = store.save_trait(draft("Translate")).unwrap_err();
         assert_eq!(error.code, "storage");
-        assert_eq!(std::fs::read_to_string(dir.path().join(FILE_NAME)).unwrap(), "{ not json");
+        assert_eq!(
+            std::fs::read_to_string(dir.path().join(FILE_NAME)).unwrap(),
+            "{ not json"
+        );
     }
 
     #[test]
