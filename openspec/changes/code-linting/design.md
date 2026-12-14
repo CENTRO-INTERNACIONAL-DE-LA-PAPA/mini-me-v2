@@ -132,9 +132,7 @@ Clippy would still need the Windows runner.
 ### Order of the fixes
 
 1. Tools and config, with nothing fixed; `npm run lint` reports every violation.
-2. One commit made only by `npm run format`, listed in `.git-blame-ignore-revs` by a second
-   commit (its hash is known only afterwards). GitHub's blame view reads that file; locally,
-   `git config blame.ignoreRevsFile .git-blame-ignore-revs` does the same.
+2. One commit made only by `npm run format`, so later pull requests hold only real changes.
 3. Automatic fixes (`ruff check --fix`, `eslint --fix`, `cargo clippy --fix`), reviewed as one
    commit per tool.
 4. Manual fixes, one task per language and rule group, so each fits one review.

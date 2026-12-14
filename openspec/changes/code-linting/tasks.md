@@ -11,7 +11,6 @@
 ## 2. Formatting
 
 - [x] 2.1 Run `npm run format` and commit only its result. Verify that `npm run lint` reports no formatting violation, that `git diff --stat` touches only checked files, and that `cargo test`, `npm test` and `uv run pytest` pass.
-- [x] 2.2 Add `.git-blame-ignore-revs` with the formatting commit's hash. Verify with `git blame --ignore-revs-file .git-blame-ignore-revs` on a reformatted file, which shows the earlier authors.
 
 ## 3. Automatic fixes
 
@@ -43,7 +42,7 @@
 ## 8. CI and docs
 
 - [ ] 8.1 Add the checks to the `frontend`, `sidecar` and `rust` jobs in `.github/workflows/ci.yml` (design "CI: steps in the existing jobs"). Verify on the pull request that the three jobs run them and pass.
-- [ ] 8.2 Add a "Checks" section to `docs/development.md` (what runs, `npm run lint` and `npm run format`, silencing one line with its reason, the blame setting, upgrading the pinned Rust), mention the checks next to the tests in "Tests", and point `CLAUDE.md`'s "Code conventions" to it. Verify that each documented command runs as written.
+- [x] 8.2 Add a "Checks" section to `docs/development.md` (what runs, `npm run lint` and `npm run format`, silencing one line with its reason, upgrading the pinned Rust), mention the checks next to the tests in "Tests", and point `CLAUDE.md`'s "Code conventions" to it. Verify that each documented command runs as written.
 
 ## Workflow follow-up
 

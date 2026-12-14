@@ -29,7 +29,7 @@ files that are not formatted. Formatting is not enforced either, so style change
 - **CI enforces them** on every pull request into `dev` or `main`, so a pull request with a
   violation cannot merge. No pre-commit hooks.
 - **Everything the tools flag is fixed in this change**, with no allowlist: one formatting-only
-  commit that `git blame` skips, the automatic fixes, then the manual fixes.
+  commit, the automatic fixes, then the manual fixes.
 - **Docs**: `docs/development.md` explains the checks; `CLAUDE.md` points to them.
 
 ## Capabilities
@@ -64,7 +64,7 @@ files that are not formatted. Formatting is not enforced either, so style change
 - **New config files**: `src-tauri/rust-toolchain.toml`, `src-tauri/clippy.toml`, `[lints]` in
   `src-tauri/Cargo.toml`, `[tool.ruff]` in `sidecar/pyproject.toml` with
   `src-tauri/runner/ruff.toml`, `eslint.config.js`, `.prettierrc.json`, `.prettierignore`,
-  `knip.json`, `.jscpd.json`, `.git-blame-ignore-revs`, and the conventions
+  `knip.json`, `.jscpd.json`, and the conventions
   script in `scripts/`.
 - **CI**: `.github/workflows/ci.yml` gains the lint and format checks. `build.yml` and
   `canary.yml` build with the pinned Rust version.
