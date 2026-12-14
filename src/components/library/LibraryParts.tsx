@@ -6,7 +6,7 @@ import { BackLink, HeaderActions } from "../shell/Sheet";
 import { Card } from "@/components/ui/card";
 import { cn } from "@/lib/utils";
 import { ArrowRightIcon, ChevronRightIcon } from "lucide-react";
-import { createElement, useEffect, useState, type ReactNode } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import type { MiniMe } from "../../protocol/types";
 import { count } from "../../lib/format";
 import { traitIcon } from "../../lib/traitIcons";
@@ -101,10 +101,8 @@ export function List({ children }: { children: ReactNode }) {
 
 /** A Trait's mark, the same icon its Trait Steps show. */
 export function TraitIcon({ icon }: { icon: string | null }) {
-  return createElement(traitIcon(icon), {
-    "aria-hidden": true,
-    className: "size-4.5 shrink-0 text-ink-2",
-  });
+  const Icon = traitIcon(icon);
+  return <Icon aria-hidden className="size-4.5 shrink-0 text-ink-2" />;
 }
 
 /** One Mini-Me or Trait in a list, opening its editor. */

@@ -113,40 +113,6 @@ pub struct AppState {
     pending_imports: Mutex<HashMap<Uuid, PendingImport>>,
 }
 
-struct AppPaths {
-    config_dir: PathBuf,
-    documents: PathBuf,
-    log_dir: PathBuf,
-    home: PathBuf,
-    launch: Launch,
-    runner: PathBuf,
-}
-
-impl AppPaths {
-    fn resolve(app: &AppHandle) -> AppResult<Self> {
-        let path = app.path();
-        let storage = |e: tauri::Error| AppError::storage(e.to_string());
-        let (launch, runner) = if cfg!(debug_assertions) {
-            let source = Path::new(env!("CARGO_MANIFEST_DIR"));
-            (Launch::dev(), source.join("runner").join("run_code.py"))
-        } else {
-            let resources = path.resource_dir().map_err(storage)?;
-            (
-                Launch::release(&resources),
-                resources.join("runner").join("run_code.py"),
-            )
-        };
-        Ok(Self {
-            config_dir: path.app_config_dir().map_err(storage)?,
-            documents: path.document_dir().map_err(storage)?,
-            log_dir: path.app_log_dir().map_err(storage)?,
-            home: path.home_dir().map_err(storage)?,
-            launch,
-            runner,
-        })
-    }
-}
-
 struct PendingImport {
     project_id: Uuid,
     incoming: Incoming,
@@ -157,14 +123,37 @@ impl AppState {
         // Separates Mini-Me from Mini-Me Canary: settings, logs, Projects folder and keychain.
         let identifier = app.config().identifier.clone();
         secrets::use_keychain_service(&identifier);
-        let AppPaths {
-            config_dir,
-            documents,
-            log_dir,
-            home,
-            launch,
-            runner,
-        } = AppPaths::resolve(app)?;
+        let path = app.path();
+        let config_dir = path
+            .app_config_dir()
+            .map_err(|e| AppError::storage(e.to_string()))?;
+        let documents = path
+            .document_dir()
+            .map_err(|e| AppError::storage(e.to_string()))?;
+        let log_dir = path
+            .app_log_dir()
+            .map_err(|e| AppError::storage(e.to_string()))?;
+        let launch = if cfg!(debug_assertions) {
+            Launch::dev()
+        } else {
+            let resources = path
+                .resource_dir()
+                .map_err(|e| AppError::storage(e.to_string()))?;
+            Launch::release(&resources)
+        };
+        let home = path
+            .home_dir()
+            .map_err(|e| AppError::storage(e.to_string()))?;
+        let runner = if cfg!(debug_assertions) {
+            Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("runner")
+                .join("run_code.py")
+        } else {
+            let resources = path
+                .resource_dir()
+                .map_err(|e| AppError::storage(e.to_string()))?;
+            resources.join("runner").join("run_code.py")
+        };
         let log = Arc::new(SidecarLog::new(&log_dir));
         let data_root =
             projects::ensure_data_root(&documents, projects::data_folder_name(&identifier))?;
@@ -174,7 +163,12 @@ impl AppState {
         let app_version = app.package_info().version.to_string();
         log.line(&format!("start: Mini-Me {app_version}"));
         let settings = Settings::load_or_create(&config_dir, &app_version)?;
-        let quarto = Self::look_up_quarto(&settings);
+        let quarto = Arc::new(quarto::Known::new(settings.quarto_path.clone()));
+        // Looked up now, in the background, so a document does not wait for it.
+        let warm = Arc::clone(&quarto);
+        std::thread::spawn(move || {
+            warm.status();
+        });
         let is_canary = projects::is_canary(&identifier);
         let gate = Arc::clone(&quarto);
         let (hand_offs, handed_off) = mpsc::channel();
@@ -234,16 +228,6 @@ impl AppState {
             dropped: Mutex::new(Vec::new()),
             pending_imports: Mutex::new(HashMap::new()),
         })
-    }
-
-    /// Looked up now, in the background, so a document does not wait for it.
-    fn look_up_quarto(settings: &Settings) -> Arc<quarto::Known> {
-        let quarto = Arc::new(quarto::Known::new(settings.quarto_path.clone()));
-        let warm = Arc::clone(&quarto);
-        std::thread::spawn(move || {
-            warm.status();
-        });
-        quarto
     }
 
     /// Returns how long the service asked to be left alone for.

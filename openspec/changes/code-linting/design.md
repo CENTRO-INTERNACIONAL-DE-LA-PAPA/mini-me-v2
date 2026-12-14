@@ -49,9 +49,8 @@ and Linux with no system-level prerequisites.
 
 ### Where each rule is configured
 
-- **Rust**: `src-tauri/Cargo.toml` `[lints.clippy]` turns on `too_many_lines` (pedantic) and
-  `cognitive_complexity` (nursery) on top of the default groups; `src-tauri/clippy.toml` sets
-  their limits to 80 and 15. Warnings become errors only on the command line
+- **Rust**: Clippy's default groups, with `large_enum_variant` allowed in `src-tauri/Cargo.toml`
+  `[lints.clippy]`. Warnings become errors only on the command line
   (`-D warnings`), so a local `cargo build` still runs while code is half-written.
 - **Rust version**: `src-tauri/rust-toolchain.toml` pins Rust 1.97.0 with the
   `clippy` and `rustfmt` components. rustup finds it from `src-tauri/`, where every cargo command runs (the scripts, CI and `tauri build`), so `ci.yml`, `build.yml` and
@@ -59,14 +58,13 @@ and Linux with no system-level prerequisites.
   one-line change in its own pull request, which also fixes whatever new warnings it brings.
 - **Python**: `[tool.ruff]` in `sidecar/pyproject.toml`. Ruff takes the config nearest each file,
   so `src-tauri/runner/ruff.toml` only extends it, for `run_code.py`. It keeps Ruff's default rules and
-  adds `I` (import order), `C901` (complexity, max 15),
-  `PLR0915` (statements, max 50) and `PT` (pytest style). Line length 100. Imports inside
+  adds `I` (import order), `C901` (complexity, max 15) and `PT` (pytest style). Line length 100. Imports inside
   functions are checked by the conventions script instead of Ruff's `PLC0415`, which would also
   demand a `noqa` marker on each allowed one; `BLE001`, `SIM905` and `S102` are off (see "Rules turned off"). Ruff itself is in the sidecar's `dev`
   dependency group, so `uv.lock` pins it.
 - **UI**: `eslint.config.js` uses `recommendedTypeChecked` (the promise rules need types),
   `react-hooks` recommended, `import-x/first`, `vitest/no-disabled-tests`,
-  `max-lines-per-function` (80, blank lines and comments skipped) and `complexity` (15).
+  and `complexity` (15).
   `src/components/ui/` is in ESLint's and knip's ignores. Node scripts get the same rules
   without type information.
 - **Prettier**: `.prettierrc.json` with `printWidth: 100` and `prettier-plugin-tailwindcss`;
@@ -94,6 +92,19 @@ Measured while fixing, each against the sidecar's own code:
   handler returns, and wrapping each async handler in `void` handles a rejection no better.
 - `react-hooks/set-state-in-effect`: a hint about extra renders, not a bug; the effects it flags
   load and reset each screen's data and work as written.
+- `react-hooks/static-components`: it cannot tell a component looked up from a fixed table (the
+  Trait icons, the interactive renderers) from one made during render, and `createElement`, the
+  only way past it, reads worse than JSX.
+- `@typescript-eslint/require-await`: an `async` arrow that only calls a function is how a
+  callback is written to fit a prop that expects a promise.
+- Clippy `large_enum_variant`: boxing a variant only to shrink the enum adds a `Box` the reader
+  must follow, for no measurable gain.
+- Function length limits (Clippy `too_many_lines`, Ruff `PLR0915`, ESLint
+  `max-lines-per-function`): a long function that reads in order is easier to follow than one
+  split to meet a number; `CLAUDE.md`'s rule to split a function into named steps is judged in
+  review.
+- Clippy `cognitive_complexity`: Clippy keeps it in its unreliable "nursery" group, and in Rust it
+  flagged only tests, where each `assert!` counts.
 
 ### One command, split by language
 

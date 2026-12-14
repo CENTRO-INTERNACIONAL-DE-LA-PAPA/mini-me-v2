@@ -538,8 +538,7 @@ export interface HomeSettings {
   show_mini_mes: boolean;
 }
 
-type Trouble =
-  "unconfigured" | "insecure" | "keychain" | "offline" | "unwritable" | "unanswerable";
+type Trouble = "unconfigured" | "insecure" | "keychain" | "offline" | "unwritable" | "unanswerable";
 
 export interface UsageSharing {
   share_usage_data: boolean;

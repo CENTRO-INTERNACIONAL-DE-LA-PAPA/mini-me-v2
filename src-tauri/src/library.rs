@@ -546,14 +546,14 @@ mod tests {
     const SCOUT: &str = "5f0c8a2e-6d1b-4b7e-9a43-2c8e1f0d7a06";
     const WONDER: &str = "5f0c8a2e-6d1b-4b7e-9a43-2c8e1f0d7a09";
 
+    fn reports(problems: &[String], text: &str) -> bool {
+        problems.iter().any(|problem| problem.contains(text))
+    }
+
     fn with_workflow(workflow: serde_json::Value) -> Library {
         let mut library = Library::builtin();
         library.mini_mes[0].workflow = serde_json::from_value(workflow).unwrap();
         library
-    }
-
-    fn reports(problems: &[String], text: &str) -> bool {
-        problems.iter().any(|problem| problem.contains(text))
     }
 
     #[test]
@@ -595,10 +595,7 @@ mod tests {
             &unanswerable.problems(),
             "only for a written answer"
         ));
-    }
 
-    #[test]
-    fn broken_library_entries_are_reported() {
         let mut library = Library::builtin();
         library.traits[1].id = library.traits[0].id;
         library.traits[0].name = "summarize".into();

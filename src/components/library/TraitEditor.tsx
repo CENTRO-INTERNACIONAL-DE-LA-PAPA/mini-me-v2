@@ -1,4 +1,3 @@
-import { createElement } from "react";
 import { cn } from "@/lib/utils";
 import { LabelledField } from "../shell/LabelledField";
 import { ConfirmButton } from "../shell/Confirm";
@@ -83,6 +82,7 @@ export function TraitEditor({
   const readOnly = builtIn || !!library.unreadable;
   const users = (saved?.used_by ?? []).map((m) => library.mini_mes.find((x) => x.id === m));
   const update = (change: Partial<TraitDraft>) => setDraft({ ...draft, ...change });
+  const HeaderIcon = traitIcon(draft.icon);
 
   const actions = builtIn ? (
     promptBased && (
@@ -111,7 +111,7 @@ export function TraitEditor({
         title={draft.name || "New Trait"}
         icon={
           readOnly ? (
-            createElement(traitIcon(draft.icon), { className: "size-6" })
+            <HeaderIcon className="size-6" />
           ) : (
             <TraitIconPicker icon={draft.icon} onPick={(icon) => update({ icon })} />
           )

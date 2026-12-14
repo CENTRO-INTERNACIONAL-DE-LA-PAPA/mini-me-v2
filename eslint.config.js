@@ -24,7 +24,6 @@ export default defineConfig(
     rules: {
       "import-x/first": "error",
       "vitest/no-disabled-tests": "error",
-      "max-lines-per-function": ["error", { max: 80, skipBlankLines: true, skipComments: true }],
       complexity: ["error", 15],
     },
   },
@@ -47,6 +46,8 @@ export default defineConfig(
     rules: {
       ...reactHooks.configs.recommended.rules,
       "react-hooks/set-state-in-effect": "off",
+      "react-hooks/static-components": "off",
+      "@typescript-eslint/require-await": "off",
       "@typescript-eslint/no-unused-vars": ["error", { ignoreRestSiblings: true }],
       "@typescript-eslint/no-misused-promises": [
         "error",

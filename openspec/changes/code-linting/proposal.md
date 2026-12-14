@@ -13,7 +13,7 @@ files that are not formatted. Formatting is not enforced either, so style change
 
 - **Linters and formatters for the three codebases**, configured in the repository so every
   contributor and their editor gets the same results:
-  - Rust core: Clippy (its default rules, plus a limit on function length and complexity) and
+  - Rust core: Clippy (its default rules) and
     `rustfmt`, with the Rust version pinned in `src-tauri/rust-toolchain.toml`.
   - Python sidecar and `src-tauri/runner/run_code.py`: Ruff for linting and formatting.
   - UI and `scripts/`: ESLint with typescript-eslint and the React-hooks, import and Vitest
@@ -21,9 +21,8 @@ files that are not formatted. Formatting is not enforced either, so style change
     dependencies.
   - All three: jscpd for blocks written twice, and a small script for the `CLAUDE.md` rules no
     tool covers (divider comments, the `·` separator, skipped or ignored tests).
-- **Limits taken from `CLAUDE.md`**: a function has at most 80 lines (in Python, where the linter
-  cannot count lines, at most 50 statements) and a complexity of at most 15; imports go at the top
-  of the file unless an inline import states its reason.
+- **Limits taken from `CLAUDE.md`**: a Python or TypeScript function has a complexity of at most
+  15; imports go at the top of the file unless an inline import states its reason.
 - **The shadcn components in `src/components/ui/`** are formatted like all other code but not
   linted, as #294 leaves them out of the cleanup.
 - **One way to run them**: `npm run lint` checks everything and `npm run format` formats

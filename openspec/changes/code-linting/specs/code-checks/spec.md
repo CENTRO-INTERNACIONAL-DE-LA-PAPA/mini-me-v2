@@ -63,18 +63,17 @@ check fails.
 - **WHEN** a pull request into `dev` passes every check and every test
 - **THEN** its CI run succeeds
 
-### Requirement: Function size
-The checks SHALL fail on a function longer than 80 lines, not counting blank lines and comments,
-or with a complexity above 15. In Python, where lines are not counted, they SHALL fail on a
-function with more than 50 statements.
-
-#### Scenario: Long function
-- **WHEN** a TypeScript function has 81 lines of code
-- **THEN** the checks fail and name the function
+### Requirement: Function complexity
+The checks SHALL fail on a Python or TypeScript function with a complexity above 15. They SHALL
+NOT limit a function's length.
 
 #### Scenario: Complex function
-- **WHEN** a Rust function has a cognitive complexity of 16
+- **WHEN** a TypeScript function has a complexity of 16
 - **THEN** the checks fail and name the function
+
+#### Scenario: Long but simple function
+- **WHEN** a React component is 150 lines long with a complexity of 5
+- **THEN** the checks pass
 
 ### Requirement: Imports at the top
 The checks SHALL fail on an import placed after other code or inside a function, unless a

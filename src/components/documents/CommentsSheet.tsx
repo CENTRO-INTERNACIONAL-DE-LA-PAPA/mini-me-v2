@@ -254,7 +254,7 @@ function ThreadView({
               }
               remove={{
                 question: `Delete this thread and its ${count(thread.comments, "comment")}?`,
-                onDelete: () => Promise.resolve(onDelete()),
+                onDelete: async () => onDelete(),
               }}
             />
           </div>
