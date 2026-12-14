@@ -600,10 +600,11 @@ mod tests {
     use crate::accounts::settings::{Consent, Settings};
     use crate::accounts::telemetry_db;
     use crate::accounts::telemetry_sync::{Answer, SyncError};
-    use crate::conversations::usage::{Started, call_started};
-    use crate::conversations::{
-        SendMessageInput, complete_reply, create, delete, send_message, start_reply,
+    use crate::conversations::replies::{
+        SendMessageInput, complete_reply, send_message, start_reply,
     };
+    use crate::conversations::usage::{Started, call_started};
+    use crate::conversations::{create, delete};
     use crate::projects::store::Project;
     use crate::projects::test_support::temp_project_sharing;
     use crate::protocol::{Author, AuthorKind, new_id};

@@ -7,6 +7,8 @@ pub mod overview;
 pub mod paths;
 pub mod project_activity;
 pub mod store;
+#[cfg(test)]
+pub mod test_support;
 
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
@@ -200,39 +202,7 @@ pub fn open(
     let conn = db::open(&paths.database())?;
     let project = Project::new(summary.id, paths, conn, origin, consent);
     conversations::usage::recover_interrupted_calls(&project)?;
-    conversations::recover_interrupted(&project)?;
+    conversations::replies::recover_interrupted(&project)?;
     quarto::remove_stale_renders(&project);
     Ok(project)
-}
-
-#[cfg(test)]
-pub mod test_support {
-    use super::*;
-
-    pub fn origin() -> Origin {
-        Origin {
-            installation_id: new_id(),
-            user_id: new_id(),
-        }
-    }
-
-    /// The user, as the author of the files tests import.
-    pub fn user() -> crate::protocol::Author {
-        crate::protocol::Author {
-            kind: crate::protocol::AuthorKind::User,
-            id: "u".into(),
-        }
-    }
-
-    pub fn temp_project() -> (tempfile::TempDir, Project) {
-        temp_project_sharing(Arc::new(Mutex::new(Consent::default())))
-    }
-
-    pub fn temp_project_sharing(consent: Arc<Mutex<Consent>>) -> (tempfile::TempDir, Project) {
-        let dir = tempfile::tempdir().unwrap();
-        let root = ensure_data_root(dir.path(), DATA_FOLDER_NAME).unwrap();
-        let summary = create(&root, "Test Project").unwrap();
-        let project = open(&summary, origin(), consent).unwrap();
-        (dir, project)
-    }
 }

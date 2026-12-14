@@ -4,8 +4,8 @@ use rusqlite::{Connection, params};
 use uuid::Uuid;
 
 use crate::accounts::settings::Consent;
-use crate::conversations::INTERRUPTED;
 use crate::conversations::outbox::{self, Entity};
+use crate::conversations::replies::INTERRUPTED;
 use crate::error::AppResult;
 use crate::projects::store::{Project, parse_id};
 use crate::protocol::now_ms;
@@ -149,7 +149,7 @@ fn cancel_running_calls(conn: &Connection, message_id: Uuid) -> AppResult<()> {
     Ok(())
 }
 
-/// Runs before `conversations::recover_interrupted`, and must never refuse a row.
+/// Runs before `conversations::replies::recover_interrupted`, and must never refuse a row.
 pub fn recover_interrupted_calls(project: &Project) -> AppResult<()> {
     project.lock().conn.execute(
         "UPDATE model_calls SET status = 'failed', error_code = ?1, \
@@ -237,8 +237,9 @@ fn reply_span(conn: &Connection, conversation_id: &str, message_id: &str) -> App
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::conversations::{
-        SendMessageInput, append_delta, cancel_reply, complete_reply, create, fail_reply,
+    use crate::conversations::create;
+    use crate::conversations::replies::{
+        SendMessageInput, append_delta, cancel_reply, complete_reply, fail_reply,
         recover_interrupted, send_message, start_reply,
     };
     use crate::projects::store::Project;

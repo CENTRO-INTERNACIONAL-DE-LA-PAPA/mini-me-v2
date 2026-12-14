@@ -9,7 +9,8 @@ use uuid::Uuid;
 use crate::accounts::dataverse::{self, Dataset, DataverseFile, Search, SearchPage};
 use crate::documents::comments;
 use crate::error::{AppError, AppResult};
-use crate::projects::assets::{self, Added, AssetOrigin, Incoming, TakenChoice};
+use crate::projects::assets::import::{Added, Incoming, TakenChoice};
+use crate::projects::assets::{self, AssetOrigin};
 use crate::protocol::{AssetRef, new_id};
 use crate::sync::locked;
 
@@ -68,7 +69,7 @@ pub async fn dataverse_files(
 ) -> AppResult<Vec<DatasetFile>> {
     let project = state.project(project_id)?;
     let files = dataverse::files(&dataset_id)?;
-    let mut in_project = assets::dataverse_files(&project.lock())?;
+    let mut in_project = assets::import::dataverse_files(&project.lock())?;
     Ok(files
         .into_iter()
         .map(|file| DatasetFile {
@@ -118,7 +119,9 @@ pub async fn dataverse_download(
         // Downloaded outside the Project first, so a failed download leaves nothing in it.
         let temporary = std::env::temp_dir().join(format!("mini-me-dataverse-{}", new_id()));
         let added = match dataverse::download(file.id, &temporary) {
-            Ok(()) => assets::import_downloaded(&project, temporary, &file.name, &user, origin),
+            Ok(()) => {
+                assets::import::import_downloaded(&project, temporary, &file.name, &user, origin)
+            }
             Err(error) => {
                 let _ = std::fs::remove_file(&temporary);
                 Err(error)
@@ -158,7 +161,7 @@ pub async fn import_assets(
         let path = file
             .into_path()
             .map_err(|e| AppError::invalid_input(e.to_string()))?;
-        added.push(assets::import(&project, &path, &state.user())?);
+        added.push(assets::import::import(&project, &path, &state.user())?);
     }
     Ok(state.sort_added(project_id, added))
 }
@@ -186,7 +189,7 @@ pub async fn resolve_import(
         .remove(&pending_id)
         .filter(|pending| pending.project_id == project_id)
         .ok_or_else(|| AppError::not_found("This file is no longer waiting to be added."))?;
-    assets::resolve_taken(&*state.project(project_id)?, pending.incoming, choice)
+    assets::import::resolve_taken(&*state.project(project_id)?, pending.incoming, choice)
 }
 
 /// Raw body bytes; headers carry `project-id`, `media-type` and a percent-encoded `name`.
@@ -212,8 +215,8 @@ pub async fn import_pasted_image(
     let name = percent_encoding::percent_decode_str(header("name")).decode_utf8_lossy();
     let media_type = header("media-type");
     let project = state.project(project_id)?;
-    let name = assets::pasted_name(&name, media_type);
-    assets::import_bytes(&project, &name, media_type, bytes, &state.user())
+    let name = assets::names::pasted_name(&name, media_type);
+    assets::import::import_bytes(&project, &name, media_type, bytes, &state.user())
 }
 
 /// Only paths of the latest drop are accepted.
@@ -225,7 +228,7 @@ pub async fn import_dropped(
 ) -> AppResult<Imported> {
     let dropped = locked(&state.dropped).clone();
     state.start_import();
-    let added = assets::import_dropped(
+    let added = assets::import::import_dropped(
         &*state.project(project_id)?,
         &paths,
         &dropped,
@@ -258,8 +261,8 @@ pub async fn list_assets(
 pub async fn list_project_files(
     state: State<'_, AppState>,
     project_id: Uuid,
-) -> AppResult<Vec<assets::FileEntry>> {
-    assets::project_files(&*state.project(project_id)?)
+) -> AppResult<Vec<assets::files::FileEntry>> {
+    assets::files::project_files(&*state.project(project_id)?)
 }
 
 /// Keeps the extension.
@@ -356,8 +359,8 @@ pub async fn save_table_csv(
     csv: String,
 ) -> AppResult<AssetRef> {
     let project = state.project(project_id)?;
-    let name = assets::table_file_name(&title);
-    assets::import_bytes(&project, &name, "text/csv", csv.as_bytes(), &state.user())
+    let name = assets::names::table_file_name(&title);
+    assets::import::import_bytes(&project, &name, "text/csv", csv.as_bytes(), &state.user())
 }
 
 #[tauri::command(rename_all = "snake_case")]
@@ -368,8 +371,8 @@ pub async fn save_chart_svg(
     svg: String,
 ) -> AppResult<AssetRef> {
     let project = state.project(project_id)?;
-    let name = assets::chart_file_name(&title);
-    assets::import_bytes(
+    let name = assets::names::chart_file_name(&title);
+    assets::import::import_bytes(
         &project,
         &name,
         "image/svg+xml",

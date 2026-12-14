@@ -2,7 +2,7 @@ use tauri::State;
 use tauri::ipc::Channel;
 use uuid::Uuid;
 
-use crate::conversations::{self};
+use crate::conversations;
 use crate::error::{AppError, AppResult};
 use crate::projects::approvals::{self, PausedApproval};
 use crate::protocol::MessageStatus;
@@ -41,18 +41,19 @@ pub async fn answer_approval(
     project_id: Uuid,
     message_id: Uuid,
     component_id: Uuid,
-    answer: conversations::Answer,
+    answer: conversations::pauses::Answer,
 ) -> AppResult<()> {
     let project = state.project(project_id)?;
     // Checked first so the answer is not recorded when the run could not resume.
-    conversations::paused_run(&project, message_id, component_id)?;
+    conversations::pauses::paused_run(&project, message_id, component_id)?;
     if answer.resumes() && state.sidecar.status().state != SidecarState::Ready {
         return Err(AppError::new(
             "sidecar_unavailable",
             "Mini-Me cannot continue yet. Wait until it is ready, then approve again.",
         ));
     }
-    let answered = conversations::answer_approval(&project, message_id, component_id, &answer)?;
+    let answered =
+        conversations::pauses::answer_approval(&project, message_id, component_id, &answer)?;
     if answer.resumes() {
         let conversation_id = project
             .lock()

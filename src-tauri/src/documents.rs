@@ -29,7 +29,7 @@ pub fn is_document(name: &str) -> bool {
 }
 
 pub fn file_name(title: &str) -> String {
-    assets::generated_name(&format!("{title}{EXTENSION}"))
+    assets::names::generated_name(&format!("{title}{EXTENSION}"))
 }
 
 /// A YAML header with `title`, `author` when given, and the `references` file listing Mini-Me.
@@ -96,7 +96,7 @@ pub fn create(
 fn store(project: &Project, name: &str, bytes: &[u8], by: &Author) -> AppResult<AssetRef> {
     let media_type = if is_document(name) { MEDIA_TYPE } else { "" };
     match by.kind {
-        AuthorKind::User => assets::import_bytes(project, name, media_type, bytes, by),
+        AuthorKind::User => assets::import::import_bytes(project, name, media_type, bytes, by),
         _ => assets::write_generated(project, name, media_type, bytes, by, false),
     }
 }
@@ -110,7 +110,7 @@ pub fn keep_references(project: &Project, source: &str, user: &Author) -> AppRes
         .into_iter()
         .find(|a| a.name.to_lowercase() == wanted);
     let Some(asset) = present else {
-        assets::import_bytes(project, &name, "", mini_me_entry().as_bytes(), user)?;
+        assets::import::import_bytes(project, &name, "", mini_me_entry().as_bytes(), user)?;
         return Ok(());
     };
     let path = assets::file_path(project, asset.id)?;
@@ -141,7 +141,7 @@ fn bibliography_name(source: &str) -> Option<String> {
     let plain = !name.is_empty()
         && !value.starts_with('[')
         && !name.contains(['/', '\\'])
-        && assets::check_name(name).is_ok();
+        && assets::names::check_name(name).is_ok();
     plain.then(|| name.to_string())
 }
 
@@ -271,7 +271,7 @@ pub fn pdf_name(name: &str) -> String {
     } else {
         name
     };
-    assets::generated_name(&format!("{stem}.pdf"))
+    assets::names::generated_name(&format!("{stem}.pdf"))
 }
 
 /// Stores it as a generated Asset added by whoever added the document, else by `user`, replacing an
@@ -314,8 +314,14 @@ mod tests {
     #[test]
     fn only_documents_are_saved() {
         let (_dir, project) = temp_project();
-        let csv = assets::import_bytes(&project, "field-trial.csv", "text/csv", b"a,b\n", &user())
-            .unwrap();
+        let csv = assets::import::import_bytes(
+            &project,
+            "field-trial.csv",
+            "text/csv",
+            b"a,b\n",
+            &user(),
+        )
+        .unwrap();
         let error = save(&project, csv.id, "# Not a table", &Anchors::default()).unwrap_err();
         assert_eq!(error.code, "invalid_input");
         let path = assets::file_path(&project, csv.id).unwrap();

@@ -20,11 +20,11 @@
 
 ## 4. Core files
 
-- [ ] 4.1 Split `conversations.rs` into `conversations/replies.rs` and `conversations/pauses.rs`, and move adding components and logic to `conversations/components.rs`
-- [ ] 4.2 Split `projects/store.rs` into `store/reads.rs`, `store/projection.rs` and `store/debug_records.rs`
-- [ ] 4.3 Split `projects/assets.rs` into `assets/import.rs`, `assets/names.rs` and `assets/files.rs`
-- [ ] 4.4 Move `handle` from `sidecar/runs.rs` to `runs/frames.rs`
-- [ ] 4.5 Move the four `test_support` modules to their own `test_support.rs` files
+- [x] 4.1 Split `conversations.rs` into `conversations/replies.rs` and `conversations/pauses.rs`, and move adding components and logic to `conversations/components.rs`
+- [x] 4.2 Split `projects/store.rs` into `store/reads.rs`, `store/projection.rs` and `store/debug_records.rs`
+- [x] 4.3 Split `projects/assets.rs` into `assets/import.rs`, `assets/names.rs` and `assets/files.rs`
+- [x] 4.4 Move `handle` from `sidecar/runs.rs` to `runs/frames.rs`
+- [x] 4.5 Move the four `test_support` modules to their own `test_support.rs` files
 
 ## 5. UI
 

@@ -5,9 +5,9 @@ use tauri::State;
 use uuid::Uuid;
 
 use crate::accounts::telemetry_db;
+use crate::conversations;
 use crate::conversations::history::HISTORY_BUDGET_CHARS;
 use crate::conversations::outbox;
-use crate::conversations::{self};
 use crate::error::{AppError, AppResult};
 use crate::projects::overview;
 use crate::projects::project_activity::{self, ProjectActivity};

@@ -29,7 +29,7 @@ use crate::documents::quarto;
 use crate::error::{AppError, AppResult};
 use crate::library::user_library::LibraryStore;
 use crate::projects::ProjectSummary;
-use crate::projects::assets::Incoming;
+use crate::projects::assets::import::Incoming;
 use crate::projects::store::Project;
 use crate::protocol::{Author, AuthorKind};
 use crate::sidecar::link::CallModel;
@@ -260,7 +260,7 @@ impl AppState {
     }
 
     fn stop_replies(&self, project: &Project, conversation_id: Uuid) -> AppResult<()> {
-        for message_id in crate::conversations::stop_reply(project, conversation_id)? {
+        for message_id in crate::conversations::replies::stop_reply(project, conversation_id)? {
             self.runs.cancel_message(message_id);
         }
         Ok(())

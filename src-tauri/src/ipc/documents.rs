@@ -5,14 +5,14 @@ use tauri::State;
 use tauri::ipc::Channel;
 use uuid::Uuid;
 
+use crate::conversations;
 use crate::conversations::history::HISTORY_BUDGET_CHARS;
-use crate::conversations::{self};
 use crate::documents;
 use crate::documents::comments;
 use crate::documents::quarto;
 use crate::documents::suggestions;
 use crate::error::{AppError, AppResult};
-use crate::projects::assets::{self};
+use crate::projects::assets;
 use crate::projects::overview;
 use crate::protocol::AssetRef;
 use crate::sidecar::runs::asks::DraftEvent;

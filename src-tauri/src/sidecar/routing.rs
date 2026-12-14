@@ -9,14 +9,16 @@ use std::time::Duration;
 use serde_json::{Value, json};
 use uuid::Uuid;
 
+use crate::conversations;
 use crate::conversations::history::{author_name, results};
-use crate::conversations::{self, SendMessageInput};
+use crate::conversations::replies::SendMessageInput;
 use crate::documents::comments;
 use crate::error::{AppError, AppResult};
 use crate::library::user_library::LibraryStore;
 use crate::library::{FALLBACK_MINI_ME, Library};
 use crate::projects::assets;
-use crate::projects::store::{Project, ShownComponent};
+use crate::projects::store::Project;
+use crate::projects::store::reads::ShownComponent;
 use crate::protocol::{Author, AuthorKind, ErrorInfo, Message, TextComponentKind};
 use crate::sidecar::link::{
     CallModel, ChoiceAnswer, RouteComponent, RouteComponentOption, RouteFile, RouteMiniMe,
@@ -58,7 +60,7 @@ impl<'a> Request<'a> {
             conversation_id,
             message,
             text: input_text(message),
-            files: conversations::file_names(message),
+            files: conversations::replies::file_names(message),
             answerer: first_mention(message),
             handed_off: false,
         }
@@ -164,7 +166,8 @@ impl Routing {
                     "Wait until Mini-Me has chosen who answers your last message.",
                 ));
             }
-            let message = conversations::send_message(&project, conversation_id, input, user_id)?;
+            let message =
+                conversations::replies::send_message(&project, conversation_id, input, user_id)?;
             pending.insert(conversation_id);
             message
         };
@@ -389,7 +392,7 @@ fn questions(asks: Asks) -> Vec<String> {
 
 fn react(project: &Project, message_id: Uuid, reaction: Option<String>, author: Author) {
     if let Some(emoji) = reaction
-        && let Err(err) = conversations::add_reaction(project, message_id, &emoji, author)
+        && let Err(err) = conversations::replies::add_reaction(project, message_id, &emoji, author)
     {
         eprintln!("could not add the reaction: {err}");
     }
@@ -399,7 +402,7 @@ fn react(project: &Project, message_id: Uuid, reaction: Option<String>, author: 
 pub fn explain(project: &Project, conversation_id: Uuid, message_id: Uuid, err: &AppError) {
     eprintln!("could not start a reply: {err}");
     let content = format!("Couldn't start a reply: {}", err.message);
-    let noted = conversations::system_reply(
+    let noted = conversations::replies::system_reply(
         project,
         conversation_id,
         message_id,
@@ -472,7 +475,7 @@ fn recent(earlier: &[Message], library: &Library) -> Value {
             json!({
                 "name": name,
                 "content": m.content.chars().take(RECENT_CHARS).collect::<String>(),
-                "files": conversations::file_names(m),
+                "files": conversations::replies::file_names(m),
             })
         })
         .collect();

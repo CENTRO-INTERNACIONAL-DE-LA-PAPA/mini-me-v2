@@ -167,7 +167,7 @@ fn prepare_folder(project: &ProjectPaths, job: &Job) -> AppResult<PathBuf> {
     std::fs::create_dir_all(folder.join("output"))?;
     std::fs::write(folder.join("run.py"), &job.code)?;
     for input in &job.inputs {
-        assets::check_name(&input.name)?;
+        assets::names::check_name(&input.name)?;
         std::fs::write(folder.join("input").join(&input.name), &input.bytes)?;
     }
     Ok(folder)

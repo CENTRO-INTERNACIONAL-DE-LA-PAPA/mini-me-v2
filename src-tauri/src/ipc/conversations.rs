@@ -4,7 +4,9 @@ use tauri::State;
 use tauri::ipc::Channel;
 use uuid::Uuid;
 
-use crate::conversations::{self, ConversationSummary, SendMessageInput};
+use crate::conversations::{self, ConversationSummary};
+
+use crate::conversations::replies::SendMessageInput;
 use crate::error::{AppError, AppResult};
 use crate::projects::store::EventSink;
 use crate::protocol::{Event, Message, OpenedConversation};
