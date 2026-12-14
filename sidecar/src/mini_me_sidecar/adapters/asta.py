@@ -6,7 +6,8 @@ import json
 import re
 import sys
 from collections.abc import Awaitable, Callable
-from typing import Any, TypeVar
+from functools import partial
+from typing import Any
 
 from mini_me_sidecar.adapters.base import Adapter, AdapterInfo, component_or_text
 from mini_me_sidecar.context import CallContext, CoreRequestError, TraitError
@@ -29,7 +30,6 @@ THEORIZER_LIMIT_S = 60 * 60
 # Retry delays for a failure that may pass: a dropped connection, a 5xx or a 429.
 RETRY_DELAYS_S = (2.0, 5.0)
 
-T = TypeVar("T")
 
 # What the progress line says for a Theorizer task state that comes without status text.
 STATE_LABELS = {"submitted": "Queued at Ai2", "working": "Working"}
@@ -140,7 +140,7 @@ async def _poll_theorizer(
             pass
         previous = task
         task_id = task.get("id") or ""
-        polled = await _until_cancelled(ctx, lambda: _call(ctx, client.get_task, task_id))
+        polled = await _until_cancelled(ctx, partial(_call, ctx, client.get_task, task_id))
         if polled is None:
             return None
         task = polled
@@ -208,7 +208,7 @@ async def _token(ctx: CallContext) -> str:
         raise
 
 
-async def _call(
+async def _call[T](
     ctx: CallContext, function: Callable[..., T], *args: Any, retry: bool = True, **kwargs: Any
 ) -> T:
     """Runs a blocking Asta call in a thread, failing with an error the user can act on. With
@@ -262,7 +262,7 @@ def _timed_out(error: BaseException) -> bool:
     return any(isinstance(cause, TimeoutError) for cause in causes)
 
 
-async def _until_cancelled(ctx: CallContext, work: Callable[[], Awaitable[T]]) -> T | None:
+async def _until_cancelled[T](ctx: CallContext, work: Callable[[], Awaitable[T]]) -> T | None:
     """`work`'s result, or None as soon as the call is cancelled. A blocking request already
     sent finishes in its thread and its result is dropped."""
     job = asyncio.ensure_future(work())

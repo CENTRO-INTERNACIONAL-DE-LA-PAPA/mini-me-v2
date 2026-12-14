@@ -40,8 +40,8 @@ line-length = 100
 target-version = "py314"
 
 [tool.ruff.lint]
-extend-select = ["I", "PLC0415", "C901", "PLR0915", "PT"]
-extend-ignore = ["SIM905"]
+extend-select = ["I", "C901", "PLR0915", "PT"]
+extend-ignore = ["SIM905", "BLE001", "S102"]
 
 [tool.ruff.lint.mccabe]
 max-complexity = 15

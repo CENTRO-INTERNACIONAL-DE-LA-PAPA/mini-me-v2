@@ -128,7 +128,8 @@ def test_a_loop_stops_at_its_limit_without_asking_again():
     result, _, _ = run(steps, env)
     assert traits(env) == ["refute", "refute", "after"]
     assert env.seen["after"] == ["refute", "refute"]
-    assert ("decide", "again") in env.events and env.answers == []
+    assert ("decide", "again") in env.events
+    assert env.answers == []
     assert output(result) == "after output"
 
 

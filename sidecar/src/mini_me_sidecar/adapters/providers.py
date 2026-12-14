@@ -161,6 +161,7 @@ def chat_model(model: Model, key: str) -> Any:
         case "anthropic":
             return anthropic_chat(model, key, None, callbacks)
         case "google":
+            # Imported here: each provider's package is slow to load, and a run uses only one.
             from langchain_google_genai import ChatGoogleGenerativeAI
 
             return ChatGoogleGenerativeAI(
@@ -173,12 +174,14 @@ def chat_model(model: Model, key: str) -> Any:
 
 
 def openai_chat(model: Model, key: str, base_url: str | None, callbacks: Any) -> Any:
+    # Imported here: each provider's package is slow to load, and a run uses only one.
     from langchain_openai import ChatOpenAI
 
     return ChatOpenAI(model=model.model, api_key=key, base_url=base_url, callbacks=callbacks)
 
 
 def anthropic_chat(model: Model, key: str, base_url: str | None, callbacks: Any) -> Any:
+    # Imported here: each provider's package is slow to load, and a run uses only one.
     from langchain_anthropic import ChatAnthropic
 
     return ChatAnthropic(

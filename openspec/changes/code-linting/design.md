@@ -37,7 +37,7 @@ core, sidecar) gains a responsibility and no durable state changes.
 | Sidecar, `src-tauri/runner/` | Ruff | Ruff | Ruff (imports, variables) | One fast tool for both; already the Python standard |
 | UI, `scripts/`, `sidecar/evals/*.js` | ESLint + typescript-eslint | Prettier | knip, `tsc` | Only ESLint has every rule the spec needs (hooks, promises, imports, Vitest) |
 | All | jscpd | | | The one duplicate finder covering all three languages |
-| All | `scripts/check-conventions.mjs` | | | Divider comments, `·`, skipped tests: no tool has these rules |
+| All | `scripts/check-conventions.mjs` | | | Divider comments, `·`, skipped tests, Python imports inside functions without a reason above them: no tool checks these as `CLAUDE.md` states them |
 
 Alternatives measured and dropped: Biome and Oxlint (lack the hooks, promise and Vitest rules),
 vulture (every finding at its default confidence was a Pydantic field or a handler called by
@@ -59,9 +59,10 @@ and Linux with no system-level prerequisites.
   one-line change in its own pull request, which also fixes whatever new warnings it brings.
 - **Python**: `[tool.ruff]` in `sidecar/pyproject.toml`. Ruff takes the config nearest each file,
   so `src-tauri/runner/ruff.toml` only extends it, for `run_code.py`. It keeps Ruff's default rules and
-  adds `I` (import order), `PLC0415` (imports inside functions), `C901` (complexity, max 15),
-  `PLR0915` (statements, max 50) and `PT` (pytest style). Line length 100. An allowed inline
-  import is written `import x  # noqa: PLC0415 <reason>`. Ruff itself is in the sidecar's `dev`
+  adds `I` (import order), `C901` (complexity, max 15),
+  `PLR0915` (statements, max 50) and `PT` (pytest style). Line length 100. Imports inside
+  functions are checked by the conventions script instead of Ruff's `PLC0415`, which would also
+  demand a `noqa` marker on each allowed one; `BLE001`, `SIM905` and `S102` are off (see "Rules turned off"). Ruff itself is in the sidecar's `dev`
   dependency group, so `uv.lock` pins it.
 - **UI**: `eslint.config.js` uses `recommendedTypeChecked` (the promise rules need types),
   `react-hooks` recommended, `import-x/first`, `vitest/no-disabled-tests`,
@@ -77,6 +78,18 @@ and Linux with no system-level prerequisites.
 - **jscpd**: `.jscpd.json` with a minimum of 8 lines over `.rs`, `.py`, `.ts`, `.tsx`, `.mjs`
   and `.js`, ignoring `src/components/ui/`. JSON is left out: the `tauri.*.conf.json` files
   repeat keys by design.
+
+### Rules turned off
+
+Measured while fixing, each against the sidecar's own code:
+
+- `PLC0415` (imports inside functions): every inline import in the sidecar is one `CLAUDE.md`
+  allows, and Ruff accepts one only with a `noqa` marker on its line. The conventions script checks
+  the rule as `CLAUDE.md` states it: an indented Python import needs a comment right above it.
+- `BLE001` (broad `except`): every one is a boundary that turns any failure into an error the core
+  or the user sees; none swallows it.
+- `SIM905` (`"a b".split()`): its fix rewrites short word lists into one string per line.
+- `S102` (`exec`): running the model's code is what `src-tauri/runner/run_code.py` is for.
 
 ### One command, split by language
 

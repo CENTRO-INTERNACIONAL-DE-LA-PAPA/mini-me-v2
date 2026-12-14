@@ -3,7 +3,7 @@ needed, computes, and replies with text, `table` or `chart` components and saved
 
 from collections.abc import Sequence
 from dataclasses import dataclass
-from typing import Any, Literal
+from typing import Any, Literal, Self
 
 import pandas as pd
 from pydantic import BaseModel
@@ -77,7 +77,7 @@ class _Logic:
         self._groups: dict[int, list[str]] = {}
         self._flushed = False
 
-    def __enter__(self) -> _Logic:
+    def __enter__(self) -> Self:
         return self
 
     def __exit__(self, *_: object) -> None:

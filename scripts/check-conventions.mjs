@@ -13,13 +13,14 @@ const FOLDERS = [
 const SKIPPED_FOLDERS = ["src/components/ui/"];
 const EXTENSIONS = [".rs", ".py", ".ts", ".tsx", ".js", ".mjs", ".css"];
 
-const MIDDLE_DOT = "·";
+const MIDDLE_DOT = String.fromCodePoint(0xb7);
 const DIVIDER = /([-=*#~_])\1{3,}/;
 const COMMENT_START = {
   ".rs": /^\s*\/\//,
   ".py": /^\s*#/,
   default: /^\s*(\/\/|\/\*|\*)/,
 };
+const INLINE_IMPORT = /^\s+(import \w|from \S+ import )/;
 const SKIPPED_TEST = {
   ".rs": /#\[ignore\b/,
   ".py": /pytest\.(mark\.skip(if)?\b|skip\()/,
@@ -42,17 +43,27 @@ function rulesFor(file) {
   };
 }
 
+function unexplainedImport(file, lines, index, comment) {
+  if (!file.endsWith(".py") || !INLINE_IMPORT.test(lines[index])) return false;
+  const above = lines
+    .slice(0, index)
+    .findLast((line) => line.trim() !== "" && !INLINE_IMPORT.test(line));
+  return !comment.test(above ?? "");
+}
+
 function problemsIn(file) {
   const { comment, skippedTest } = rulesFor(file);
   const problems = [];
-  readFileSync(file, "utf8")
-    .split("\n")
-    .forEach((line, index) => {
-      const at = `${file}:${index + 1}`;
-      if (comment.test(line) && DIVIDER.test(line)) problems.push(`${at}: divider comment`);
-      if (line.includes(MIDDLE_DOT)) problems.push(`${at}: "${MIDDLE_DOT}" separator`);
-      if (skippedTest.test(line)) problems.push(`${at}: skipped test`);
-    });
+  const lines = readFileSync(file, "utf8").split("\n");
+  lines.forEach((line, index) => {
+    const at = `${file}:${index + 1}`;
+    if (comment.test(line) && DIVIDER.test(line)) problems.push(`${at}: divider comment`);
+    if (line.includes(MIDDLE_DOT)) problems.push(`${at}: "${MIDDLE_DOT}" separator`);
+    if (skippedTest.test(line)) problems.push(`${at}: skipped test`);
+    if (unexplainedImport(file, lines, index, comment)) {
+      problems.push(`${at}: inline import with no reason in a comment above it`);
+    }
+  });
   return problems;
 }
 

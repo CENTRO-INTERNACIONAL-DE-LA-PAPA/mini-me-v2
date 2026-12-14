@@ -96,7 +96,8 @@ class _Builder:
             else:
                 link(entry)
             link = step_link
-        assert first is not None and link is not None, "the core refuses empty lists"
+        assert first is not None, "the core refuses empty lists"
+        assert link is not None, "the core refuses empty lists"
         return first, link
 
     def edge_from(self, source: str) -> Callable[[str], None]:

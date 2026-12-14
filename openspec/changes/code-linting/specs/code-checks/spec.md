@@ -77,11 +77,11 @@ function with more than 50 statements.
 - **THEN** the checks fail and name the function
 
 ### Requirement: Imports at the top
-The checks SHALL fail on an import placed after other code or inside a function, unless it
-states its reason on the same line. A TypeScript dynamic `import()` SHALL be allowed.
+The checks SHALL fail on an import placed after other code or inside a function, unless a
+comment right above it states its reason. A TypeScript dynamic `import()` SHALL be allowed.
 
 #### Scenario: Inline import with a reason
-- **WHEN** a Python function imports a slow, rarely used package and states why on that line
+- **WHEN** a Python function imports a slow, rarely used package and a comment above it states why
 - **THEN** the checks pass
 
 #### Scenario: Inline import without a reason

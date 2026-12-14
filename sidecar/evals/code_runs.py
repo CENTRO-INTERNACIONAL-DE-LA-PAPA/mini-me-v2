@@ -86,6 +86,7 @@ def start(folder: Path, private: Path) -> int:
                 stdout=subprocess.DEVNULL,
                 stderr=stderr,
                 timeout=TIME_LIMIT_S,
+                check=False,
             ).returncode
         except subprocess.TimeoutExpired:
             raise CodeRunRefused(

@@ -25,8 +25,8 @@
 
 ## 5. Sidecar: manual fixes
 
-- [ ] 5.1 Move the 15 imports inside functions to the top of their files, or keep each that has a reason `CLAUDE.md` accepts and state it on the line. Verify with `npm run lint:py` reporting no `PLC0415` and `uv run pytest` passing.
-- [ ] 5.2 Fix the remaining Ruff findings: the functions over complexity 15 or 50 statements, the broad `except Exception` blocks, and the pytest-style findings. Verify with `npm run lint:py` passing and `uv run pytest` passing.
+- [x] 5.1 Move the 15 imports inside functions to the top of their files, or keep each that has a reason `CLAUDE.md` accepts, stated in a comment above it, checked by `check-conventions.mjs` instead of Ruff's `PLC0415` (design "Rules turned off"). Verify with `node scripts/check-conventions.mjs` reporting no inline import and `uv run pytest` passing.
+- [x] 5.2 Fix the remaining Ruff findings: the functions over complexity 15 or 50 statements, the broad `except Exception` blocks, and the pytest-style findings. Verify with `npm run lint:py` passing and `uv run pytest` passing.
 
 ## 6. UI: manual fixes
 

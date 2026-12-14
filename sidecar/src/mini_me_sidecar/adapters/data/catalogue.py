@@ -3,7 +3,7 @@ tables (charts are in `charts.py`). The model fills these schemas; entries that 
 tables are dropped before anything runs."""
 
 import re
-from typing import Literal, Union
+from typing import Literal
 
 from pydantic import BaseModel
 
@@ -59,7 +59,7 @@ class HasType(BaseModel):
 
 # Plain unions, without pydantic's `discriminator`: some providers reject that keyword in a
 # tool's schema. Each entry's `kind` literal still tells them apart.
-Check = Union[NotNull, Unique, InRange, InSet, Matches, HasType]
+Check = NotNull | Unique | InRange | InSet | Matches | HasType
 
 
 class CheckPlan(BaseModel):
@@ -177,20 +177,20 @@ class Sort(BaseModel):
     descending: bool
 
 
-Action = Union[
-    StripWhitespace,
-    NormalizeMissing,
-    ChangeCase,
-    Cast,
-    MapValues,
-    ReplaceRegex,
-    DropDuplicates,
-    DropRowsWhere,
-    Clip,
-    FillMissing,
-    RenameColumns,
-    Sort,
-]
+Action = (
+    StripWhitespace
+    | NormalizeMissing
+    | ChangeCase
+    | Cast
+    | MapValues
+    | ReplaceRegex
+    | DropDuplicates
+    | DropRowsWhere
+    | Clip
+    | FillMissing
+    | RenameColumns
+    | Sort
+)
 
 
 class CleanPlan(BaseModel):

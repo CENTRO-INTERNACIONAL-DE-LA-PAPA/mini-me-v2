@@ -87,7 +87,8 @@ def test_slots_must_name_columns_of_the_types_they_take():
     choice = ChartChoice.model_validate(
         {"template": "histogram", "title": "t", "value": "yield", **stray}
     )
-    assert choice.correlated_columns == [] and choice.aggregate is None
+    assert choice.correlated_columns == []
+    assert choice.aggregate is None
     assert choice_problem(choice, TYPES) is None
 
     misplaced = {"correlated_columns": ["yield", "block"], "facet": "site"}

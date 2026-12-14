@@ -106,6 +106,7 @@ def run(code: str) -> dict:
     error = None
     with redirect_stdout(printed), redirect_stderr(printed):
         try:
+            # The model's code runs here, limited by the guard `main` installs first.
             exec(compile(code, "run.py", "exec"), {"__name__": "__main__"})
         except BaseException as exc:
             error = {
@@ -122,11 +123,10 @@ def main() -> None:
         sys.path.insert(0, sys.argv[3])
     folder = Path(os.path.realpath(os.getcwd()))
     code = (folder / "run.py").read_text(encoding="utf-8")
-    result_file = open(folder / "result.json", "w", encoding="utf-8")
-    readable = resolved({sys.prefix, sys.base_prefix, *sys.path})
-    sys.addaudithook(Guard(folder, readable, resolved([home, data_folder])))
-    json.dump(run(code), result_file)
-    result_file.close()
+    with open(folder / "result.json", "w", encoding="utf-8") as result_file:
+        readable = resolved({sys.prefix, sys.base_prefix, *sys.path})
+        sys.addaudithook(Guard(folder, readable, resolved([home, data_folder])))
+        json.dump(run(code), result_file)
 
 
 if __name__ == "__main__":
