@@ -14,6 +14,7 @@ use crate::error::{AppError, AppResult};
 use crate::library::{CODE_ADAPTER, Library};
 use crate::projects::assets;
 use crate::projects::store::Project;
+use crate::projects::versions;
 use crate::protocol::AssetRef;
 use crate::sync::locked;
 
@@ -137,7 +138,9 @@ fn read_inputs(place: &Place, library: &Library, ids: &[Uuid]) -> AppResult<Vec<
                     format!("The file {id} is not a file of this Conversation."),
                 )
             })?;
-            let bytes = std::fs::read(assets::file_path(&place.project, asset.id)?)?;
+            let path = assets::file_path(&place.project, asset.id)?;
+            versions::record_read(&place.project, place.reply, asset.id)?;
+            let bytes = std::fs::read(path)?;
             Ok(InputFile {
                 name: asset.name.clone(),
                 bytes,

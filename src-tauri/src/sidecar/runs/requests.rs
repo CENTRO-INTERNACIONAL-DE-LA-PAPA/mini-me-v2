@@ -186,10 +186,10 @@ fn add_component(place: &Place, p: ComponentAddParams) -> AppResult<Value> {
 }
 
 /// Up to one chunk; `assets::file_path` confines the read to this Project's folder.
-fn read_asset(project: &Project, params: AssetReadParams) -> AppResult<Value> {
-    let path = assets::file_path(project, params.asset_id)?;
+fn read_asset(place: &Place, params: AssetReadParams) -> AppResult<Value> {
+    let path = assets::file_path(&place.project, params.asset_id)?;
     if params.offset == 0 {
-        versions::check(project, params.asset_id)?;
+        versions::record_read(&place.project, place.reply, params.asset_id)?;
     }
     let mut file = File::open(&path)?;
     let size = file.metadata()?.len();
@@ -256,7 +256,7 @@ impl Runs {
             return self.answer_key("Workflow decision", place.provider.as_deref(), method, params);
         };
         match method {
-            "asset.read" => read_asset(&place.project, parse_params(params)?),
+            "asset.read" => read_asset(&place, parse_params(params)?),
             "conversation.history" => self.conversation_history(&place),
             "features.active" => self.active_features(),
             "dataverse.search" => search_dataverse(parse_params(params)?),

@@ -1250,6 +1250,16 @@ pub async fn keep_asset_versions(
 }
 
 #[tauri::command(rename_all = "snake_case")]
+pub async fn conversation_file_versions(
+    state: State<'_, AppState>,
+    project_id: Uuid,
+    conversation_id: Uuid,
+) -> AppResult<Vec<versions::StaleFileRead>> {
+    let project = state.project(project_id)?;
+    blocking("storage", move || versions::stale_reads(&project, conversation_id)).await?
+}
+
+#[tauri::command(rename_all = "snake_case")]
 pub async fn name_asset_version(
     state: State<'_, AppState>,
     project_id: Uuid,

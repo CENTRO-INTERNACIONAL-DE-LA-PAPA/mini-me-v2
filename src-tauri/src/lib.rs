@@ -81,6 +81,7 @@ pub fn run() {
             ipc::delete_asset_version,
             ipc::delete_older_asset_versions,
             ipc::keep_asset_versions,
+            ipc::conversation_file_versions,
             ipc::name_asset_version,
             ipc::get_overview,
             ipc::feature_component,
