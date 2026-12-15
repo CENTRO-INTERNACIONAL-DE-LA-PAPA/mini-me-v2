@@ -227,7 +227,11 @@ export function OverviewView({
                   {output.kind === "file" && (
                     <FileMenu
                       projectId={project.id}
-                      file={{ id: output.id, name: output.title }}
+                      file={{
+                        id: output.id,
+                        name: output.title,
+                        version_count: files.find((f) => f.id === output.id)?.version_count,
+                      }}
                       className={cn(
                         "absolute top-1/2 right-1.5 -translate-y-1/2 opacity-0 group-focus-within/output:opacity-100 group-hover/output:opacity-100 aria-expanded:opacity-100",
                         DOTS_HOVER,

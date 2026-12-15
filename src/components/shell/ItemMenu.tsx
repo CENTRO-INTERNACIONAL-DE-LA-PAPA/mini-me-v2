@@ -23,7 +23,7 @@ interface Props {
    * extension, which a rename keeps. */
   rename?: { current: string; suffix?: string; onRename: (name: string) => Promise<unknown> };
   /** Adds Delete, which asks `question` before calling `onDelete`. */
-  remove?: { question: string; onDelete: () => Promise<unknown> };
+  remove?: { question: string; warning?: string; onDelete: () => Promise<unknown> };
   className?: string;
 }
 
@@ -163,6 +163,7 @@ export function ItemMenu({ name, actions = [], rename, remove, className }: Prop
           {view === "delete" && remove && (
             <ConfirmActions
               question={remove.question}
+              warning={remove.warning}
               action="Delete"
               keepRef={keep}
               onKeep={() => setOpen(false)}

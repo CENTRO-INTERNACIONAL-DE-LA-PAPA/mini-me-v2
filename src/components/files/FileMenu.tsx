@@ -18,7 +18,7 @@ export function FileMenu({
   className,
 }: {
   projectId: string;
-  file: { id: string; name: string };
+  file: { id: string; name: string; version_count?: number };
   onOpen: () => void;
   onVersions?: () => void;
   onChanged: () => void;
@@ -44,6 +44,10 @@ export function FileMenu({
       }}
       remove={{
         question: `Delete ${file.name}? It is removed from the Project's folder. This can't be undone.`,
+        warning:
+          file.version_count && file.version_count > 1
+            ? `All ${file.version_count} versions will be deleted too.`
+            : undefined,
         onDelete: () => then(api.deleteAsset(projectId, file.id)),
       }}
     />

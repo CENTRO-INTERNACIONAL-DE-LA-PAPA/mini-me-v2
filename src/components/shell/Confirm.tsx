@@ -6,12 +6,14 @@ import { useRef, useState, type ReactElement, type ReactNode, type Ref } from "r
  * destructive action. */
 export function ConfirmActions({
   question,
+  warning,
   action,
   keepRef,
   onKeep,
   onConfirm,
 }: {
   question: ReactNode;
+  warning?: ReactNode;
   action: string;
   keepRef?: Ref<HTMLButtonElement>;
   onKeep: () => void;
@@ -20,6 +22,7 @@ export function ConfirmActions({
   return (
     <>
       <p>{question}</p>
+      {warning && <p className="text-destructive">{warning}</p>}
       <div className="flex justify-end gap-2">
         <Button ref={keepRef} variant="ghost" onClick={onKeep}>
           Keep

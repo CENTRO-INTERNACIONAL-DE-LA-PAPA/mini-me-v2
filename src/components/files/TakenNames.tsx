@@ -47,7 +47,10 @@ export function useTakenNames({
           <>
             <PopoverHeader>
               <PopoverTitle>{current.name} already exists</PopoverTitle>
-              <PopoverDescription>Replacing it updates every message that uses it.</PopoverDescription>
+              <PopoverDescription>
+                Replacing it updates every message that uses it. Its current content stays as an
+                earlier version.
+              </PopoverDescription>
             </PopoverHeader>
             <div className="flex justify-end gap-2">
               <Button ref={cancel} variant="ghost" onClick={() => void answer("cancel")}>
