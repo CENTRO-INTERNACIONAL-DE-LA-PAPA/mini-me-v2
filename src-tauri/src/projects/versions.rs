@@ -4,6 +4,8 @@ use std::collections::{HashMap, HashSet};
 use std::fmt::Write as _;
 use std::fs::File;
 use std::io::{self, Read, Write};
+#[cfg(unix)]
+use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 
 use rusqlite::{Connection, OptionalExtension, params};
@@ -32,7 +34,9 @@ pub struct Hash(String);
 impl Hash {
     pub fn parse(value: &str) -> AppResult<Self> {
         let valid = value.len() == HASH_HEX_LEN
-            && value.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'));
+            && value
+                .bytes()
+                .all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'));
         if !valid {
             return Err(AppError::invalid_input(
                 "Version hash must be 64 lowercase hex characters.",
@@ -89,7 +93,9 @@ impl VersionReason {
 }
 
 pub fn content_path(project: &Project, hash: &Hash) -> AppResult<PathBuf> {
-    project.paths.resolve(&format!("{STORE_DIR}/{}", hash.as_str()))
+    project
+        .paths
+        .resolve(&format!("{STORE_DIR}/{}", hash.as_str()))
 }
 
 struct TempFile {
@@ -161,7 +167,11 @@ pub fn file_mtime(path: &Path) -> Option<i64> {
 }
 
 fn modified_ns(meta: &std::fs::Metadata) -> Option<i64> {
-    let since = meta.modified().ok()?.duration_since(std::time::UNIX_EPOCH).ok()?;
+    let since = meta
+        .modified()
+        .ok()?
+        .duration_since(std::time::UNIX_EPOCH)
+        .ok()?;
     i64::try_from(since.as_nanos()).ok()
 }
 
@@ -169,7 +179,9 @@ fn modified_ns(meta: &std::fs::Metadata) -> Option<i64> {
 pub fn keep(project: &Project, content: impl Read) -> AppResult<StoredContent> {
     let store = project.paths.resolve(STORE_DIR)?;
     std::fs::create_dir_all(&store)?;
-    let tmp_path = project.paths.resolve(&format!("{STORE_DIR}/{}.tmp", new_id()))?;
+    let tmp_path = project
+        .paths
+        .resolve(&format!("{STORE_DIR}/{}.tmp", new_id()))?;
     let mut temp = TempFile::new(tmp_path);
     let stored = write_and_hash(&temp.path, content)?;
     let destination = content_path(project, &stored.hash)?;
@@ -233,7 +245,10 @@ pub fn delete_for_asset(conn: &Connection, asset_id: Uuid) -> AppResult<Vec<Hash
         let rows = stmt.query_map(params![id], |row| row.get(0))?;
         rows.collect::<Result<_, _>>()?
     };
-    conn.execute("DELETE FROM asset_versions WHERE asset_id = ?1", params![id])?;
+    conn.execute(
+        "DELETE FROM asset_versions WHERE asset_id = ?1",
+        params![id],
+    )?;
     unreferenced_hashes(conn, hashes)
 }
 
@@ -513,7 +528,9 @@ fn stored_blob_size(project: &Project, raw_hash: &str) -> Option<i64> {
 pub fn list(project: &Project, asset_id: Uuid, version_limit: u32) -> AppResult<AssetVersions> {
     let (asset, hidden) = assets::find_with_hidden(&project.lock(), asset_id)?;
     if hidden {
-        return Err(AppError::not_found("That file is not part of this Project."));
+        return Err(AppError::not_found(
+            "That file is not part of this Project.",
+        ));
     }
     check(project, asset_id)?;
     let (rows, asked_at) = {
@@ -681,7 +698,9 @@ pub fn restore(
         ));
     }
     if target.number == latest {
-        return Err(AppError::invalid_input("That version is already the current version."));
+        return Err(AppError::invalid_input(
+            "That version is already the current version.",
+        ));
     }
 
     let (hash, blob_path) = existing_blob(project, &target.hash)?;
@@ -690,8 +709,7 @@ pub fn restore(
         std::fs::create_dir_all(parent)?;
     }
     let copied = std::fs::copy(&blob_path, &destination)?;
-    let size_bytes =
-        i64::try_from(copied).map_err(|_| AppError::storage("File is too large."))?;
+    let size_bytes = i64::try_from(copied).map_err(|_| AppError::storage("File is too large."))?;
     let mtime = file_mtime(&destination);
 
     let stored = StoredContent { hash, size_bytes };
@@ -743,13 +761,25 @@ fn open_copy_name(asset_name: &str, number: i64) -> String {
     }
 }
 
+#[cfg(unix)]
+fn clear_readonly(perms: &mut std::fs::Permissions) {
+    perms.set_mode(perms.mode() | 0o200);
+}
+
+// Windows toggles only the read-only attribute; Unix sets owner-write above.
+#[cfg(not(unix))]
+#[allow(clippy::permissions_set_readonly_false)]
+fn clear_readonly(perms: &mut std::fs::Permissions) {
+    perms.set_readonly(false);
+}
+
 fn make_writable(path: &Path) {
     if let Ok(meta) = std::fs::symlink_metadata(path)
         && !meta.file_type().is_symlink()
     {
         let mut perms = meta.permissions();
         if perms.readonly() {
-            perms.set_readonly(false);
+            clear_readonly(&mut perms);
             let _ = std::fs::set_permissions(path, perms);
         }
     }
@@ -767,7 +797,9 @@ pub fn open_copy(project: &Project, asset_id: Uuid, version_id: Uuid) -> AppResu
         let state = project.lock();
         let (asset, hidden) = assets::find_with_hidden(&state, asset_id)?;
         if hidden {
-            return Err(AppError::not_found("That file is not part of this Project."));
+            return Err(AppError::not_found(
+                "That file is not part of this Project.",
+            ));
         }
         let target = load_version_target(&state.conn, asset_id, version_id)?;
         (asset.name, target)
@@ -870,7 +902,9 @@ pub fn delete_version(
             return Err(AppError::invalid_input("The Original cannot be deleted."));
         }
         if target.number == latest {
-            return Err(AppError::invalid_input("The current version cannot be deleted."));
+            return Err(AppError::invalid_input(
+                "The current version cannot be deleted.",
+            ));
         }
         let orphaned = if target.deleted_at.is_none() {
             tx.execute(
@@ -912,7 +946,10 @@ pub fn delete_older(
         for (index, version) in undeleted.into_iter().enumerate() {
             let keep = index < KEEP_LATEST_VERSIONS
                 || version.number == 1
-                || version.name.as_deref().is_some_and(|n| !n.trim().is_empty());
+                || version
+                    .name
+                    .as_deref()
+                    .is_some_and(|n| !n.trim().is_empty());
             if keep {
                 continue;
             }
@@ -939,11 +976,7 @@ pub fn delete_older(
 
 /// Records the current undeleted version count so the limit question returns only after another
 /// `version_limit` versions.
-pub fn keep_all(
-    project: &Project,
-    asset_id: Uuid,
-    version_limit: u32,
-) -> AppResult<AssetVersions> {
+pub fn keep_all(project: &Project, asset_id: Uuid, version_limit: u32) -> AppResult<AssetVersions> {
     {
         let state = project.lock();
         let tx = state.conn.unchecked_transaction()?;
@@ -991,7 +1024,9 @@ pub fn name(
         load_version_target(&state.conn, asset_id, version_id)?
     };
     if target.deleted_at.is_some() {
-        return Err(AppError::invalid_input("A deleted version cannot be named."));
+        return Err(AppError::invalid_input(
+            "A deleted version cannot be named.",
+        ));
     }
     existing_blob(project, &target.hash)?;
     let updated = project.lock().conn.execute(
@@ -1000,7 +1035,9 @@ pub fn name(
         params![parsed, version_id.to_string(), asset_id.to_string()],
     )?;
     if updated == 0 {
-        return Err(AppError::invalid_input("A deleted version cannot be named."));
+        return Err(AppError::invalid_input(
+            "A deleted version cannot be named.",
+        ));
     }
     list(project, asset_id, version_limit)
 }
@@ -1175,7 +1212,9 @@ mod tests {
         let non_hex = format!("g{}", "a".repeat(63));
         let traversal = format!("../{}", "a".repeat(61));
         let slash = format!("a/{}", "a".repeat(62));
-        for bad in ["", &too_short, &too_long, &uppercase, &non_hex, &traversal, &slash] {
+        for bad in [
+            "", &too_short, &too_long, &uppercase, &non_hex, &traversal, &slash,
+        ] {
             assert_eq!(Hash::parse(bad).unwrap_err().code, "invalid_input", "{bad}");
         }
 
@@ -1212,11 +1251,25 @@ mod tests {
             )
             .unwrap();
         assert_eq!(
-            record(&state.conn, asset_id, &stored, Some(&author), VersionReason::Added).unwrap(),
+            record(
+                &state.conn,
+                asset_id,
+                &stored,
+                Some(&author),
+                VersionReason::Added,
+            )
+            .unwrap(),
             Some(1)
         );
         assert_eq!(
-            record(&state.conn, asset_id, &stored, Some(&author), VersionReason::Replaced).unwrap(),
+            record(
+                &state.conn,
+                asset_id,
+                &stored,
+                Some(&author),
+                VersionReason::Replaced,
+            )
+            .unwrap(),
             None
         );
 
@@ -1224,8 +1277,14 @@ mod tests {
         let updated = keep(&project, b"next content".as_slice()).unwrap();
         let state = project.lock();
         assert_eq!(
-            record(&state.conn, asset_id, &updated, Some(&author), VersionReason::Replaced)
-                .unwrap(),
+            record(
+                &state.conn,
+                asset_id,
+                &updated,
+                Some(&author),
+                VersionReason::Replaced,
+            )
+            .unwrap(),
             Some(2)
         );
     }
@@ -1275,8 +1334,14 @@ mod tests {
         let second_id = before.versions[1].id;
         let blobs_before = store_files();
 
-        let after = restore(&project, asset.id, original_id, &author, DEFAULT_VERSION_LIMIT)
-            .unwrap();
+        let after = restore(
+            &project,
+            asset.id,
+            original_id,
+            &author,
+            DEFAULT_VERSION_LIMIT,
+        )
+        .unwrap();
         let file = assets::file_path(&project, asset.id).unwrap();
         assert_eq!(std::fs::read(&file).unwrap(), b"original-bytes");
         assert_eq!(store_files(), blobs_before);
@@ -1296,14 +1361,26 @@ mod tests {
         assert_eq!(&after.versions[1..], before.versions.as_slice());
 
         assert_eq!(
-            restore(&project, asset.id, restored.id, &author, DEFAULT_VERSION_LIMIT)
-                .unwrap_err()
-                .code,
+            restore(
+                &project,
+                asset.id,
+                restored.id,
+                &author,
+                DEFAULT_VERSION_LIMIT,
+            )
+            .unwrap_err()
+            .code,
             "invalid_input"
         );
 
-        let repeat = restore(&project, asset.id, original_id, &author, DEFAULT_VERSION_LIMIT)
-            .unwrap();
+        let repeat = restore(
+            &project,
+            asset.id,
+            original_id,
+            &author,
+            DEFAULT_VERSION_LIMIT,
+        )
+        .unwrap();
         assert_eq!(repeat.versions.len(), 4);
         assert_eq!(std::fs::read(&file).unwrap(), b"original-bytes");
 
@@ -1316,9 +1393,15 @@ mod tests {
             )
             .unwrap();
         assert_eq!(
-            restore(&project, asset.id, second_id, &author, DEFAULT_VERSION_LIMIT)
-                .unwrap_err()
-                .code,
+            restore(
+                &project,
+                asset.id,
+                second_id,
+                &author,
+                DEFAULT_VERSION_LIMIT,
+            )
+            .unwrap_err()
+            .code,
             "invalid_input"
         );
         assert_eq!(std::fs::read(&file).unwrap(), b"original-bytes");
@@ -1367,7 +1450,12 @@ mod tests {
             content_path(&project, &hash).unwrap()
         };
         let version_id = |versions: &AssetVersions, number: i64| {
-            versions.versions.iter().find(|v| v.number == number).unwrap().id
+            versions
+                .versions
+                .iter()
+                .find(|v| v.number == number)
+                .unwrap()
+                .id
         };
 
         let initial = list(&project, asset_a.id, DEFAULT_VERSION_LIMIT).unwrap();
@@ -1441,19 +1529,38 @@ mod tests {
 
         let after_older = delete_older(&project, asset_a.id, DEFAULT_VERSION_LIMIT).unwrap();
         assert_eq!(after_older.versions.len(), 9);
-        let mut kept: Vec<i64> =
-            after_older.versions.iter().filter(|v| !v.deleted).map(|v| v.number).collect();
+        let mut kept: Vec<i64> = after_older
+            .versions
+            .iter()
+            .filter(|v| !v.deleted)
+            .map(|v| v.number)
+            .collect();
         kept.sort();
         assert_eq!(kept, vec![1, 4, 7, 8, 9]);
-        let mut deleted: Vec<i64> =
-            after_older.versions.iter().filter(|v| v.deleted).map(|v| v.number).collect();
+        let mut deleted: Vec<i64> = after_older
+            .versions
+            .iter()
+            .filter(|v| v.deleted)
+            .map(|v| v.number)
+            .collect();
         deleted.sort();
         assert_eq!(deleted, vec![2, 3, 5, 6]);
 
         assert!(!blob(b"unique-5").exists());
         assert!(blob(b"shared-other").is_file());
-        assert!(!list(&project, asset_b.id, DEFAULT_VERSION_LIMIT).unwrap().versions[0].deleted);
-        for surviving in [b"orig".as_slice(), b"named-4", b"keep-7", b"shared-self", b"keep-9"] {
+        assert!(
+            !list(&project, asset_b.id, DEFAULT_VERSION_LIMIT)
+                .unwrap()
+                .versions[0]
+                .deleted
+        );
+        for surviving in [
+            b"orig".as_slice(),
+            b"named-4",
+            b"keep-7",
+            b"shared-self",
+            b"keep-9",
+        ] {
             assert!(blob(surviving).is_file());
         }
     }

@@ -82,7 +82,14 @@ pub fn accept(project: &Project, id: Uuid, user: &Author) -> AppResult<Accepted>
     let asset_id = suggestion.asset_id;
     let place = (suggestion.start, suggestion.end, suggestion.quote.as_str());
     let authors = (user, &suggestion.author);
-    let text = apply(project, asset_id, place, &suggestion.base, &suggestion.text, authors)?;
+    let text = apply(
+        project,
+        asset_id,
+        place,
+        &suggestion.base,
+        &suggestion.text,
+        authors,
+    )?;
     project.lock().conn.execute(
         "UPDATE suggestions SET state = 'accepted' WHERE id = ?1",
         params![id.to_string()],

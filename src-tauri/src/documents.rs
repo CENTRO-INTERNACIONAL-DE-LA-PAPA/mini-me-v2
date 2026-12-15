@@ -222,7 +222,14 @@ pub fn save_version(
     anchors: &Anchors,
     author: &Author,
 ) -> AppResult<()> {
-    write(project, id, text, None, anchors, Some((author, VersionReason::Saved)))
+    write(
+        project,
+        id,
+        text,
+        None,
+        anchors,
+        Some((author, VersionReason::Saved)),
+    )
 }
 
 /// Records the document's present file as a version authored by `author` if its content differs
@@ -317,7 +324,14 @@ pub fn save_draft(
     };
     let added_by = only_header(header).then_some(&scribe);
     let text = format!("{}\n\n{body}\n", header.trim_end_matches('\n'));
-    write(project, id, &text, added_by, &Anchors::default(), Some((&scribe, VersionReason::Saved)))
+    write(
+        project,
+        id,
+        &text,
+        added_by,
+        &Anchors::default(),
+        Some((&scribe, VersionReason::Saved)),
+    )
 }
 
 /// Whether `text` is a YAML header with nothing after it.

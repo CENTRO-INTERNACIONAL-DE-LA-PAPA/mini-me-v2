@@ -174,7 +174,13 @@ fn refill_from(
     existing: (AssetRef, String),
     incoming: &Incoming,
 ) -> AppResult<AssetRef> {
-    refill(project, existing, Content::File(&incoming.source), incoming.kind, &incoming.author)
+    refill(
+        project,
+        existing,
+        Content::File(&incoming.source),
+        incoming.kind,
+        &incoming.author,
+    )
 }
 
 /// Assets downloaded from CIP's Dataverse, keyed by their file ID there.
@@ -1360,14 +1366,13 @@ mod tests {
                 })
                 .collect()
         };
-        let expected = |number: i64, reason: &str, author_kind: Option<&str>, bytes: &[u8]| {
-            Recorded {
+        let expected =
+            |number: i64, reason: &str, author_kind: Option<&str>, bytes: &[u8]| Recorded {
                 number,
                 reason: reason.into(),
                 author_kind: author_kind.map(str::to_string),
                 bytes: bytes.to_vec(),
-            }
-        };
+            };
 
         let incoming = dir.path().join("field-trial.csv");
         std::fs::write(&incoming, b"original").unwrap();
@@ -1380,7 +1385,9 @@ mod tests {
             let Added::Taken(taken) = import(&project, &incoming, &user()).unwrap() else {
                 panic!("expected taken name");
             };
-            resolve_taken(&project, taken, TakenChoice::Replace).unwrap().unwrap()
+            resolve_taken(&project, taken, TakenChoice::Replace)
+                .unwrap()
+                .unwrap()
         };
 
         replace_with(b"replaced-1");
@@ -1428,7 +1435,10 @@ mod tests {
         )
         .unwrap();
         assert_eq!(pdf_again.id, pdf.id);
-        assert_eq!(std::fs::read(file_path(&project, pdf.id).unwrap()).unwrap(), b"%PDF-2");
+        assert_eq!(
+            std::fs::read(file_path(&project, pdf.id).unwrap()).unwrap(),
+            b"%PDF-2"
+        );
         assert_eq!(
             history(pdf.id),
             vec![

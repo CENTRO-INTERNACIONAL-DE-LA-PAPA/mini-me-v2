@@ -678,13 +678,18 @@ mod tests {
         };
         assert_eq!(reads(), 2);
 
-        conn.execute("DELETE FROM messages WHERE id = 'm1'", []).unwrap();
+        conn.execute("DELETE FROM messages WHERE id = 'm1'", [])
+            .unwrap();
         assert_eq!(reads(), 1);
 
-        conn.execute("DELETE FROM asset_versions WHERE id = 'v2'", []).unwrap();
+        conn.execute("DELETE FROM asset_versions WHERE id = 'v2'", [])
+            .unwrap();
         assert_eq!(reads(), 0);
 
-        assert!(conn.execute("DELETE FROM assets WHERE id = 'a'", []).is_err());
+        assert!(
+            conn.execute("DELETE FROM assets WHERE id = 'a'", [])
+                .is_err()
+        );
     }
 
     #[test]
