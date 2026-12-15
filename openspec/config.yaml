@@ -140,5 +140,5 @@ rules:
       system-level prerequisites.
     - Keep Trait-provider specifics behind the Trait adapter interface.
   tasks:
-    - Include tests only where CLAUDE.md's Tests section calls for them.
+    - Include tests only where the testing skill (`.claude/skills/testing/SKILL.md`) calls for them.
     - Each task is a small, independently verifiable unit of work.
