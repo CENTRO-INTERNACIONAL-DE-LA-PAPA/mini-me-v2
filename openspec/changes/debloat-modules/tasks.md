@@ -32,8 +32,8 @@
 
 ## 6. Tests
 
-- [ ] 6.1 Read and delete the UI and script tests listed in design.md, with any helper left unused
-- [ ] 6.2 Read and delete the Rust and sidecar tests listed in design.md, with any fixture left unused
+- [x] 6.1 Read and delete the UI and script tests listed in design.md, with any helper left unused
+- [x] 6.2 Read and delete the Rust and sidecar tests listed in design.md, with any fixture left unused
 
 ## 7. Check
 

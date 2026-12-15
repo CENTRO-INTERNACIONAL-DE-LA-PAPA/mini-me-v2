@@ -83,12 +83,19 @@ reasons in `CLAUDE.md` is kept and reported.
 
 - UI: `InteractiveComponent.test.tsx`, `interactive/document.test.tsx`,
   `workflow/workflowLayout.test.ts`, `workflow/workflowEdit.test.ts`,
-  `settings/endpoint.test.ts`, `protocol/references.test.ts`, `documents/qmd.test.ts`.
+  `settings/endpoint.test.ts`, `documents/qmd.test.ts`, and the `markdownSource` test of
+  `protocol/references.test.ts`.
 - Scripts: `release-lib.test.mjs`, `third-party-lib.test.mjs`.
-- Rust: `the_builtin_library_has_no_problems`, `jevs_answers_decide_who_answers_and_how`,
-  `a_reply_that_cannot_start_is_explained`, `deleting_a_conversation_removes_its_logic_rows`,
-  `saving_an_empty_name_clears_it_and_keeps_other_keys`.
-- Sidecar: `test_every_template_loads_fills_and_draws`, `tests/test_logic.py`.
+- Rust: `the_builtin_library_has_no_problems`.
+- Sidecar: `test_every_template_loads_fills_and_draws`.
+
+Read in full, these guard a reason in `CLAUDE.md` and stay: `draftFromDoc` (the UTF-16 offsets
+the core stores), `jevs_answers_decide_who_answers_and_how` (unknown IDs in Jev's answers),
+`a_reply_that_cannot_start_is_explained` (a stopped sidecar),
+`deleting_a_conversation_removes_its_logic_rows` (rows left behind; the other deletion test does
+not check `message_logic`), `saving_an_empty_name_clears_it_and_keeps_other_keys` (keys of the
+profile file the app does not know), and `tests/test_logic.py` (which sheet, join and aggregate a
+data Trait used).
 
 Fixtures and helpers left without a test (`test_support` functions, `scripts` exports used only
 by a deleted test) are deleted with them.

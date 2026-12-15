@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { draftFromDoc, markdownSource } from "./references";
+import { draftFromDoc } from "./references";
 
 describe("draftFromDoc", () => {
   const text = (value: string) => ({ type: "text", text: value });
@@ -18,13 +18,5 @@ describe("draftFromDoc", () => {
     const trial = { kind: "component", id: "c1", label: "$trial" };
     const emoji = draftFromDoc(doc(paragraph(text("🥔 "), reference(trial))));
     expect(emoji.text_components[0]).toMatchObject({ start: 3, end: 9 });
-  });
-});
-
-describe("markdownSource", () => {
-  const mention = { kind: "mini_me", id: "m1", label: "@Scribe", start: 4, end: 11 } as const;
-
-  it("leaves a component whose range doesn't hold its label", () => {
-    expect(markdownSource("ask @Scrabble", [mention])).toBe("ask @Scrabble");
   });
 });
