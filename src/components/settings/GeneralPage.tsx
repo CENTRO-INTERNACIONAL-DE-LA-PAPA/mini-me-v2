@@ -295,13 +295,7 @@ function VersionLimitRow() {
   return <VersionLimitForm key={limit} saved={limit} onSaved={setLimit} />;
 }
 
-function VersionLimitForm({
-  saved,
-  onSaved,
-}: {
-  saved: number;
-  onSaved: (limit: number) => void;
-}) {
+function VersionLimitForm({ saved, onSaved }: { saved: number; onSaved: (limit: number) => void }) {
   const [typed, setTyped] = useState(String(saved));
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);

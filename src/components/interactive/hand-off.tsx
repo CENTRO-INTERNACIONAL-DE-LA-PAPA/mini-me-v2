@@ -6,7 +6,7 @@ import { FileChip } from "../chat/FileChip";
 import { useOpenFile } from "../documents/openDocument";
 import { isDocument } from "../files/files";
 import { MiniMePill } from "../minime/MiniMePill";
-import type { Renderers, RendererProps } from "./catalogue";
+import type { Renderers, RendererProps } from "./types";
 
 /** `hand-off` version 1 preview, as the core adds it when a reply hands off. */
 interface HandOffData {

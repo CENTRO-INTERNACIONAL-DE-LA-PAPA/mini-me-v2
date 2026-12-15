@@ -2,7 +2,7 @@
 // tested. `sync-version.mjs` and `check-version.mjs` use them.
 
 /** The path the Tauri configuration reads the app version from. */
-export const TAURI_VERSION_SOURCE = "../package.json";
+const TAURI_VERSION_SOURCE = "../package.json";
 
 const CHANGELOG_HEADING = /^# Mini-Me (\d+\.\d+\.\d+)\s*$/;
 

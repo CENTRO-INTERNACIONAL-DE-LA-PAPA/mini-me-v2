@@ -12,9 +12,10 @@ use serde_json::{Value, json};
 use uuid::Uuid;
 
 use crate::accounts::dataverse;
+use crate::conversations;
 use crate::conversations::components;
+use crate::conversations::components::NewComponent;
 use crate::conversations::history::{HISTORY_BUDGET_CHARS, ResultAsset, Results, history, results};
-use crate::conversations::{self, NewComponent};
 use crate::documents::comments;
 use crate::documents::suggestions;
 use crate::error::{AppError, AppResult};
@@ -29,9 +30,6 @@ use crate::sync::locked;
 use super::{CallKind, Runs};
 
 pub const ASSET_CHUNK_BYTES: u64 = 1024 * 1024;
-
-/// The largest file a Trait may write with `asset.write`.
-pub const MAX_WRITE_BYTES: usize = 32 * 1024 * 1024;
 
 #[derive(Deserialize)]
 struct ComponentAddParams {
@@ -111,13 +109,13 @@ impl Place {
 /// The bytes of a written Asset, refused with `invalid_input` past `MAX_WRITE_BYTES`.
 fn decode_asset(data: &str) -> AppResult<Vec<u8>> {
     let too_large = || AppError::invalid_input("A file a Trait writes may be at most 32 MiB.");
-    if data.len() / 4 * 3 > MAX_WRITE_BYTES + 3 {
+    if data.len() / 4 * 3 > assets::MAX_WRITE_BYTES + 3 {
         return Err(too_large());
     }
     let bytes = BASE64
         .decode(data)
         .map_err(|_| AppError::invalid_input("The file's data is not valid base64."))?;
-    if bytes.len() > MAX_WRITE_BYTES {
+    if bytes.len() > assets::MAX_WRITE_BYTES {
         return Err(too_large());
     }
     Ok(bytes)
@@ -172,7 +170,7 @@ fn show_document(place: &Place, asset_id: Uuid) -> AppResult<()> {
         source_asset_id: None,
     };
     let step_id = Some(place.step_id.as_str());
-    conversations::add_core_component(&place.project, place.reply, step_id, card)?;
+    conversations::components::add_core_component(&place.project, place.reply, step_id, card)?;
     Ok(())
 }
 
@@ -185,8 +183,9 @@ fn add_component(place: &Place, p: ComponentAddParams) -> AppResult<Value> {
         source_asset_id: p.source_asset_id,
     };
     let step_id = Some(place.step_id.as_str());
-    let id = conversations::add_component(&place.project, place.reply, step_id, component)
-        .map_err(reply_ended)?;
+    let id =
+        conversations::components::add_component(&place.project, place.reply, step_id, component)
+            .map_err(reply_ended)?;
     Ok(json!({ "component_id": id }))
 }
 
@@ -324,7 +323,7 @@ impl Runs {
         }
         let bytes = decode_asset(&p.data)?;
         let file = (p.name.as_str(), p.media_type.as_str(), bytes.as_slice());
-        let asset = conversations::attach_generated(
+        let asset = conversations::components::attach_generated(
             &place.project,
             place.reply,
             &place.author,
@@ -338,9 +337,13 @@ impl Runs {
     fn write_document(&self, place: &Place, p: DocumentWriteParams) -> AppResult<Value> {
         self.document_allowed()?;
         let document = (p.title.as_str(), p.body.as_str());
-        let asset =
-            conversations::attach_document(&place.project, place.reply, &place.author, document)
-                .map_err(reply_ended)?;
+        let asset = conversations::components::attach_document(
+            &place.project,
+            place.reply,
+            &place.author,
+            document,
+        )
+        .map_err(reply_ended)?;
         Ok(json!({ "asset": asset }))
     }
 
@@ -385,8 +388,9 @@ mod tests {
         let content: Vec<u8> = (0..(ASSET_CHUNK_BYTES * 5 / 2))
             .map(|i| (i % 251) as u8)
             .collect();
-        let store =
-            |project| assets::import_bytes(project, "trial.bin", "", &content, &user()).unwrap();
+        let store = |project| {
+            assets::import::import_bytes(project, "trial.bin", "", &content, &user()).unwrap()
+        };
         let asset = store(&f.project);
 
         let mut read = Vec::new();

@@ -390,7 +390,8 @@ mod tests {
     fn a_suggestion_is_refused_without_one_passage_of_a_document() {
         let (_dir, project) = temp_project();
         let report = document(&project, &format!("{SENTENCE} Huancayo again."));
-        let csv = assets::import_bytes(&project, "trial.csv", "text/csv", b"a,b", &user()).unwrap();
+        let csv = assets::import::import_bytes(&project, "trial.csv", "text/csv", b"a,b", &user())
+            .unwrap();
         let large = "x".repeat(MAX_TEXT_BYTES + 1);
         let refusals = [
             (csv.id, "a,b", "y", "not_a_document"),

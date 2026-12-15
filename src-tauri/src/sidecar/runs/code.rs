@@ -9,7 +9,8 @@ use uuid::Uuid;
 use crate::accounts::settings::CodeApproval;
 use crate::code_runs::on_device::POLL;
 use crate::code_runs::{self, Dropped, InputFile, Job, Outcome, TIME_LIMIT};
-use crate::conversations::{self, NewComponent};
+use crate::conversations;
+use crate::conversations::components::NewComponent;
 use crate::error::{AppError, AppResult};
 use crate::library::{CODE_ADAPTER, Library};
 use crate::projects::assets;
@@ -49,7 +50,12 @@ impl Runs {
         if !self.approve(place, &p.code, *locked(&self.code_approval), &stop)? {
             return Ok(json!({ "declined": true }));
         }
-        let _ = conversations::append_progress(&place.project, place.reply, "Running code", None);
+        let _ = conversations::replies::append_progress(
+            &place.project,
+            place.reply,
+            "Running code",
+            None,
+        );
         let job = Job {
             code: p.code,
             inputs,
@@ -75,14 +81,23 @@ impl Runs {
     ) -> AppResult<bool> {
         let shown = code_run_component(code, approval);
         let step_id = Some(place.step_id.as_str());
-        let component_id =
-            conversations::add_core_component(&place.project, place.reply, step_id, shown)
-                .map_err(reply_ended)?;
+        let component_id = conversations::components::add_core_component(
+            &place.project,
+            place.reply,
+            step_id,
+            shown,
+        )
+        .map_err(reply_ended)?;
         match approval {
             CodeApproval::Automatic => Ok(true),
             CodeApproval::Ask => {
                 let waiting = "Waiting for you to approve the code";
-                let _ = conversations::append_progress(&place.project, place.reply, waiting, None);
+                let _ = conversations::replies::append_progress(
+                    &place.project,
+                    place.reply,
+                    waiting,
+                    None,
+                );
                 self.wait_for_answer(component_id, stop)
             }
         }
@@ -122,7 +137,8 @@ impl Runs {
                     "This code is no longer waiting for an answer.",
                 )
             })?;
-        let recorded = conversations::answer_code_run(project, message_id, component_id, approved);
+        let recorded =
+            conversations::pauses::answer_code_run(project, message_id, component_id, approved);
         let _ = waiting.send(approved && recorded.is_ok());
         recorded
     }
@@ -175,7 +191,7 @@ fn save_outputs(place: &Place, outcome: &Outcome) -> AppResult<Vec<AssetRef>> {
         .map(|file| {
             let bytes = std::fs::read(&file.path)?;
             let generated = (file.name.as_str(), "", bytes.as_slice());
-            conversations::attach_generated(
+            conversations::components::attach_generated(
                 &place.project,
                 place.reply,
                 &place.author,
@@ -191,7 +207,7 @@ fn show_output(place: &Place, outcome: &Outcome, saved: &[AssetRef]) -> AppResul
     let (printed, full) = match cut(&outcome.printed, MAX_SHOWN_CHARS) {
         Some(shown) => {
             let file = ("output.txt", "text/plain", outcome.printed.as_bytes());
-            let asset = conversations::attach_generated(
+            let asset = conversations::components::attach_generated(
                 &place.project,
                 place.reply,
                 &place.author,
@@ -218,7 +234,12 @@ fn show_output(place: &Place, outcome: &Outcome, saved: &[AssetRef]) -> AppResul
         }),
         source_asset_id: full,
     };
-    conversations::add_core_component(&place.project, place.reply, Some(&place.step_id), card)?;
+    conversations::components::add_core_component(
+        &place.project,
+        place.reply,
+        Some(&place.step_id),
+        card,
+    )?;
     Ok(())
 }
 
@@ -266,9 +287,14 @@ mod tests {
     #[test]
     fn only_a_code_trait_runs_code_and_only_on_files_it_may_read() {
         let f = quick();
-        let elsewhere =
-            assets::import_bytes(&f.project, "trial.csv", "text/csv", b"yield\n1\n", &user())
-                .unwrap();
+        let elsewhere = assets::import::import_bytes(
+            &f.project,
+            "trial.csv",
+            "text/csv",
+            b"yield\n1\n",
+            &user(),
+        )
+        .unwrap();
         let run = json!({ "code": "print(1)", "inputs": [elsewhere.id] });
 
         let (prompt_call, _) = f.start_call("prompt");

@@ -141,9 +141,16 @@ Risks, follow-ups, decisions the reviewer should know about, screenshots.
   a package that is slow to load and that most runs never use, or an import that must run
   after something else (such as reserving stdout in the sidecar). In TypeScript the
   equivalent is a dynamic `import()`, used only to split off code that loads on demand.
+- Name a file after what it holds, so a reader can guess the file from the feature.
+- Dependencies point one way: a lower module (storage, Assets) never calls a higher one
+  (Conversations, the commands). When two modules need each other, the shared piece moves.
+- Write code directly: no function that only forwards a call, no trait or interface with one
+  implementation.
 - Write a block of code once: its second copy becomes a helper in the file of its concern, never
-  in a catch-all module.
-- Read rows and other positional data into named structs or types, not tuples of more than three.
+  in a catch-all module. Merge only code that does the same thing; code that only looks alike
+  stays apart.
+- When a linter rule makes code read worse than a person would write it, raise it with the user;
+  whether the rule changes or the code does is decided case by case.
 - A function that does several things in turn is split into named steps.
 - Delete code nothing calls, exports nothing imports, and code that exists only for a test.
 
@@ -166,6 +173,7 @@ feature once would show working; what the compiler or `tsc` catches; version num
 constants, one-line lookups and the content of the built-in library; what a dependency already
 guarantees (testing how our code uses it is fine); anything that needs a fake AI model.
 
+- Add a test only when the user agreed to it.
 - At most one test per guarded behaviour, with the smallest input that shows it; cases of one
   rule go in one test.
 - No skipped or `#[ignore]`d tests, and no code that exists only for a test.

@@ -293,6 +293,7 @@ mod tests {
     use super::super::test_support::{quick, start_draft, start_route, start_summary, wait_for};
     use super::super::*;
     use super::*;
+    use crate::sidecar::link::SidecarFrame;
 
     #[test]
     fn routing_and_summary_requests_time_out_or_end_with_the_sidecar() {

@@ -524,11 +524,6 @@ fn branch_problems(at: &str, branches: &[Branch]) -> Vec<String> {
 mod tests {
     use super::*;
 
-    #[test]
-    fn the_builtin_library_has_no_problems() {
-        assert_eq!(Library::builtin().problems(), Vec::<String>::new());
-    }
-
     /// A valid user-made Trait named `name`.
     pub(crate) fn user_trait(name: &str) -> TraitDef {
         TraitDef {

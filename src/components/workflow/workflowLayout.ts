@@ -184,7 +184,7 @@ class Builder {
 
 /** The start and end pills' IDs. Step IDs never hold a ":", so they can't clash. */
 const START_ID = ":start";
-export const END_ID = ":end";
+const END_ID = ":end";
 
 /** The canvas for a Workflow: a "When invoked" start, its Steps from top to bottom, and a
  * "Reply in conversation" end, centred on x = 0. */

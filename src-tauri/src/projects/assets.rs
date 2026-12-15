@@ -1,23 +1,25 @@
 //! The per-Project Asset registry. A visible Asset's file is `assets/<name>`, a hidden one's
 //! `assets/.hidden/<name>`; names are unique among each, ignoring case.
 
-use std::collections::{HashMap, HashSet};
+pub mod files;
+pub mod import;
+pub mod names;
+
 use std::path::{Path, PathBuf};
 
+use import::import_bytes;
+use names::{check_name, free_name, free_name_except, generated_name, renamed, taken_names};
 use rusqlite::{OptionalExtension, params};
 use serde::{Deserialize, Serialize};
-use unicode_normalization::UnicodeNormalization;
-use unicode_normalization::char::is_combining_mark;
 use uuid::Uuid;
 
-use crate::conversations;
-use crate::documents::comments;
 use crate::error::{AppError, AppResult};
-use crate::projects::store::{Project, ProjectState, parse_id, unreadable};
+use crate::projects::store::{Project, ProjectState, parse_id};
 use crate::projects::versions::{self, StoredContent, VersionReason};
-use crate::protocol::{
-    AssetRef, Author, AuthorKind, TextComponent, TextComponentKind, new_id, now_ms,
-};
+use crate::protocol::{AssetRef, Author, AuthorKind, new_id, now_ms};
+
+/// The largest file a Trait may write with `asset.write`.
+pub const MAX_WRITE_BYTES: usize = 32 * 1024 * 1024;
 
 /// Where an Asset downloaded from outside the Project came from.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -51,7 +53,7 @@ impl AssetSource {
         }
     }
 
-    pub(crate) fn parse(value: &str) -> Option<Self> {
+    fn parse(value: &str) -> Option<Self> {
         [
             AssetSource::Upload,
             AssetSource::Generated,
@@ -60,199 +62,6 @@ impl AssetSource {
         .into_iter()
         .find(|source| source.as_str() == value)
     }
-}
-
-/// Copies a file the user picked into the Project; the original is only read.
-pub fn import(project: &Project, source: &Path, user: &Author) -> AppResult<Added> {
-    let name = source
-        .file_name()
-        .map(|n| n.to_string_lossy().to_string())
-        .filter(|n| !n.is_empty())
-        .ok_or_else(|| AppError::invalid_input("The selected item is not a file."))?;
-    add(
-        project,
-        Incoming {
-            source: source.to_path_buf(),
-            name,
-            kind: AssetSource::Upload,
-            author: user.clone(),
-            origin: None,
-            owns_source: false,
-        },
-    )
-}
-
-/// Copies a downloaded file into the Project as `name` and records where it came from.
-pub fn import_downloaded(
-    project: &Project,
-    source: PathBuf,
-    name: &str,
-    user: &Author,
-    origin: AssetOrigin,
-) -> AppResult<Added> {
-    let kind = match origin {
-        AssetOrigin::Dataverse { .. } => AssetSource::Dataverse,
-    };
-    let incoming = Incoming {
-        source,
-        name: name.to_string(),
-        kind,
-        author: user.clone(),
-        origin: Some(origin),
-        owns_source: true,
-    };
-    check_name(name)?;
-    add(project, incoming)
-}
-
-#[derive(Debug)]
-pub struct Incoming {
-    source: PathBuf,
-    name: String,
-    kind: AssetSource,
-    author: Author,
-    origin: Option<AssetOrigin>,
-    owns_source: bool,
-}
-
-impl Incoming {
-    pub fn name(&self) -> &str {
-        &self.name
-    }
-}
-
-impl Drop for Incoming {
-    fn drop(&mut self) {
-        if self.owns_source {
-            let _ = std::fs::remove_file(&self.source);
-        }
-    }
-}
-
-#[derive(Debug)]
-pub enum Added {
-    Stored(AssetRef),
-    Taken(Incoming),
-}
-
-#[derive(Debug, Clone, Copy, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum TakenChoice {
-    Replace,
-    KeepBoth,
-    Cancel,
-}
-
-fn add(project: &Project, incoming: Incoming) -> AppResult<Added> {
-    if !incoming.source.is_file() {
-        return Err(AppError::invalid_input("The selected item is not a file."));
-    }
-    match named(project, &incoming.name, false)? {
-        Some((_, rel_path)) if is_present(project, &rel_path) => Ok(Added::Taken(incoming)),
-        Some(missing) => refill_from(project, missing, &incoming).map(Added::Stored),
-        None => copy_in(project, &incoming).map(Added::Stored),
-    }
-}
-
-pub fn resolve_taken(
-    project: &Project,
-    incoming: Incoming,
-    choice: TakenChoice,
-) -> AppResult<Option<AssetRef>> {
-    match choice {
-        TakenChoice::Cancel => Ok(None),
-        TakenChoice::KeepBoth => copy_in(project, &incoming).map(Some),
-        TakenChoice::Replace => match named(project, &incoming.name, false)? {
-            Some(existing) => refill_from(project, existing, &incoming).map(Some),
-            None => copy_in(project, &incoming).map(Some),
-        },
-    }
-}
-
-fn refill_from(
-    project: &Project,
-    existing: (AssetRef, String),
-    incoming: &Incoming,
-) -> AppResult<AssetRef> {
-    refill(
-        project,
-        existing,
-        Content::File(&incoming.source),
-        incoming.kind,
-        &incoming.author,
-    )
-}
-
-/// Assets downloaded from CIP's Dataverse, keyed by their file ID there.
-pub fn dataverse_files(state: &ProjectState) -> AppResult<HashMap<u64, AssetRef>> {
-    let mut stmt = state.conn.prepare(
-        "SELECT id, name, media_type, size_bytes, origin FROM assets \
-         WHERE source = 'dataverse' AND origin IS NOT NULL",
-    )?;
-    let rows = stmt.query_map([], |row| {
-        let id: String = row.get(0)?;
-        Ok((
-            id,
-            row.get(1)?,
-            row.get(2)?,
-            row.get(3)?,
-            row.get::<_, String>(4)?,
-        ))
-    })?;
-    let mut found = HashMap::new();
-    for row in rows {
-        let (id, name, media_type, size_bytes, origin) = row?;
-        let (Ok(id), Ok(AssetOrigin::Dataverse { file_id, .. })) =
-            (Uuid::parse_str(&id), serde_json::from_str(&origin))
-        else {
-            continue;
-        };
-        found.insert(
-            file_id,
-            AssetRef {
-                id,
-                name,
-                media_type,
-                size_bytes,
-            },
-        );
-    }
-    Ok(found)
-}
-
-/// Copies the incoming file into `assets` as its name, or its next free suffix, and registers it.
-fn copy_in(project: &Project, incoming: &Incoming) -> AppResult<AssetRef> {
-    let name = free_name(&project.lock(), &incoming.name, false)?;
-    let rel_path = rel_path(&name, false);
-    let destination = project.paths.resolve(&rel_path)?;
-    if let Some(parent) = destination.parent() {
-        std::fs::create_dir_all(parent)?;
-    }
-    std::fs::copy(&incoming.source, &destination)?;
-    let result = (|| -> AppResult<AssetRef> {
-        let stored = versions::keep_file(project, &destination)?;
-        let mtime = versions::file_mtime(&destination);
-        let media_type = media_type_of(&name);
-        let asset = AssetRef {
-            id: new_id(),
-            name,
-            media_type,
-            size_bytes: stored.size_bytes,
-        };
-        let source = (incoming.kind, &incoming.author);
-        register(
-            project,
-            asset,
-            source,
-            &rel_path,
-            incoming.origin.as_ref(),
-            false,
-            (&stored, mtime),
-        )
-    })();
-    result.inspect_err(|_| {
-        let _ = std::fs::remove_file(&destination);
-    })
 }
 
 fn is_present(project: &Project, rel_path: &str) -> bool {
@@ -403,27 +212,6 @@ fn rel_path(name: &str, hidden: bool) -> String {
     }
 }
 
-/// Skips folders. Every path must be one of `dropped`, the paths the OS reported for the latest
-/// drop, so the UI cannot name a file of its own.
-pub fn import_dropped(
-    project: &Project,
-    paths: &[PathBuf],
-    dropped: &[PathBuf],
-    user: &Author,
-) -> AppResult<Vec<Added>> {
-    if let Some(path) = paths.iter().find(|path| !dropped.contains(path)) {
-        return Err(AppError::invalid_input(format!(
-            "{} was not dropped on Mini-Me.",
-            path.display()
-        )));
-    }
-    paths
-        .iter()
-        .filter(|path| path.is_file())
-        .map(|path| import(project, path, user))
-        .collect()
-}
-
 /// Media types every webview the app runs in can draw as an image.
 pub const IMAGE_TYPES: [&str; 5] = [
     "image/png",
@@ -446,116 +234,6 @@ pub fn read_image(project: &Project, id: Uuid) -> AppResult<(String, Vec<u8>)> {
     Ok((asset.media_type, std::fs::read(file_path(project, id)?)?))
 }
 
-/// Characters Windows does not allow in file names, besides the path separators.
-const FORBIDDEN_IN_NAMES: &[char] = &['<', '>', ':', '"', '|', '?', '*'];
-
-/// Names Windows reserves for devices, with or without an extension (`NUL`, `nul.txt`).
-const WINDOWS_DEVICES: &[&str] = &[
-    "CON", "PRN", "AUX", "NUL", "COM1", "COM2", "COM3", "COM4", "COM5", "COM6", "COM7", "COM8",
-    "COM9", "LPT1", "LPT2", "LPT3", "LPT4", "LPT5", "LPT6", "LPT7", "LPT8", "LPT9",
-];
-
-/// Refuses an Asset name that is empty, over 255 characters, or could leave its folder or fail on
-/// Windows.
-pub fn check_name(name: &str) -> AppResult<()> {
-    let stem = name.split('.').next().unwrap_or_default().trim_end();
-    let invalid = name.is_empty()
-        || name.chars().count() > 255
-        || name == "."
-        || name == ".."
-        || name.contains(['/', '\\'])
-        || name.contains(FORBIDDEN_IN_NAMES)
-        || name.chars().any(char::is_control)
-        || name.ends_with(['.', ' '])
-        || WINDOWS_DEVICES
-            .iter()
-            .any(|device| stem.eq_ignore_ascii_case(device));
-    if invalid {
-        return Err(AppError::invalid_input(format!(
-            "\"{name}\" cannot be used as a file name in a Project."
-        )));
-    }
-    Ok(())
-}
-
-pub(crate) fn split_extension(name: &str) -> (&str, Option<&str>) {
-    match name.rfind('.') {
-        Some(dot) if dot > 0 => (&name[..dot], Some(&name[dot + 1..])),
-        _ => (name, None),
-    }
-}
-
-fn ascii_words(text: &str) -> String {
-    let mut words = String::new();
-    for c in text.nfd().filter(|c| !is_combining_mark(*c)) {
-        if c.is_ascii_alphanumeric() {
-            words.push(c.to_ascii_lowercase());
-        } else if !words.is_empty() && !words.ends_with('_') {
-            words.push('_');
-        }
-    }
-    words.trim_end_matches('_').to_string()
-}
-
-pub fn generated_name(name: &str) -> String {
-    let (stem, extension) = split_extension(name.trim());
-    let stem = match ascii_words(stem) {
-        words if words.is_empty() => "file".to_string(),
-        words => words,
-    };
-    match extension.map(ascii_words).filter(|e| !e.is_empty()) {
-        Some(extension) => format!("{stem}.{extension}"),
-        None => stem,
-    }
-}
-
-fn taken_names(
-    state: &ProjectState,
-    hidden: bool,
-    except: Option<Uuid>,
-) -> AppResult<HashSet<String>> {
-    let mut stmt = state
-        .conn
-        .prepare("SELECT id, name FROM assets WHERE hidden = ?1")?;
-    let rows = stmt.query_map(params![hidden], |row| {
-        Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
-    })?;
-    let except = except.map(|id| id.to_string());
-    let mut names = HashSet::new();
-    for row in rows {
-        let (id, name) = row?;
-        if except.as_deref() != Some(id.as_str()) {
-            names.insert(name.to_lowercase());
-        }
-    }
-    Ok(names)
-}
-
-pub fn free_name(state: &ProjectState, name: &str, hidden: bool) -> AppResult<String> {
-    free_name_except(state, name, hidden, None)
-}
-
-fn free_name_except(
-    state: &ProjectState,
-    name: &str,
-    hidden: bool,
-    except: Option<Uuid>,
-) -> AppResult<String> {
-    let taken = taken_names(state, hidden, except)?;
-    if !taken.contains(&name.to_lowercase()) {
-        return Ok(name.to_string());
-    }
-    let (stem, extension) = split_extension(name);
-    let numbered = |n: u32| match extension {
-        Some(extension) => format!("{stem}-{n}.{extension}"),
-        None => format!("{stem}-{n}"),
-    };
-    Ok((1..)
-        .map(numbered)
-        .find(|candidate| !taken.contains(&candidate.to_lowercase()))
-        .expect("an unbounded range always yields a free name"))
-}
-
 /// Stores a file the app made, such as a Trait's output, as a `generated` Asset. An empty
 /// `media_type` is guessed from the name. A `hidden` Asset is never listed to the user.
 pub fn write_generated(
@@ -574,63 +252,6 @@ pub fn write_generated(
         (AssetSource::Generated, author),
         hidden,
     )
-}
-
-/// Stores bytes the user pasted or started, such as a blank document, as an `upload` Asset.
-pub fn import_bytes(
-    project: &Project,
-    name: &str,
-    media_type: &str,
-    bytes: &[u8],
-    user: &Author,
-) -> AppResult<AssetRef> {
-    store(
-        project,
-        name,
-        media_type,
-        bytes,
-        (AssetSource::Upload, user),
-        false,
-    )
-}
-
-/// The title plus `.csv` in the generated format, or `table.csv` without one. A title that is a
-/// table file's name loses its extension, so `trial.csv` is not saved as `trial_csv.csv`.
-pub fn table_file_name(title: &str) -> String {
-    let title = title.trim();
-    let lower = title.to_lowercase();
-    let title = [".csv", ".tsv", ".xlsx", ".xls"]
-        .iter()
-        .find(|extension| lower.ends_with(*extension) && lower.len() > extension.len())
-        .map_or(title, |extension| &title[..title.len() - extension.len()]);
-    generated_name(&format!(
-        "{}.csv",
-        if title.is_empty() { "table" } else { title }
-    ))
-}
-
-pub fn chart_file_name(title: &str) -> String {
-    let title = title.trim();
-    generated_name(&format!(
-        "{}.svg",
-        if title.is_empty() { "chart" } else { title }
-    ))
-}
-
-/// The clipboard's file name when usable, else `pasted_image` with `media_type`'s usual extension.
-pub fn pasted_name(clipboard_name: &str, media_type: &str) -> String {
-    let clipboard_name = clipboard_name.trim();
-    if !clipboard_name.is_empty() && check_name(clipboard_name).is_ok() {
-        return clipboard_name.to_string();
-    }
-    let extension = match media_type {
-        "image/jpeg" => Some("jpg"),
-        other => mime_guess::get_mime_extensions_str(other).and_then(|e| e.first().copied()),
-    };
-    match extension {
-        Some(extension) => format!("pasted_image.{extension}"),
-        None => "pasted_image".to_string(),
-    }
 }
 
 /// Writes `bytes` under `name`, or its next free suffix, and registers them. An empty
@@ -679,26 +300,6 @@ fn store(
     .inspect_err(|_| {
         let _ = std::fs::remove_file(&destination);
     })
-}
-
-/// The new name for `current`: its extension stays, whether or not `typed` repeats it.
-fn renamed(current: &str, typed: &str) -> String {
-    let typed = typed.trim();
-    let Some(extension) = Path::new(current).extension().and_then(|e| e.to_str()) else {
-        return typed.to_string();
-    };
-    let dotted = format!(".{extension}");
-    let repeats = typed
-        .len()
-        .checked_sub(dotted.len())
-        .and_then(|from| typed.get(from..))
-        .is_some_and(|tail| tail.eq_ignore_ascii_case(&dotted));
-    let stem = if repeats {
-        &typed[..typed.len() - dotted.len()]
-    } else {
-        typed
-    };
-    format!("{stem}{dotted}")
 }
 
 /// Keeps the extension and the ID, so references to the file keep working.
@@ -867,24 +468,11 @@ fn present_file_path(project: &Project, id: Uuid) -> AppResult<Option<PathBuf>> 
     }
 }
 
-/// Deletes the file, its versions and a document's comment threads, keeping its record so
-/// references show it as missing; running replies on those threads must be stopped first.
+/// Deletes the file and its versions, keeping its record so references show it as missing.
 pub fn delete(project: &Project, id: Uuid) -> AppResult<()> {
     let path = present_file_path(project, id)?;
     if let Some(path) = path {
         std::fs::remove_file(path)?;
-    }
-    let threads: Vec<String> = {
-        let state = project.lock();
-        let mut stmt = state
-            .conn
-            .prepare("SELECT conversation_id FROM comment_threads WHERE asset_id = ?1")?;
-        let rows = stmt.query_map(params![id.to_string()], |row| row.get(0))?;
-        rows.collect::<Result<_, _>>()?
-    };
-    for thread in threads {
-        let thread = Uuid::parse_str(&thread).map_err(|_| AppError::storage("bad thread ID"))?;
-        conversations::delete(project, thread)?;
     }
     let orphaned = {
         let state = project.lock();
@@ -919,7 +507,7 @@ pub fn remove(project: &Project, id: Uuid) -> AppResult<()> {
     Ok(())
 }
 
-pub(crate) fn creation_reason(source: AssetSource) -> VersionReason {
+fn creation_reason(source: AssetSource) -> VersionReason {
     match source {
         AssetSource::Generated => VersionReason::Saved,
         AssetSource::Upload | AssetSource::Dataverse => VersionReason::Added,
@@ -1019,182 +607,6 @@ pub fn list(project: &Project, query: Option<&str>) -> AppResult<Vec<AssetRef>> 
     Ok(assets)
 }
 
-/// An Asset as the Project's Files screen lists it.
-#[derive(Debug, Clone, PartialEq, Serialize)]
-pub struct FileEntry {
-    #[serde(flatten)]
-    pub asset: AssetRef,
-    pub source: AssetSource,
-    /// Where a downloaded file came from.
-    pub origin: Option<AssetOrigin>,
-    /// When the Asset was registered, in milliseconds since the epoch.
-    pub created_at: i64,
-    /// When its file last changed, in milliseconds since the epoch; none when the file is missing.
-    pub modified_at: Option<i64>,
-    /// None for a file whose author was never recorded.
-    pub added_by: Option<Author>,
-    /// Conversations whose messages attach or reference the Asset, in order of first appearance.
-    pub used_in: Vec<ConversationRef>,
-    /// Undeleted versions recorded for the Asset.
-    pub version_count: i64,
-    /// Highest version number recorded for the Asset, for the `Vn` badge.
-    pub current_version: i64,
-    /// True when undeleted versions reached the configured limit since the last Keep-all answer.
-    pub version_limit_due: bool,
-}
-
-#[derive(Debug, Clone, PartialEq, Serialize)]
-pub struct ConversationRef {
-    pub id: Uuid,
-    pub title: String,
-}
-
-/// Every Asset of the Project the user can see, newest first, with who added it and where it is
-/// used.
-pub fn project_files(project: &Project, version_limit: u32) -> AppResult<Vec<FileEntry>> {
-    let rows = visible_asset_rows(&project.lock())?;
-    let mut entries = file_entries(project, rows)?;
-    let state = project.lock();
-    add_used_in(&state, &mut entries)?;
-    let summaries = versions::summaries(&state, version_limit)?;
-    for entry in &mut entries {
-        if let Some(summary) = summaries.get(&entry.asset.id) {
-            entry.version_count = summary.count;
-            entry.current_version = summary.current_number;
-            entry.version_limit_due = summary.limit_due;
-        }
-    }
-    Ok(entries)
-}
-
-struct AssetRow {
-    id: String,
-    name: String,
-    media_type: String,
-    source: String,
-    created_at: i64,
-    rel_path: String,
-    added_by_kind: Option<String>,
-    added_by_id: Option<String>,
-    origin: Option<String>,
-}
-
-fn visible_asset_rows(state: &ProjectState) -> AppResult<Vec<AssetRow>> {
-    let mut stmt = state.conn.prepare(
-        "SELECT id, name, media_type, source, created_at, rel_path, \
-         added_by_kind, added_by_id, origin FROM assets WHERE hidden = 0 \
-         ORDER BY created_at DESC",
-    )?;
-    let rows = stmt.query_map([], |row| {
-        Ok(AssetRow {
-            id: row.get(0)?,
-            name: row.get(1)?,
-            media_type: row.get(2)?,
-            source: row.get(3)?,
-            created_at: row.get(4)?,
-            rel_path: row.get(5)?,
-            added_by_kind: row.get(6)?,
-            added_by_id: row.get(7)?,
-            origin: row.get(8)?,
-        })
-    })?;
-    Ok(rows.collect::<Result<_, _>>()?)
-}
-
-/// Every Asset the user can see whose file exists, newest first, with `used_in` left empty.
-fn file_entries(project: &Project, rows: Vec<AssetRow>) -> AppResult<Vec<FileEntry>> {
-    let mut entries = Vec::new();
-    for row in rows {
-        let id = parse_id(&row.id, "ID")?;
-        let size_bytes = match versions::check(project, id) {
-            Ok(Some(size_bytes)) => size_bytes,
-            Ok(None) => continue,
-            Err(error) if error.code == "not_found" => continue,
-            Err(error) => return Err(error),
-        };
-        let modified_at = project
-            .paths
-            .resolve(&row.rel_path)
-            .ok()
-            .and_then(|path| std::fs::metadata(path).ok())
-            .and_then(|m| m.modified().ok())
-            .and_then(|time| time.duration_since(std::time::UNIX_EPOCH).ok())
-            .map(|since| since.as_millis() as i64);
-        entries.push(FileEntry {
-            asset: AssetRef {
-                id,
-                name: row.name,
-                media_type: row.media_type,
-                size_bytes,
-            },
-            source: AssetSource::parse(&row.source).ok_or_else(|| unreadable("Asset"))?,
-            origin: row.origin.and_then(|o| serde_json::from_str(&o).ok()),
-            created_at: row.created_at,
-            modified_at,
-            added_by: parse_author(row.added_by_kind, row.added_by_id),
-            used_in: Vec::new(),
-            version_count: 0,
-            current_version: 0,
-            version_limit_due: false,
-        });
-    }
-    Ok(entries)
-}
-
-/// Stores `size_bytes` as the Asset's size, since its file can change outside the app; returns it.
-pub fn keep_size(state: &ProjectState, id: Uuid, size_bytes: i64) -> AppResult<i64> {
-    state.conn.execute(
-        "UPDATE assets SET size_bytes = ?1 WHERE id = ?2 AND size_bytes != ?1",
-        params![size_bytes, id.to_string()],
-    )?;
-    Ok(size_bytes)
-}
-
-fn add_used_in(state: &ProjectState, entries: &mut [FileEntry]) -> AppResult<()> {
-    let index: HashMap<Uuid, usize> = entries
-        .iter()
-        .enumerate()
-        .map(|(i, e)| (e.asset.id, i))
-        .collect();
-    let mut stmt = state.conn.prepare(&format!(
-        "SELECT m.conversation_id, c.title, m.attachments, m.text_components FROM messages m \
-         JOIN conversations c ON c.id = m.conversation_id WHERE {} ORDER BY m.rowid",
-        comments::not_a_thread("c.id")
-    ))?;
-    let rows = stmt.query_map([], |row| {
-        Ok((
-            row.get::<_, String>(0)?,
-            row.get::<_, String>(1)?,
-            row.get::<_, String>(2)?,
-            row.get::<_, String>(3)?,
-        ))
-    })?;
-    for row in rows {
-        let (conversation, title, attachments, text_components) = row?;
-        let conversation = parse_id(&conversation, "ID")?;
-        let attached: Vec<AssetRef> = serde_json::from_str(&attachments)?;
-        let referenced: Vec<TextComponent> = serde_json::from_str(&text_components)?;
-        let ids = attached.iter().map(|a| a.id).chain(
-            referenced
-                .iter()
-                .filter(|t| t.kind == TextComponentKind::Asset)
-                .map(|t| t.id),
-        );
-        for id in ids {
-            let Some(entry) = index.get(&id).map(|&i| &mut entries[i]) else {
-                continue;
-            };
-            if !entry.used_in.iter().any(|c| c.id == conversation) {
-                entry.used_in.push(ConversationRef {
-                    id: conversation,
-                    title: title.clone(),
-                });
-            }
-        }
-    }
-    Ok(())
-}
-
 /// None for a file whose author was never recorded.
 pub fn added_by(project: &Project, id: Uuid) -> AppResult<Option<Author>> {
     let (kind, author_id) = project.lock().conn.query_row(
@@ -1202,11 +614,11 @@ pub fn added_by(project: &Project, id: Uuid) -> AppResult<Option<Author>> {
         params![id.to_string()],
         |row| Ok((row.get(0)?, row.get(1)?)),
     )?;
-    Ok(parse_author(kind, author_id))
+    Ok(author(kind, author_id))
 }
 
 /// The author stored in an Asset's `added_by_kind` and `added_by_id` columns.
-pub(crate) fn parse_author(kind: Option<String>, id: Option<String>) -> Option<Author> {
+fn author(kind: Option<String>, id: Option<String>) -> Option<Author> {
     Some(Author {
         kind: AuthorKind::parse(&kind?)?,
         id: id?,
@@ -1237,6 +649,7 @@ pub fn file_path(project: &Project, id: Uuid) -> AppResult<PathBuf> {
 
 #[cfg(test)]
 mod tests {
+    use super::import::{Added, import_downloaded, import_dropped};
     use super::*;
     use crate::projects::test_support::{temp_project, user};
 
@@ -1311,140 +724,5 @@ mod tests {
         let err = import_dropped(&project, &[file, other], &dropped, &user()).unwrap_err();
         assert_eq!(err.code, "invalid_input");
         assert_eq!(list(&project, None).unwrap().len(), 1);
-    }
-
-    #[test]
-    fn replace_keeps_prior_content_including_outside_edits() {
-        #[derive(Debug, PartialEq)]
-        struct Recorded {
-            number: i64,
-            reason: String,
-            author_kind: Option<String>,
-            bytes: Vec<u8>,
-        }
-        struct Row {
-            number: i64,
-            hash: String,
-            reason: String,
-            author_kind: Option<String>,
-        }
-
-        let (dir, project) = temp_project();
-        let history = |asset_id: Uuid| -> Vec<Recorded> {
-            let rows: Vec<Row> = {
-                let state = project.lock();
-                let mut stmt = state
-                    .conn
-                    .prepare(
-                        "SELECT number, hash, reason, author_kind FROM asset_versions \
-                         WHERE asset_id = ?1 ORDER BY number",
-                    )
-                    .unwrap();
-                let mapped = stmt
-                    .query_map(params![asset_id.to_string()], |row| {
-                        Ok(Row {
-                            number: row.get(0)?,
-                            hash: row.get(1)?,
-                            reason: row.get(2)?,
-                            author_kind: row.get(3)?,
-                        })
-                    })
-                    .unwrap();
-                mapped.collect::<Result<_, _>>().unwrap()
-            };
-            rows.into_iter()
-                .map(|row| {
-                    let hash = versions::Hash::parse(&row.hash).unwrap();
-                    let bytes =
-                        std::fs::read(versions::content_path(&project, &hash).unwrap()).unwrap();
-                    Recorded {
-                        number: row.number,
-                        reason: row.reason,
-                        author_kind: row.author_kind,
-                        bytes,
-                    }
-                })
-                .collect()
-        };
-        let expected =
-            |number: i64, reason: &str, author_kind: Option<&str>, bytes: &[u8]| Recorded {
-                number,
-                reason: reason.into(),
-                author_kind: author_kind.map(str::to_string),
-                bytes: bytes.to_vec(),
-            };
-
-        let incoming = dir.path().join("field-trial.csv");
-        std::fs::write(&incoming, b"original").unwrap();
-        let Added::Stored(asset) = import(&project, &incoming, &user()).unwrap() else {
-            panic!("expected new asset");
-        };
-
-        let replace_with = |bytes: &[u8]| {
-            std::fs::write(&incoming, bytes).unwrap();
-            let Added::Taken(taken) = import(&project, &incoming, &user()).unwrap() else {
-                panic!("expected taken name");
-            };
-            resolve_taken(&project, taken, TakenChoice::Replace)
-                .unwrap()
-                .unwrap()
-        };
-
-        replace_with(b"replaced-1");
-        let path = file_path(&project, asset.id).unwrap();
-        assert_eq!(std::fs::read(&path).unwrap(), b"replaced-1");
-        assert_eq!(
-            history(asset.id),
-            vec![
-                expected(1, "added", Some("user"), b"original"),
-                expected(2, "replaced", Some("user"), b"replaced-1"),
-            ]
-        );
-
-        replace_with(b"replaced-1");
-        assert_eq!(history(asset.id).len(), 2);
-
-        // Same byte length as `b"replaced-1"` (10 bytes), written outside Mini-Me without a check.
-        std::fs::write(&path, b"excel-edit").unwrap();
-        replace_with(b"replaced-2");
-        assert_eq!(std::fs::read(&path).unwrap(), b"replaced-2");
-        assert_eq!(
-            history(asset.id),
-            vec![
-                expected(1, "added", Some("user"), b"original"),
-                expected(2, "replaced", Some("user"), b"replaced-1"),
-                expected(3, "changed_outside", None, b"excel-edit"),
-                expected(4, "replaced", Some("user"), b"replaced-2"),
-            ]
-        );
-
-        let pdf = replace_or_write_generated(
-            &project,
-            "report.pdf",
-            "application/pdf",
-            b"%PDF-1",
-            &user(),
-        )
-        .unwrap();
-        let pdf_again = replace_or_write_generated(
-            &project,
-            "report.pdf",
-            "application/pdf",
-            b"%PDF-2",
-            &user(),
-        )
-        .unwrap();
-        assert_eq!(pdf_again.id, pdf.id);
-        assert_eq!(
-            std::fs::read(file_path(&project, pdf.id).unwrap()).unwrap(),
-            b"%PDF-2"
-        );
-        assert_eq!(
-            history(pdf.id),
-            vec![
-                expected(1, "saved", Some("user"), b"%PDF-1"),
-                expected(2, "saved", Some("user"), b"%PDF-2"),
-            ]
-        );
     }
 }

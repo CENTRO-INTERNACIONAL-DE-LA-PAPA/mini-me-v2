@@ -7,7 +7,9 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 use uuid::Uuid;
 
-use crate::conversations::{self, NewComponent};
+use crate::conversations;
+
+use crate::conversations::components::NewComponent;
 use crate::error::{AppError, AppResult};
 use crate::library::{CODE_ADAPTER, PROMPT_ADAPTER};
 use crate::projects::store::Project;
@@ -60,7 +62,12 @@ impl Runs {
         let card = self.hand_off_card(&hand_off);
         self.hold_hand_off(call_id, hand_off)?;
         let step_id = Some(place.step_id.as_str());
-        let added = conversations::add_core_component(&place.project, place.reply, step_id, card);
+        let added = conversations::components::add_core_component(
+            &place.project,
+            place.reply,
+            step_id,
+            card,
+        );
         if let Err(err) = added {
             self.drop_hand_off(call_id);
             return Err(reply_ended(err));
@@ -100,7 +107,9 @@ impl Runs {
             .load_message_with(run.answers, false)
             .ok()??
             .1;
-        let file = conversations::message_files(&message).into_iter().next();
+        let file = conversations::replies::message_files(&message)
+            .into_iter()
+            .next();
         let request = run.spec.input["text"]
             .as_str()
             .unwrap_or_default()
@@ -111,7 +120,8 @@ impl Runs {
             file: file.or(run.spec.file.clone()),
         };
         let card = self.hand_off_card(&hand_off);
-        conversations::add_core_component(&run.project, run.message_id, None, card).ok()?;
+        conversations::components::add_core_component(&run.project, run.message_id, None, card)
+            .ok()?;
         Some(hand_off)
     }
 

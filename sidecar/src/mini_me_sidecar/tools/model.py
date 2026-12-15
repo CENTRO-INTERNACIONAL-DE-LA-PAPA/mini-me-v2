@@ -10,9 +10,10 @@ from mini_me_sidecar.context import CallContext
 from mini_me_sidecar.tools.base import ToolError
 from mini_me_sidecar.tools.components import read_component
 from mini_me_sidecar.tools.documents import suggest, write_document
-from mini_me_sidecar.tools.files import read_file, save_text_file
+from mini_me_sidecar.tools.files import save_text_file
 from mini_me_sidecar.tools.hand_offs import hand_off
 from mini_me_sidecar.tools.images import show_image
+from mini_me_sidecar.tools.reading import read_file
 from mini_me_sidecar.tools.tables import show_table
 
 

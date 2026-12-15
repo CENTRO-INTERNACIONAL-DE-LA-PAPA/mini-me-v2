@@ -13,7 +13,7 @@ import type { AssetRef, Dataset, DatasetFile, DataverseSearch } from "../../prot
 import { ReferenceChip } from "../chat/ReferenceChip";
 import { useOpenFile } from "../documents/openDocument";
 import { isDocument } from "../files/files";
-import type { Renderers, RendererProps } from "./catalogue";
+import type { Renderers, RendererProps } from "./types";
 import { webUrl } from "./links";
 import { ErrorText } from "../shell/ErrorText";
 

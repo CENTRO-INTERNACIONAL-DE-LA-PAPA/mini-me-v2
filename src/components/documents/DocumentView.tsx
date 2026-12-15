@@ -28,7 +28,7 @@ import { api, errorMessage } from "../../api";
 import { useMiniMes } from "../../hooks/useMiniMes";
 import { recheckQuarto, useQuarto } from "../../hooks/useQuarto";
 import { formatRelative } from "../../lib/format";
-import type { AssetRef, CommentThread, Suggestion, Uuid } from "../../protocol/types";
+import type { AssetRef, Suggestion, Uuid } from "../../protocol/types";
 import { VersionsSheet } from "../files/VersionsSheet";
 import { EditorHeader } from "../library/LibraryParts";
 import { MiniMeAvatar } from "../minime/MiniMeAvatar";
@@ -36,7 +36,6 @@ import { MainSheet } from "../shell/Sheet";
 import {
   placeSuggestions,
   placeThreads,
-  savedAnchors,
   setSuggestionPlacements,
   setThreadPlacements,
   suggestionPlacements,
@@ -57,9 +56,9 @@ import { QuartoNotice } from "./QuartoNotice";
 import { blockPrefix, insertImage, wrapSelection } from "./sourceEdits";
 import { InsertImage } from "./InsertImage";
 import { SuggestionPopover, type PopoverAnchor } from "./SuggestionPopover";
+import { useAutosave } from "./useAutosave";
+import { useCommentThreads } from "./useCommentThreads";
 
-/** How long typing must pause before a document is saved. */
-const SAVE_DELAY_MS = 1000;
 /** How often the source shows newly drafted text. */
 const DRAFT_REFRESH_MS = 250;
 
@@ -106,7 +105,6 @@ const theme = EditorView.theme({
  * export, and its comment threads; a draft fills as Scribe writes, editable once it ends. */
 export function DocumentView({ projectId, assetId, back, draftFrom, onClose }: Props) {
   const [text, setText] = useState("");
-  const [editedAt, setEditedAt] = useState<number | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [drafting, setDrafting] = useState(Boolean(draftFrom));
   const [exported, setExported] = useState<AssetRef | null>(null);
@@ -117,15 +115,12 @@ export function DocumentView({ projectId, assetId, back, draftFrom, onClose }: P
   const [pages, setPages] = useState<string[]>([]);
   const [rendering, setRendering] = useState(false);
   const [previewError, setPreviewError] = useState<string | null>(null);
-  const [panel, setPanel] = useState<"comments" | "versions" | null>(null);
-  const [threads, setThreads] = useState<CommentThread[]>([]);
-  const [placements, setPlacementsShown] = useState<ReadonlyMap<Uuid, Placement>>(new Map());
+  const [showVersions, setShowVersions] = useState(false);
   const [suggestions, setSuggestions] = useState<Suggestion[]>([]);
   const [suggestionsPlaced, setSuggestionsPlaced] = useState<ReadonlyMap<Uuid, Placement>>(
     new Map(),
   );
   const [chosen, setChosen] = useState<{ id: Uuid; anchor: PopoverAnchor } | null>(null);
-  const [selected, setSelected] = useState<Uuid | null>(null);
   const [hasSelection, setHasSelection] = useState(false);
   const miniMes = useMiniMes();
   const scribe = miniMes.find((m) => m.name === "Scribe");
@@ -135,51 +130,48 @@ export function DocumentView({ projectId, assetId, back, draftFrom, onClose }: P
   const host = useRef<HTMLDivElement>(null);
   const view = useRef<EditorView | null>(null);
   const editable = useRef(new Compartment());
-  const pending = useRef<number | null>(null);
   const draftId = useRef<string | null>(null);
   // Set while the source is replaced by code, so the change is not saved as an edit.
   const loading = useRef(false);
   // Whether the text has been loaded into the editor, and whether Quarto blocks the document,
   // which the load reads when it finishes.
   const loaded = useRef(false);
-  // Edited since the last load or versioned save, so closing records a version even after a typing save.
-  const dirty = useRef(false);
-  const closed = useRef(false);
   const loadSeq = useRef(0);
   const blockedRef = useRef(false);
   blockedRef.current = blocked;
 
-  const openComments = useCallback(() => setPanel("comments"), []);
+  const {
+    editedAt,
+    setEditedAt,
+    save,
+    schedule,
+    flush,
+    reset,
+    markVersioned,
+    saveIfDirty,
+    saveOnClose,
+  } = useAutosave(view, projectId, assetId, setError);
+  const {
+    threads,
+    setThreads,
+    placements,
+    setPlacementsShown,
+    selected,
+    setSelected,
+    showComments,
+    setShowComments,
+    comment,
+    resolve,
+    remove,
+    selectThread,
+    hideComments,
+    refreshThreads,
+  } = useCommentThreads(view, projectId, assetId, save, setError);
 
-  /** Saves the source, recording a version when `recordVersion` is true; resolves false when the
-   * save failed, which the view then reports. */
-  const save = useCallback(
-    async (recordVersion = false) => {
-      if (pending.current !== null) {
-        window.clearTimeout(pending.current);
-        pending.current = null;
-      }
-      const editor = view.current;
-      if (!editor || !editor.state.facet(EditorView.editable)) return true;
-      const text = editor.state.doc.toString();
-      const anchors = savedAnchors(editor.state);
-      try {
-        await api.saveDocument(projectId, assetId, text, anchors, recordVersion);
-        if (recordVersion && (!view.current || view.current.state.doc.toString() === text)) {
-          dirty.current = false;
-        }
-        setEditedAt(Date.now());
-        setError(null);
-        return true;
-      } catch (e) {
-        setError(`Not saved: ${errorMessage(e)}`);
-        return false;
-      }
-    },
-    [projectId, assetId],
-  );
-  const saveRef = useRef(save);
-  saveRef.current = save;
+  const openComments = useCallback(() => {
+    setShowVersions(false);
+    setShowComments(true);
+  }, [setShowComments]);
 
   /** Shows `next` as the source without saving it, with the threads' and suggestions'
    * placements if given. */
@@ -236,19 +228,20 @@ export function DocumentView({ projectId, assetId, back, draftFrom, onClose }: P
       threads: placeThreads(source, found),
       suggestions: placeSuggestions(source, waiting),
     });
-    dirty.current = false;
+    reset();
     setThreads(found);
     setSuggestions(waiting);
     if (modified_at !== null) setEditedAt(modified_at);
     loaded.current = true;
     setEditable(!blockedRef.current);
     if (!blockedRef.current) void render(source);
-  }, [projectId, assetId, replace, setEditable, render]);
+  }, [projectId, assetId, replace, reset, setThreads, setEditedAt, setEditable, render]);
 
   useEffect(() => {
-    setPanel(null);
+    setShowVersions(false);
+    setShowComments(false);
     setSelected(null);
-  }, [projectId, assetId]);
+  }, [projectId, assetId, setShowComments, setSelected]);
 
   // When Quarto becomes usable or stops being, the source can or cannot be edited, and the
   // preview renders again once it can.
@@ -319,10 +312,8 @@ export function DocumentView({ projectId, assetId, back, draftFrom, onClose }: P
               }
             }
             if (!update.docChanged || loading.current) return;
-            dirty.current = true;
             setText(update.state.doc.toString());
-            if (pending.current !== null) window.clearTimeout(pending.current);
-            pending.current = window.setTimeout(() => void saveRef.current(), SAVE_DELAY_MS);
+            schedule();
           }),
         ],
       }),
@@ -330,14 +321,11 @@ export function DocumentView({ projectId, assetId, back, draftFrom, onClose }: P
     view.current = editor;
     return () => {
       if (draftId.current) void api.stopDraft(draftId.current);
-      // saveRef reads editor state synchronously before its first await, so running before destroy() is safe.
-      if (!closed.current && (pending.current !== null || dirty.current)) {
-        void saveRef.current(true);
-      }
+      flush();
       editor.destroy();
       view.current = null;
     };
-  }, [openComments]);
+  }, [flush, openComments, schedule, setPlacementsShown, setSelected]);
 
   useEffect(() => {
     let active = true;
@@ -404,56 +392,6 @@ export function DocumentView({ projectId, assetId, back, draftFrom, onClose }: P
     });
   }, [threads, placements, suggestions, selected, miniMes]);
 
-  // A thread left before its first comment was never used, so it goes.
-  const previous = useRef<Uuid | null>(null);
-  const dropIfUnused = useEffectEvent((left: Uuid | null) => {
-    const thread = threads.find((t) => t.conversation_id === left);
-    if (left && left !== selected && thread?.comments === 0) void remove(left);
-  });
-  useEffect(() => {
-    const left = previous.current;
-    previous.current = selected;
-    dropIfUnused(left);
-  }, [selected]);
-
-  const place = (next: Map<Uuid, Placement>) =>
-    view.current?.dispatch({ effects: setThreadPlacements.of(next) });
-
-  async function comment() {
-    const editor = view.current;
-    if (!editor || editor.state.selection.main.empty) return;
-    const { from, to } = editor.state.selection.main;
-    // Saved first, so the stored text matches the offsets the thread is created with.
-    if (!(await save())) return;
-    try {
-      const thread = await api.createThread(
-        projectId,
-        assetId,
-        from,
-        to,
-        editor.state.sliceDoc(from, to),
-      );
-      setThreads((current) => [...current, thread]);
-      const placed = new Map(editor.state.field(threadPlacements));
-      place(placed.set(thread.conversation_id, { from, to }));
-      setSelected(thread.conversation_id);
-      openComments();
-    } catch (e) {
-      setError(errorMessage(e));
-    }
-  }
-
-  async function resolve(id: Uuid, resolved: boolean) {
-    try {
-      await api.setThreadResolved(projectId, id, resolved);
-      setThreads((current) =>
-        current.map((t) => (t.conversation_id === id ? { ...t, resolved } : t)),
-      );
-    } catch (e) {
-      setError(errorMessage(e));
-    }
-  }
-
   /** Accepts a suggestion into the saved document and shows the merged text with every thread
    * and suggestion moved to fit; rejects with why it could not. */
   async function accept(id: Uuid) {
@@ -464,7 +402,7 @@ export function DocumentView({ projectId, assetId, back, draftFrom, onClose }: P
       threads: placeThreads(accepted.text, accepted.threads),
       suggestions: placeSuggestions(accepted.text, accepted.suggestions),
     });
-    dirty.current = false;
+    reset();
     setThreads(accepted.threads);
     setSuggestions(accepted.suggestions);
   }
@@ -492,68 +430,22 @@ export function DocumentView({ projectId, assetId, back, draftFrom, onClose }: P
     }
   }
 
-  async function remove(id: Uuid) {
-    try {
-      await api.deleteThread(projectId, id);
-      setThreads((current) => current.filter((t) => t.conversation_id !== id));
-      const rest = new Map(view.current?.state.field(threadPlacements));
-      rest.delete(id);
-      place(rest);
-    } catch (e) {
-      setError(errorMessage(e));
-    }
-  }
-
-  /** Selects a thread's card, bringing its passage into view when it has one. */
-  function selectThread(id: Uuid) {
-    setSelected(id);
-    const placement = placements.get(id);
-    if (placement) {
-      view.current?.dispatch({
-        effects: EditorView.scrollIntoView(placement.from, { y: "center" }),
-      });
-    }
-  }
-
-  /** Closes the open tool sheet and leaves any selected comment thread. */
-  function closePanel() {
-    setSelected(null);
-    setPanel(null);
-  }
-
   function toggleVersions() {
-    if (panel === "versions") {
-      closePanel();
+    if (showVersions) {
+      setShowVersions(false);
     } else {
-      setSelected(null);
-      setPanel("versions");
+      hideComments();
+      setShowVersions(true);
     }
-  }
-
-  async function prepareRestore(): Promise<boolean> {
-    if (!dirty.current && pending.current === null) return true;
-    return save(true);
   }
 
   async function handleRestored() {
-    if (pending.current !== null) {
-      window.clearTimeout(pending.current);
-      pending.current = null;
-    }
-    dirty.current = false;
+    reset();
     setChosen(null);
     setSelected(null);
     try {
       await loadDocument();
       setError(null);
-    } catch (e) {
-      setError(errorMessage(e));
-    }
-  }
-
-  async function refreshThreads() {
-    try {
-      setThreads(await api.listThreads(projectId, assetId));
     } catch (e) {
       setError(errorMessage(e));
     }
@@ -567,9 +459,7 @@ export function DocumentView({ projectId, assetId, back, draftFrom, onClose }: P
     setExported(null);
     try {
       setExported(await api.exportDocumentPdf(projectId, assetId));
-      if (savedText !== undefined && view.current?.state.doc.toString() === savedText) {
-        dirty.current = false;
-      }
+      if (savedText !== undefined) markVersioned(savedText);
       setShowExported(true);
       setError(null);
     } catch (e) {
@@ -580,10 +470,7 @@ export function DocumentView({ projectId, assetId, back, draftFrom, onClose }: P
   }
 
   async function handleClose() {
-    if (closed.current) return;
-    closed.current = true;
-    if (dirty.current || pending.current !== null) await save(true);
-    onClose();
+    if (await saveOnClose()) onClose();
   }
 
   const edit = (change: (editor: EditorView) => void) => {
@@ -614,16 +501,16 @@ export function DocumentView({ projectId, assetId, back, draftFrom, onClose }: P
               <>
                 <Button
                   variant="secondary"
-                  aria-pressed={panel === "comments"}
+                  aria-pressed={showComments}
                   disabled={blocked}
-                  onClick={() => (panel === "comments" ? closePanel() : openComments())}
+                  onClick={() => (showComments ? hideComments() : openComments())}
                 >
                   <MessageSquareTextIcon />
                   Comments
                 </Button>
                 <Button
                   variant="secondary"
-                  aria-pressed={panel === "versions"}
+                  aria-pressed={showVersions}
                   disabled={drafting || blocked}
                   onClick={toggleVersions}
                 >
@@ -723,7 +610,10 @@ export function DocumentView({ projectId, assetId, back, draftFrom, onClose }: P
             <SourceButton
               label="Comment on the selection"
               disabled={drafting || !hasSelection}
-              onClick={() => void comment()}
+              onClick={() => {
+                setShowVersions(false);
+                void comment();
+              }}
             >
               <MessageSquarePlusIcon />
             </SourceButton>
@@ -790,7 +680,7 @@ export function DocumentView({ projectId, assetId, back, draftFrom, onClose }: P
           {blocked && quarto && <QuartoNotice status={quarto} onCheck={recheckQuarto} />}
         </div>
       </MainSheet>
-      {panel === "comments" && (
+      {showComments && (
         <CommentsSheet
           projectId={projectId}
           text={text}
@@ -798,7 +688,7 @@ export function DocumentView({ projectId, assetId, back, draftFrom, onClose }: P
           placements={placements}
           open={selected}
           onOpen={(id) => (id ? selectThread(id) : setSelected(null))}
-          onClose={closePanel}
+          onClose={hideComments}
           onActivity={() => {
             void refreshThreads();
             void refreshSuggestions();
@@ -808,13 +698,13 @@ export function DocumentView({ projectId, assetId, back, draftFrom, onClose }: P
           onDelete={(id) => void remove(id).then(() => setSelected(null))}
         />
       )}
-      {panel === "versions" && (
+      {showVersions && (
         <VersionsSheet
           projectId={projectId}
           assetId={assetId}
-          onBeforeRestore={prepareRestore}
+          onBeforeRestore={saveIfDirty}
           onRestored={() => void handleRestored()}
-          onClose={closePanel}
+          onClose={() => setShowVersions(false)}
         />
       )}
       {chosen && shown && (

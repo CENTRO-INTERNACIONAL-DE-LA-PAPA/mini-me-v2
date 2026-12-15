@@ -107,7 +107,7 @@ export function OverviewView({
   const miniMeOf = (id: string) => miniMes.find((m) => m.id === id);
   const featured = overview.featured;
   const featuredBy = featured ? miniMeOf(featured.author.id) : undefined;
-  const shown = shownOutputs(overview.outputs, all);
+  const featuredName = featuredBy?.name ?? "Mini-Me";
   const openFile = (id: string, name: string) => open(id, isDocument(name));
   const handleFilesChanged = () => {
     void refresh();
@@ -182,7 +182,7 @@ export function OverviewView({
                     title="Featured"
                     actions={
                       <span className="flex items-center gap-2">
-                        <MiniMePill miniMe={featuredBy}>{featuredBy?.name ?? "Mini-Me"}</MiniMePill>
+                        <MiniMePill miniMe={featuredBy}>{featuredName}</MiniMePill>
                         <Hint label="Remove from Overview">
                           <Button
                             variant="secondary"
@@ -207,57 +207,18 @@ export function OverviewView({
                 )}
               </div>
 
-              <SheetSection title="Latest outputs">
-                {shown.length === 0 ? (
-                  <Empty>
-                    <EmptyDescription>
-                      Tables, charts, papers and files that Mini-Mes make in this Project will
-                      appear here.
-                    </EmptyDescription>
-                  </Empty>
-                ) : (
-                  <ul className="grid gap-0.5">
-                    {shown.map((output) => (
-                      <li key={`${output.kind}-${output.id}`} className="group/output relative">
-                        <OutputRow
-                          output={output}
-                          miniMe={miniMeOf(output.author.id)}
-                          onOpen={() =>
-                            onOpenConversation(output.conversation_id, output.message_id)
-                          }
-                        />
-                        {output.kind === "file" && (
-                          <FileMenu
-                            projectId={project.id}
-                            file={{
-                              id: output.id,
-                              name: output.title,
-                              version_count: files.find((f) => f.id === output.id)?.version_count,
-                            }}
-                            className={cn(
-                              "absolute top-1/2 right-1.5 -translate-y-1/2 opacity-0 group-focus-within/output:opacity-100 group-hover/output:opacity-100 aria-expanded:opacity-100",
-                              DOTS_HOVER,
-                            )}
-                            onOpen={() => openFile(output.id, output.title)}
-                            onVersions={() => setVersionsAssetId(output.id)}
-                            onChanged={handleFilesChanged}
-                          />
-                        )}
-                      </li>
-                    ))}
-                  </ul>
-                )}
-                {!all && overview.outputs.length > shown.length && (
-                  <Button
-                    variant="secondary"
-                    size="sm"
-                    className="self-start"
-                    onClick={() => setAll(true)}
-                  >
-                    Show all {overview.outputs.length}
-                  </Button>
-                )}
-              </SheetSection>
+              <OutputsSection
+                projectId={project.id}
+                outputs={overview.outputs}
+                files={files}
+                all={all}
+                miniMeOf={miniMeOf}
+                onShowAll={() => setAll(true)}
+                onOpenConversation={onOpenConversation}
+                onOpenFile={openFile}
+                onVersions={setVersionsAssetId}
+                onChanged={handleFilesChanged}
+              />
             </div>
           </SheetPage>
         </div>
@@ -271,6 +232,77 @@ export function OverviewView({
         />
       )}
     </>
+  );
+}
+
+function OutputsSection({
+  projectId,
+  outputs,
+  files,
+  all,
+  miniMeOf,
+  onShowAll,
+  onOpenConversation,
+  onOpenFile,
+  onVersions,
+  onChanged,
+}: {
+  projectId: string;
+  outputs: OverviewOutput[];
+  files: FileEntry[];
+  all: boolean;
+  miniMeOf: (id: string) => MiniMe | undefined;
+  onShowAll: () => void;
+  onOpenConversation: (conversationId: string, messageId: string) => void;
+  onOpenFile: (id: string, name: string) => void;
+  onVersions: (assetId: Uuid) => void;
+  onChanged: () => void;
+}) {
+  const shown = shownOutputs(outputs, all);
+  return (
+    <SheetSection title="Latest outputs">
+      {shown.length === 0 ? (
+        <Empty>
+          <EmptyDescription>
+            Tables, charts, papers and files that Mini-Mes make in this Project will appear here.
+          </EmptyDescription>
+        </Empty>
+      ) : (
+        <ul className="grid gap-0.5">
+          {shown.map((output) => (
+            <li key={`${output.kind}-${output.id}`} className="group/output relative">
+              <OutputRow
+                output={output}
+                miniMe={miniMeOf(output.author.id)}
+                onOpen={() => onOpenConversation(output.conversation_id, output.message_id)}
+              />
+              {output.kind === "file" && (
+                <FileMenu
+                  projectId={projectId}
+                  file={{
+                    id: output.id,
+                    name: output.title,
+                    version_count: files.find((f) => f.id === output.id)?.version_count,
+                  }}
+                  className={cn(
+                    "absolute top-1/2 right-1.5 -translate-y-1/2 opacity-0 group-focus-within/output:opacity-100 group-hover/output:opacity-100 aria-expanded:opacity-100",
+                    DOTS_HOVER,
+                  )}
+                  onOpen={() => onOpenFile(output.id, output.title)}
+                  onVersions={() => onVersions(output.id)}
+                  onChanged={onChanged}
+                />
+              )}
+            </li>
+          ))}
+        </ul>
+      )}
+      {!all && outputs.length > shown.length && (
+        <Button variant="secondary" size="sm" className="self-start" onClick={onShowAll}>
+          Show all {outputs.length}
+        </Button>
+      )}
+    </SheetSection>
   );
 }
 

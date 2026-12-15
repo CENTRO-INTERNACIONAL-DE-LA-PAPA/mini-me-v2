@@ -8,9 +8,9 @@ use rusqlite::{Connection, OptionalExtension, params};
 use serde::Serialize;
 use uuid::Uuid;
 
-use crate::documents::comments;
 use crate::error::{AppError, AppResult};
 use crate::library::Library;
+use crate::projects::db;
 use crate::projects::store::{Project, ProjectState, parse_id};
 use crate::protocol::{AssetRef, Author, AuthorKind, Component};
 
@@ -78,7 +78,7 @@ fn component_title(kind: &str, title: Option<String>, count: Option<i64>, text: 
 pub fn overview(project: &Project) -> AppResult<Overview> {
     let state = project.lock();
     let conn = &state.conn;
-    let conversations_only = comments::not_a_thread("id");
+    let conversations_only = db::not_a_thread("id");
     let (conversations, last_activity_at): (i64, Option<i64>) = conn.query_row(
         &format!(
             "SELECT COUNT(*), MAX(last_activity_at) FROM conversations WHERE {conversations_only}"
@@ -196,7 +196,7 @@ struct ComponentOutputRow {
 /// Every component of the Project's Conversations other than an approval, in no set order.
 fn component_outputs(conn: &Connection) -> AppResult<Vec<Output>> {
     // Only the title and the list lengths are read from `preview`, which can be large.
-    let in_conversations = comments::not_a_thread("v.id");
+    let in_conversations = db::not_a_thread("v.id");
     let mut stmt = conn.prepare(&format!(
         "SELECT c.kind, c.id, json_extract(c.preview, '$.title'), \
          COALESCE(json_array_length(c.preview, '$.papers'), \
@@ -277,7 +277,7 @@ fn file_outputs(conn: &Connection) -> AppResult<Vec<Output>> {
     if generated.is_empty() {
         return Ok(outputs);
     }
-    let in_conversations = comments::not_a_thread("v.id");
+    let in_conversations = db::not_a_thread("v.id");
     let mut stmt = conn.prepare(&format!(
         "SELECT m.id, m.author_kind, m.author_id, m.conversation_id, v.title, m.attachments \
          FROM messages m JOIN conversations v ON v.id = m.conversation_id \
@@ -370,7 +370,7 @@ pub fn summary_material(project: &Project, library: &Library, budget: usize) -> 
         let mut stmt = state.conn.prepare(&format!(
             "SELECT id, title FROM conversations WHERE {} \
              ORDER BY last_activity_at DESC, rowid DESC",
-            comments::not_a_thread("id")
+            db::not_a_thread("id")
         ))?;
         stmt.query_map([], |row| Ok((row.get(0)?, row.get(1)?)))?
             .collect::<Result<_, _>>()?
