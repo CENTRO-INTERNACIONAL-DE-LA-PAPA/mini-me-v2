@@ -3,8 +3,7 @@ import type { AssetVersion, Author, MiniMe, Uuid } from "../../protocol/types";
 export const MAX_VERSION_NAME_CHARS = 60;
 
 type VersionItem =
-  | { kind: "single"; version: AssetVersion }
-  | { kind: "group"; id: Uuid; versions: AssetVersion[] };
+  { kind: "single"; version: AssetVersion } | { kind: "group"; id: Uuid; versions: AssetVersion[] };
 
 export function versionLabel(number: number): string {
   return number === 1 ? "Original" : `Version ${number}`;
