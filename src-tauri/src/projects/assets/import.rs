@@ -11,8 +11,8 @@ use crate::protocol::{AssetRef, Author, new_id};
 
 use super::names::{check_name, free_name};
 use super::{
-    AssetOrigin, AssetSource, Content, is_present, media_type_of, named, refill, register, rel_path,
-    store,
+    AssetOrigin, AssetSource, Content, is_present, media_type_of, named, refill, register,
+    rel_path, store,
 };
 
 /// Copies a file the user picked into the Project; the original is only read.

@@ -91,10 +91,8 @@ export function groupVersions(versions: AssetVersion[]): VersionItem[] {
 
 export function groupReasonText(versions: AssetVersion[], miniMes: MiniMe[]): string {
   const first = versions[0];
-  if (
-    first.reason === "restored" &&
-    versions.some((v) => v.restored_from !== first.restored_from)
-  ) {
+  const mixedTargets = versions.some((v) => v.restored_from !== first.restored_from);
+  if (first.reason === "restored" && mixedTargets) {
     return "Restored";
   }
   return versionReasonText(first, miniMes);

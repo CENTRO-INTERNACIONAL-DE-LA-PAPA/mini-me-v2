@@ -98,9 +98,7 @@ export function OverviewView({
 
   if (!overview) {
     return (
-      <MainSheet>
-        {error ? <ErrorText className="px-8 pt-6">{error}</ErrorText> : null}
-      </MainSheet>
+      <MainSheet>{error ? <ErrorText className="px-8 pt-6">{error}</ErrorText> : null}</MainSheet>
     );
   }
 
