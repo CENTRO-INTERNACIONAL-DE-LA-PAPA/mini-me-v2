@@ -4,8 +4,8 @@ use rusqlite::{Connection, params};
 use uuid::Uuid;
 
 use crate::accounts::settings::Consent;
+use crate::conversations::INTERRUPTED;
 use crate::conversations::outbox::{self, Entity};
-use crate::conversations::replies::INTERRUPTED;
 use crate::error::AppResult;
 use crate::projects::store::{Project, parse_id};
 use crate::protocol::now_ms;

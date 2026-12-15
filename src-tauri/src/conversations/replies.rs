@@ -4,6 +4,7 @@ use rusqlite::params;
 use serde::Deserialize;
 use uuid::Uuid;
 
+use crate::conversations::INTERRUPTED;
 use crate::conversations::outbox::{self, Entity};
 use crate::conversations::usage;
 use crate::error::{AppError, AppResult};
@@ -15,8 +16,6 @@ use crate::protocol::{
     TextComponent, TextComponentKind,
 };
 use crate::sidecar::link::RunFile;
-
-pub const INTERRUPTED: &str = "interrupted";
 
 const MAX_EMOJI_CHARS: usize = 16;
 

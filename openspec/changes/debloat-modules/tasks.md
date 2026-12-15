@@ -37,4 +37,4 @@
 
 ## 7. Check
 
-- [ ] 7.1 `npm run lint`, `npx tsc --noEmit`, `cargo test`, `npm test` and `uv run pytest` pass; the file graph shows no two-way links outside a Rust module and its own submodules
+- [x] 7.1 `npm run lint`, `npx tsc --noEmit`, `cargo test`, `npm test` and `uv run pytest` pass; the file graph shows no two-way links outside a Rust module and its own submodules

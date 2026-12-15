@@ -22,6 +22,7 @@ use crate::protocol::{new_id, now_ms};
 use crate::sidecar::link::RunMiniMe;
 
 pub const DEFAULT_TITLE: &str = "New conversation";
+pub const INTERRUPTED: &str = "interrupted";
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct ConversationSummary {
