@@ -4,7 +4,7 @@ import { FileTextIcon } from "lucide-react";
 import { api } from "../../api";
 import { useLoad } from "../../hooks/useLoad";
 import { useOpenFile } from "../documents/openDocument";
-import type { Renderers, RendererProps } from "./catalogue";
+import type { Renderers, RendererProps } from "./types";
 
 /** `document` version 1 preview, `{ asset_id, title }`, as the write-a-document tool adds it. */
 interface DocumentData {

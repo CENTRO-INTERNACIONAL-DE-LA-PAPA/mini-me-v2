@@ -16,11 +16,14 @@ use uuid::Uuid;
 use crate::accounts::secrets::{Secret, SecretSource};
 use crate::accounts::settings::CodeApproval;
 use crate::code_runs::{CodeError, CodeRunner, Dropped, Job, Outcome, SavedFile, Stop};
-use crate::conversations::{self, Answer, SendMessageInput};
+use crate::conversations;
+use crate::conversations::pauses::Answer;
+use crate::conversations::replies::SendMessageInput;
 use crate::error::{AppError, AppResult};
 use crate::library::user_library::LibraryStore;
 use crate::library::{StepKind, TraitDef, Workflow};
-use crate::projects::assets::{self, Added, TakenChoice};
+use crate::projects::assets;
+use crate::projects::assets::import::{Added, TakenChoice};
 use crate::projects::paths::ProjectPaths;
 use crate::projects::store::Project;
 use crate::protocol::{Author, AuthorKind, new_id};
@@ -209,7 +212,7 @@ impl Replayer {
         };
         import_inputs(project, folder, &user, &mut ids)?;
         let start: RecordedStart = serde_json::from_value(ids.applied(&recording.start))?;
-        let message = conversations::send_message(
+        let message = conversations::replies::send_message(
             project,
             conversation,
             start.context.message.clone(),
@@ -340,7 +343,8 @@ impl Replayer {
             Some(text) if written => Answer::Written { text: text.clone() },
             _ => Answer::Approved { approved: true },
         };
-        let answered = conversations::answer_approval(project, reply, component_id, &answer)?;
+        let answered =
+            conversations::pauses::answer_approval(project, reply, component_id, &answer)?;
         self.runs.resume(
             Arc::clone(project),
             conversation,
@@ -396,10 +400,10 @@ fn import_inputs(project: &Project, folder: &Path, user: &Author, ids: &mut Ids)
         };
         for file in std::fs::read_dir(entry.path())?.flatten() {
             // Every answer keeps its own copy, so a case's table never replaces another's.
-            let imported = match assets::import(project, &file.path(), user)? {
+            let imported = match assets::import::import(project, &file.path(), user)? {
                 Added::Stored(asset) => Some(asset),
                 Added::Taken(incoming) => {
-                    assets::resolve_taken(project, incoming, TakenChoice::KeepBoth)?
+                    assets::import::resolve_taken(project, incoming, TakenChoice::KeepBoth)?
                 }
             };
             if let Some(asset) = imported {

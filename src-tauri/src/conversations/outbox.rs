@@ -392,11 +392,13 @@ mod tests {
     use std::sync::{Arc, Mutex};
 
     use super::*;
-    use crate::conversations::usage::{Started, call_started};
-    use crate::conversations::{
-        Answer, PausedRun, SendMessageInput, answer_approval, cancel_reply, complete_reply, create,
-        delete, fail_reply, pause_reply, rename, send_message, start_reply, stop_reply,
+    use crate::conversations::pauses::{Answer, PausedRun, answer_approval, pause_reply};
+    use crate::conversations::replies::{
+        SendMessageInput, cancel_reply, complete_reply, fail_reply, send_message, start_reply,
+        stop_reply,
     };
+    use crate::conversations::usage::{Started, call_started};
+    use crate::conversations::{create, delete, rename};
     use crate::projects::store::Project;
     use crate::projects::test_support::temp_project_sharing;
     use crate::protocol::{Author, AuthorKind, MessageStatus};

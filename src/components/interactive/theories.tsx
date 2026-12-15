@@ -9,7 +9,7 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { useId, useState } from "react";
-import type { Renderers } from "./catalogue";
+import type { Renderers } from "./types";
 import { openLink, webUrl } from "./links";
 
 interface Wording {

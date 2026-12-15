@@ -4,7 +4,7 @@ import { Textarea } from "@/components/ui/textarea";
 import { useState } from "react";
 import { api, errorMessage } from "../../api";
 import type { ApprovalAnswer } from "../../protocol/types";
-import type { RendererProps, Renderers } from "./catalogue";
+import type { RendererProps, Renderers } from "./types";
 import { ErrorText } from "../shell/ErrorText";
 
 /** Version 1 preview: the approval Step, what it asks, and `answer` "text" for a written answer. */

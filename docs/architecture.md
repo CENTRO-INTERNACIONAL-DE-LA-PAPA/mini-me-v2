@@ -19,7 +19,7 @@ in `openspec/specs/`.
 ```
 
 - **The UI** never touches files, keys or the sidecar. It calls Rust commands (`src/api.ts`
-  → `src-tauri/src/ipc.rs`) and subscribes to a Conversation's events.
+  → `src-tauri/src/ipc/`, one file per feature) and subscribes to a Conversation's events.
 - **The Rust core** owns everything durable. It starts the sidecar, restarts it when it
   fails, and shows its status (`sidecar.rs`).
 - **The sidecar** is a pinned Python environment. In development the core starts it from

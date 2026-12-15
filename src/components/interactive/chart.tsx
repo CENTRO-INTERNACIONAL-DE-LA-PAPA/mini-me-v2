@@ -2,7 +2,7 @@ import { ComponentCard } from "./ComponentCard";
 import { lazy, Suspense, useMemo, useReducer, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
-import type { Renderers, RendererProps } from "./catalogue";
+import type { Renderers, RendererProps } from "./types";
 import { FeatureButton } from "./featuring";
 import { ComponentLogicBand, ComponentLogicToggle } from "./logic";
 import { api } from "../../api";

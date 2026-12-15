@@ -119,6 +119,7 @@ mod tests {
     use crate::accounts::secrets::test_support::MemorySecrets;
     use crate::accounts::secrets::test_support::NoSecrets;
     use crate::library::Step;
+    use crate::sidecar::link::SidecarFrame;
 
     /// A run of `adapter` whose Workflow is a condition with one Trait Step per branch.
     fn deciding_spec(adapter: &str) -> RunSpec {

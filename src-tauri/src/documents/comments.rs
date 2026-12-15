@@ -55,11 +55,6 @@ pub fn move_anchors(
     Ok(())
 }
 
-/// A SQL condition that holds when the Conversation ID in `column` is not a comment thread's.
-pub fn not_a_thread(column: &str) -> String {
-    format!("{column} NOT IN (SELECT conversation_id FROM comment_threads)")
-}
-
 pub fn is_thread(state: &ProjectState, conversation_id: Uuid) -> AppResult<bool> {
     Ok(state.conn.query_row(
         "SELECT EXISTS (SELECT 1 FROM comment_threads WHERE conversation_id = ?1)",
@@ -174,7 +169,7 @@ pub fn set_resolved(project: &Project, conversation_id: Uuid, resolved: bool) ->
 }
 
 /// Deletes the thread with its messages in one transaction; files its replies saved
-/// stay. A running reply must be stopped first, as `conversations::stop_reply` does.
+/// stay. A running reply must be stopped first, as `conversations::replies::stop_reply` does.
 pub fn delete(project: &Project, conversation_id: Uuid) -> AppResult<()> {
     let state = project.lock();
     if thread_of(&state, conversation_id)?.is_none() {
@@ -280,18 +275,20 @@ mod tests {
             .id;
         documents::save(project, document, text, &Default::default()).unwrap();
         let thread = create(project, document, (36, 44), "Huancayo").unwrap();
-        let input = conversations::SendMessageInput {
+        let input = conversations::replies::SendMessageInput {
             content: "@Scribe shorten this".into(),
             attachments: Vec::new(),
             text_components: Vec::new(),
         };
         let conversation = thread.conversation_id;
-        let comment = conversations::send_message(project, conversation, input, new_id()).unwrap();
+        let comment =
+            conversations::replies::send_message(project, conversation, input, new_id()).unwrap();
         let scribe = Author {
             kind: AuthorKind::MiniMe,
             id: "scribe".into(),
         };
-        let reply = conversations::start_reply(project, conversation, comment.id, scribe).unwrap();
+        let reply =
+            conversations::replies::start_reply(project, conversation, comment.id, scribe).unwrap();
         (document, thread, reply)
     }
 
@@ -300,7 +297,9 @@ mod tests {
         let (_dir, project) = temp_project();
         let (document, thread, reply) = commented(&project);
         let file = ("notes.txt", "", b"x".as_slice());
-        let saved = conversations::attach_generated(&project, reply, &user(), file, false).unwrap();
+        let saved =
+            conversations::components::attach_generated(&project, reply, &user(), file, false)
+                .unwrap();
         delete(&project, thread.conversation_id).unwrap();
         assert!(list(&project, document).unwrap().is_empty());
         let state = project.lock();

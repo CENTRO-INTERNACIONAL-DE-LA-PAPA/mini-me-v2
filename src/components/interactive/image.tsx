@@ -4,7 +4,7 @@ import { useImageUrl } from "../../hooks/useImageUrl";
 import { ErrorText } from "../shell/ErrorText";
 import { ItemMenu, type MenuAction } from "../shell/ItemMenu";
 import { api, errorMessage } from "../../api";
-import type { RendererProps, Renderers } from "./catalogue";
+import type { RendererProps, Renderers } from "./types";
 import { FeatureButton } from "./featuring";
 import { useHeaderNotice } from "./HeaderNotice";
 

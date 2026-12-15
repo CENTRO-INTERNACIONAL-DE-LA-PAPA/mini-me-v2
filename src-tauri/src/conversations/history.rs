@@ -203,7 +203,7 @@ fn entry(
         author,
         name,
         content: content(message, labels),
-        files: conversations::file_names(message),
+        files: conversations::replies::file_names(message),
         complete: message.status == MessageStatus::Complete,
     }
 }
