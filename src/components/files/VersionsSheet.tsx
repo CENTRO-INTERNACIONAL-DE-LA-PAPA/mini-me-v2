@@ -1,5 +1,6 @@
 import { Avatar, AvatarFallback } from "@/components/ui/avatar";
 import { Button } from "@/components/ui/button";
+import { Card, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import {
   Popover,
@@ -178,6 +179,7 @@ export function VersionsSheet({
   }, [projectId, assetId]);
 
   const activeCount = data ? data.versions.filter((v) => !v.deleted).length : 0;
+  const hasNamed = data ? data.versions.some((v) => !v.deleted && Boolean(v.name)) : false;
   const currentNumber =
     data?.versions.find((v) => v.current)?.number ?? data?.versions[0]?.number ?? 1;
   const items = data ? groupVersions(data.versions) : [];
@@ -203,6 +205,17 @@ export function VersionsSheet({
       onClose={onClose}
     >
       {error && <ErrorText className="mb-3">{error}</ErrorText>}
+      {data?.limit_due && (
+        <VersionLimitCard
+          key={assetId}
+          projectId={projectId}
+          assetId={assetId}
+          activeCount={activeCount}
+          hasNamed={hasNamed}
+          onUpdated={handleUpdated}
+          onChanged={onChanged}
+        />
+      )}
       {data && (
         <ul className="divide-y divide-border">
           {items.map((item) =>
@@ -249,6 +262,71 @@ export function VersionsSheet({
         </ul>
       )}
     </ToolSheet>
+  );
+}
+
+function VersionLimitCard({
+  projectId,
+  assetId,
+  activeCount,
+  hasNamed,
+  onUpdated,
+  onChanged,
+}: {
+  projectId: Uuid;
+  assetId: Uuid;
+  activeCount: number;
+  hasNamed: boolean;
+  onUpdated: (updated: AssetVersions) => void;
+  onChanged?: () => void;
+}) {
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  async function answer(work: () => Promise<AssetVersions>) {
+    if (busy) return;
+    setBusy(true);
+    setError(null);
+    try {
+      const updated = await work();
+      onUpdated(updated);
+      onChanged?.();
+    } catch (e) {
+      setError(errorMessage(e));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <Card size="sm" className="mb-4 gap-3">
+      <div className="grid gap-1">
+        <CardTitle>This file has {count(activeCount, "version")}</CardTitle>
+        <p className="text-meta text-muted-foreground">
+          {hasNamed
+            ? "Deleting older versions keeps the Original, named versions and the latest 3."
+            : "Deleting older versions keeps the Original and the latest 3."}
+        </p>
+      </div>
+      {error && <ErrorText>{error}</ErrorText>}
+      <div className="flex flex-wrap justify-end gap-2">
+        <Button
+          variant="ghost"
+          size="sm"
+          disabled={busy}
+          onClick={() => void answer(() => api.keepAssetVersions(projectId, assetId))}
+        >
+          Keep all
+        </Button>
+        <Button
+          size="sm"
+          disabled={busy}
+          onClick={() => void answer(() => api.deleteOlderAssetVersions(projectId, assetId))}
+        >
+          Delete older versions
+        </Button>
+      </div>
+    </Card>
   );
 }
 

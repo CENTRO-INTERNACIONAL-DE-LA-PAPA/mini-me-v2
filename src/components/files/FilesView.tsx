@@ -56,6 +56,7 @@ interface Props {
 /** The Project's files: every Asset, who added it, and the Conversations that use it. */
 export function FilesView({ project, onOpenConversation, onOpenDocument, onChanged }: Props) {
   const [entries, setEntries] = useState<FileEntry[]>([]);
+  const [versionLimit, setVersionLimit] = useState(15);
   const [tab, setTab] = useState<Tab>("all");
   const [query, setQuery] = useState("");
   const [versionsAssetId, setVersionsAssetId] = useState<Uuid | null>(null);
@@ -67,8 +68,12 @@ export function FilesView({ project, onOpenConversation, onOpenDocument, onChang
 
   const refresh = useCallback(async () => {
     try {
-      const listed = await api.listProjectFiles(project.id);
+      const [listed, settings] = await Promise.all([
+        api.listProjectFiles(project.id),
+        api.getFilesSettings().catch(() => null),
+      ]);
       setEntries(listed);
+      if (settings) setVersionLimit(settings.version_limit);
       setVersionsAssetId((open) => (open && listed.some((f) => f.id === open) ? open : null));
     } catch (e) {
       setError(errorMessage(e));
@@ -116,6 +121,7 @@ export function FilesView({ project, onOpenConversation, onOpenDocument, onChang
       (!needle || entry.name.toLowerCase().includes(needle)),
   );
   const total = entries.reduce((sum, entry) => sum + entry.size_bytes, 0);
+  const dueFiles = entries.filter((entry) => entry.version_limit_due);
 
   return (
     <>
@@ -123,8 +129,19 @@ export function FilesView({ project, onOpenConversation, onOpenDocument, onChang
         <div className="flex min-h-0 flex-1 flex-col overflow-y-auto">
           <SheetPage
             title="Files"
-            description={
-              `${count(entries.length, "file")} (${formatSize(total)})`
+            description={`${count(entries.length, "file")} (${formatSize(total)})`}
+            notice={
+              dueFiles.length > 0 && (
+                <span className="inline-flex items-baseline gap-3">
+                  <span>
+                    {count(dueFiles.length, "file")} {dueFiles.length === 1 ? "has" : "have"}{" "}
+                    reached {count(versionLimit, "version")}
+                  </span>
+                  <Button variant="link" onClick={() => setVersionsAssetId(dueFiles[0].id)}>
+                    Review
+                  </Button>
+                </span>
+              )
             }
             actions={
               <>
