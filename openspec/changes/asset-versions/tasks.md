@@ -31,7 +31,7 @@ tasks that name it.
 - [x] 3.4 Fold runs of unnamed versions with the same reason and author into one line that opens on a click; verify with `npx tsc --noEmit`.
 - [x] 3.5 Add Versions to the header of an open document in `src/components/documents/DocumentView.tsx`, opening the same sheet beside it; verify with `npx tsc --noEmit`.
 - [x] 3.6 Show the limit question at the top of the Versions sheet, and the line in Files saying how many files wait for an answer; verify with `npx tsc --noEmit`.
-- [ ] 3.7 Add the sentence about the earlier version to the Replace question in `TakenNames.tsx`, and add the red line with the number of versions to the Delete question in `FileMenu.tsx` when the file has more than one; verify with `npx tsc --noEmit`.
+- [x] 3.7 Add the sentence about the earlier version to the Replace question in `TakenNames.tsx`, and add the red line with the number of versions to the Delete question in `FileMenu.tsx` when the file has more than one; verify with `npx tsc --noEmit`.
 - [ ] 3.8 Add the Files section with "Versions before Mini-Me asks" to `src/components/settings/GeneralPage.tsx`; verify with `npx tsc --noEmit`.
 - [ ] 3.9 Show "(Earlier version)" on a reply's file chips and component sources, opening the Versions sheet with that version marked; verify with `npx tsc --noEmit`.
 

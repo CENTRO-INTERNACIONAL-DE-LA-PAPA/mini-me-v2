@@ -51,6 +51,9 @@ export function GeneralPage() {
       <SheetSection className="mt-7 first:mt-0" title="Code">
         <CodeApprovalRow />
       </SheetSection>
+      <SheetSection className="mt-7 first:mt-0" title="Files">
+        <VersionLimitRow />
+      </SheetSection>
     </>
   );
 }
@@ -264,5 +267,96 @@ function CodeApprovalRow() {
         </SelectContent>
       </Select>
     </SettingRow>
+  );
+}
+
+const MIN_VERSION_LIMIT = 5;
+const MAX_VERSION_LIMIT = 0xffffffff;
+const VERSION_LIMIT_DESCRIPTION =
+  "Mini-Me asks before deleting older versions. The Original is always kept.";
+
+function VersionLimitRow() {
+  const {
+    value: limit,
+    setValue: setLimit,
+    error,
+  } = useLoad(() => api.getFilesSettings().then((files) => files.version_limit), []);
+
+  if (limit === undefined) {
+    return error ? (
+      <SettingRow
+        label="Versions before Mini-Me asks"
+        description={VERSION_LIMIT_DESCRIPTION}
+        error={error}
+      >
+        {null}
+      </SettingRow>
+    ) : null;
+  }
+  // Keyed by the saved limit so the field resets to it after each save.
+  return <VersionLimitForm key={limit} saved={limit} onSaved={setLimit} />;
+}
+
+function VersionLimitForm({
+  saved,
+  onSaved,
+}: {
+  saved: number;
+  onSaved: (limit: number) => void;
+}) {
+  const [typed, setTyped] = useState(String(saved));
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  const trimmed = typed.trim();
+  const value = Number(trimmed);
+  const valid =
+    trimmed !== "" &&
+    Number.isInteger(value) &&
+    value >= MIN_VERSION_LIMIT &&
+    value <= MAX_VERSION_LIMIT;
+
+  async function save(event: FormEvent) {
+    event.preventDefault();
+    if (saving || !valid || value === saved) return;
+    setSaving(true);
+    setError(null);
+    try {
+      const updated = await api.setVersionLimit(value);
+      onSaved(updated.version_limit);
+    } catch (e) {
+      setError(errorMessage(e));
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  return (
+    <form onSubmit={save} noValidate>
+      <SettingRow
+        label="Versions before Mini-Me asks"
+        htmlFor="version-limit"
+        description={VERSION_LIMIT_DESCRIPTION}
+        error={!valid ? `Enter a whole number of at least ${MIN_VERSION_LIMIT}.` : error}
+      >
+        <Input
+          id="version-limit"
+          type="number"
+          min={MIN_VERSION_LIMIT}
+          step={1}
+          className="w-24 tabular-nums"
+          value={typed}
+          aria-invalid={!valid}
+          disabled={saving}
+          onChange={(e) => {
+            setTyped(e.target.value);
+            setError(null);
+          }}
+        />
+        <Button type="submit" disabled={saving || !valid || value === saved}>
+          Save
+        </Button>
+      </SettingRow>
+    </form>
   );
 }
