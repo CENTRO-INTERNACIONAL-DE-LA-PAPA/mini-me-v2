@@ -11,11 +11,13 @@ import type { MessageView } from "../../protocol/eventStore";
 import { MiniMePill } from "../minime/MiniMePill";
 import { ConversationMenu } from "../shell/ItemMenu";
 import { ExistingFilesProvider } from "./existingFiles";
+import { StaleFileReadsProvider } from "./staleFileReads";
 import { MainSheet, SheetHeader, ToolSwitch, type ToolOption } from "../shell/Sheet";
 import { FeaturingProvider } from "../interactive/featuring";
 import { ComposerDraftContext } from "../interactive/logic";
 import { OpenDocumentProvider } from "../documents/openDocument";
 import { ReportPanel } from "../documents/ReportPanel";
+import { VersionsSheet } from "../files/VersionsSheet";
 import { OutlinePanel, StepsPanel, type Panel } from "./SidePanels";
 import { outline } from "./outline";
 import { useConversation } from "./useConversation";
@@ -58,6 +60,11 @@ export function ChatView({
           ? null
           : { kind: "steps", messageId },
       ),
+    [],
+  );
+  const openVersion = useCallback(
+    (assetId: Uuid, versionId: Uuid) =>
+      setPanel({ kind: "versions", assetId, markedVersionId: versionId }),
     [],
   );
   const stepsOf =
@@ -130,6 +137,10 @@ export function ChatView({
   // without a message, such as a download.
   const filesChanged = useFilesChanged(projectId);
   const filesKey = `${state.messages.length}:${state.messages.reduce((n, m) => n + m.attachments.length, 0)}:${filesChanged}`;
+  const finishedReplies = state.messages.filter(
+    (m) => m.author.kind !== "user" && m.status !== "streaming" && m.status !== "paused",
+  ).length;
+  const staleKey = `${filesKey}:${finishedReplies}`;
   // The message the Conversation was opened at, until it has been scrolled to.
   const target = useRef(messageId);
   useEffect(() => {
@@ -169,6 +180,12 @@ export function ChatView({
   return (
     <FeaturingProvider projectId={projectId}>
       <ExistingFilesProvider projectId={projectId} refreshKey={filesKey}>
+      <StaleFileReadsProvider
+        projectId={projectId}
+        conversationId={conversationId}
+        refreshKey={staleKey}
+        onOpenVersion={openVersion}
+      >
       <OpenDocumentProvider open={openDocument}>
       <ComposerDraftContext.Provider value={prefillComposer}>
           <div className="flex min-h-0 min-w-0 flex-1 gap-3">
@@ -196,7 +213,7 @@ export function ChatView({
                   <ToolSwitch
                     label="Tools"
                     options={tools}
-                    value={panel?.kind === "steps" ? null : (panel?.kind ?? null)}
+                    value={panel?.kind === "outline" || panel?.kind === "report" ? panel.kind : null}
                     onToggle={(kind) => toggle({ kind })}
                   />
                 }
@@ -287,9 +304,18 @@ export function ChatView({
               />
             )}
             {stepsOf && <StepsPanel message={stepsOf} onClose={() => setPanel(null)} />}
+            {panel?.kind === "versions" && (
+              <VersionsSheet
+                projectId={projectId}
+                assetId={panel.assetId}
+                markedVersionId={panel.markedVersionId}
+                onClose={() => setPanel(null)}
+              />
+            )}
           </div>
       </ComposerDraftContext.Provider>
       </OpenDocumentProvider>
+      </StaleFileReadsProvider>
       </ExistingFilesProvider>
     </FeaturingProvider>
   );

@@ -28,6 +28,7 @@ import { MiniMePill } from "../minime/MiniMePill";
 import { ReferenceChip } from "./ReferenceChip";
 import { ReferenceNode } from "./ReferenceNode";
 import { sidecarReady, useSidecarStatus } from "../shell/SidecarStatusLine";
+import { announceFilesChanged } from "../../hooks/useFilesChanged";
 import { useMiniMes } from "../../hooks/useMiniMes";
 import { fileDetail, fileMaker } from "./fileDetail";
 import { Button } from "@/components/ui/button";
@@ -124,7 +125,11 @@ export function Composer({
   const takenNames = useTakenNames({
     projectId,
     anchor: attachButton,
-    onAnswered: (_, asset) => asset && setAttachments((current) => [...current, asset]),
+    onAnswered: (_, asset) => {
+      if (!asset) return;
+      announceFilesChanged(projectId);
+      setAttachments((current) => [...current, asset]);
+    },
     onError: setError,
   });
   const attachImported = (imported: Imported) => {

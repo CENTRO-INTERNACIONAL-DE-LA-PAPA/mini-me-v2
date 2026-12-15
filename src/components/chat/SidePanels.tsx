@@ -3,9 +3,10 @@ import { Empty, EmptyDescription } from "@/components/ui/empty";
 import { cn } from "@/lib/utils";
 import { useMemo, useState } from "react";
 import type { MessageView } from "../../protocol/eventStore";
-import type { FileEntry, MiniMe } from "../../protocol/types";
+import type { FileEntry, MiniMe, Uuid } from "../../protocol/types";
 import type { Outline, OutlineEntry } from "./outline";
 import { useProjectFiles } from "./existingFiles";
+import { ReplyFileReadsProvider } from "./staleFileReads";
 import { fileMaker } from "./fileDetail";
 import { FileMark } from "../files/FileMark";
 import { fileIcon, outputIcon } from "../files/files";
@@ -30,7 +31,8 @@ import { MetaParts } from "@/components/ui/meta-parts";
 export type Panel =
   | { kind: "outline" }
   | { kind: "report" }
-  | { kind: "steps"; messageId: string };
+  | { kind: "steps"; messageId: string }
+  | { kind: "versions"; assetId: Uuid; markedVersionId?: Uuid };
 
 type OutlineGroupKind = "mini-mes" | "files" | "components";
 
@@ -177,6 +179,7 @@ export function StepsPanel({ message, onClose }: { message: MessageView; onClose
       onClose={onClose}
     >
       <ReplyLogicContext.Provider value={replyLogic}>
+      <ReplyFileReadsProvider messageId={message.id}>
       <ol aria-label="Workflow steps">
         {message.steps.map((step, index) => {
           const state = stepState(step, message.status);
@@ -231,6 +234,7 @@ export function StepsPanel({ message, onClose }: { message: MessageView; onClose
           );
         })}
       </ol>
+      </ReplyFileReadsProvider>
       </ReplyLogicContext.Provider>
     </ToolSheet>
   );

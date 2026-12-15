@@ -8,6 +8,8 @@ import { ComponentLogicBand, ComponentLogicToggle } from "./logic";
 import { api } from "../../api";
 import { useHeaderNotice } from "./HeaderNotice";
 import { announceFilesChanged } from "../../hooks/useFilesChanged";
+import { useProjectFile } from "../chat/existingFiles";
+import { useStaleFileRead } from "../chat/staleFileReads";
 import { ItemMenu, type MenuAction } from "../shell/ItemMenu";
 import {
   chartReducer,
@@ -29,14 +31,18 @@ const PALETTE = SERIES_TOKENS.map((name) => `var(${name})`);
 /** A chart card: title, figure, sample note, and a legend that hides and shows values. */
 function ChartView({
   preview,
+  sourceAssetId,
   color,
   componentId,
   projectId,
-}: Pick<RendererProps, "preview" | "color" | "componentId" | "projectId">) {
+}: Pick<RendererProps, "preview" | "sourceAssetId" | "color" | "componentId" | "projectId">) {
   const chart = useMemo(() => parseChart(preview), [preview]);
   const legend = useMemo(() => legendOf(chart), [chart]);
   const [state, dispatch] = useReducer(chartReducer(legend), initialState);
   const sample = sampleOf(chart);
+  const existing = useProjectFile(sourceAssetId ?? null);
+  const staleRead = useStaleFileRead(sourceAssetId);
+  const stale = existing.exists ? staleRead : null;
   const first = chart.description.colour ?? color ?? "var(--primary)";
   const notice = useHeaderNotice();
   const [logicOpen, setLogicOpen] = useState(false);
@@ -57,6 +63,33 @@ function ChartView({
       ]
     : [];
 
+  const sampleFooter = sample ? (
+    <p>
+      Sample of {numberFormat.format(sample.shown)} of {numberFormat.format(sample.total)} points
+    </p>
+  ) : undefined;
+  const sourceFooter = stale ? (
+    <p>
+      From{" "}
+      <Button
+        variant="link"
+        onClick={stale.openVersions}
+        className="text-meta font-medium text-ink-2"
+      >
+        {(existing.exists ? existing.file?.name : undefined) ?? stale.read.asset_name} (Earlier version)
+      </Button>
+    </p>
+  ) : undefined;
+  const footer =
+    sampleFooter && sourceFooter ? (
+      <div className="flex flex-wrap items-baseline gap-x-4 gap-y-1">
+        {sampleFooter}
+        {sourceFooter}
+      </div>
+    ) : (
+      sampleFooter ?? sourceFooter
+    );
+
   return (
     <ComponentCard
       render={<section />}
@@ -74,14 +107,7 @@ function ChartView({
           {actions.length > 0 && <ItemMenu name={chart.title || "this chart"} actions={actions} />}
         </>
       }
-      footer={
-        sample && (
-          <p>
-            Sample of {numberFormat.format(sample.shown)} of {numberFormat.format(sample.total)}{" "}
-            points
-          </p>
-        )
-      }
+      footer={footer}
     >
       {logicOpen && <ComponentLogicBand componentId={componentId} />}
       <div className="px-4 pt-3 pb-2">
@@ -122,7 +148,13 @@ function ChartView({
 }
 
 export const renderers: Renderers = {
-  2: ({ preview, color, componentId, projectId }) => (
-    <ChartView preview={preview} color={color} componentId={componentId} projectId={projectId} />
+  2: ({ preview, sourceAssetId, color, componentId, projectId }) => (
+    <ChartView
+      preview={preview}
+      sourceAssetId={sourceAssetId}
+      color={color}
+      componentId={componentId}
+      projectId={projectId}
+    />
   ),
 };

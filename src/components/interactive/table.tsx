@@ -6,6 +6,8 @@ import { useMemo, useState } from "react";
 import { cn } from "@/lib/utils";
 import { api, errorMessage } from "../../api";
 import { announceFilesChanged } from "../../hooks/useFilesChanged";
+import { useProjectFile } from "../chat/existingFiles";
+import { useStaleFileRead } from "../chat/staleFileReads";
 import { ItemMenu, type MenuAction } from "../shell/ItemMenu";
 import type { RendererProps, Renderers } from "./catalogue";
 import { FeatureButton } from "./featuring";
@@ -89,6 +91,12 @@ function TableView({
   projectId,
 }: Pick<RendererProps, "preview" | "sourceAssetId" | "componentId" | "projectId">) {
   const { columns, rows, title, total_rows, source } = preview as TableData;
+  const existing = useProjectFile(sourceAssetId ?? null);
+  const staleRead = useStaleFileRead(sourceAssetId);
+  const stale = existing.exists ? staleRead : null;
+  const sourceName = existing.exists
+    ? (existing.file?.name ?? source ?? stale?.read.asset_name)
+    : source;
   /** What the last action did, or why it failed, shown in the header for a moment. */
   const notice = useHeaderNotice();
   const [logicOpen, setLogicOpen] = useState(false);
@@ -129,6 +137,49 @@ function TableView({
     }
   }
 
+  const footer =
+    total_rows !== undefined && total_rows > rows.length ? (
+      <p>
+        Showing {numberFormat.format(rows.length)} of {numberFormat.format(total_rows)} rows
+        {sourceName && (
+          <>
+            ; the full table is in{" "}
+            {stale ? (
+              <Button
+                variant="link"
+                onClick={stale.openVersions}
+                className="text-meta font-medium text-ink-2"
+              >
+                {sourceName} (Earlier version)
+              </Button>
+            ) : projectId && sourceAssetId ? (
+              <Button
+                variant="link"
+                onClick={openSource}
+                className="text-meta font-medium text-ink-2"
+              >
+                {sourceName}
+              </Button>
+            ) : (
+              <span className="font-medium text-ink-2">{sourceName}</span>
+            )}
+          </>
+        )}
+        .
+      </p>
+    ) : stale ? (
+      <p>
+        From{" "}
+        <Button
+          variant="link"
+          onClick={stale.openVersions}
+          className="text-meta font-medium text-ink-2"
+        >
+          {sourceName} (Earlier version)
+        </Button>
+      </p>
+    ) : undefined;
+
   return (
     <ComponentCard
       render={<section />}
@@ -146,31 +197,7 @@ function TableView({
           <ItemMenu name={title ?? "this table"} actions={actions} />
         </>
       }
-      footer={
-        total_rows !== undefined &&
-        total_rows > rows.length && (
-          <p>
-            Showing {numberFormat.format(rows.length)} of {numberFormat.format(total_rows)} rows
-            {source && (
-              <>
-                ; the full table is in{" "}
-                {projectId && sourceAssetId ? (
-                  <Button
-                    variant="link"
-                    onClick={openSource}
-                    className="text-meta font-medium text-ink-2"
-                  >
-                    {source}
-                  </Button>
-                ) : (
-                  <span className="font-medium text-ink-2">{source}</span>
-                )}
-              </>
-            )}
-            .
-          </p>
-        )
-      }
+      footer={footer}
     >
       {logicOpen && <ComponentLogicBand componentId={componentId} />}
       {/* Wide tables scroll sideways inside the card instead of widening the reply. */}

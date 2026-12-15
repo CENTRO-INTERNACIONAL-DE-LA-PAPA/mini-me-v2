@@ -5,7 +5,7 @@ import { memo, useCallback, useMemo, useState } from "react";
 import { errorMessage } from "../../api";
 import type { MessageView, Reaction } from "../../protocol/eventStore";
 import { segments } from "../../protocol/references";
-import type { LogicEntry, MessageStep, MiniMe } from "../../protocol/types";
+import type { Component, LogicEntry, MessageStep, MiniMe, Uuid } from "../../protocol/types";
 import { formatClock } from "../../lib/format";
 import { approvalState } from "../interactive/approval";
 import { ComponentCard } from "../interactive/ComponentCard";
@@ -16,7 +16,8 @@ import { Markdown } from "./Markdown";
 import { MiniMeAvatar } from "../minime/MiniMeAvatar";
 import { MiniMePill } from "../minime/MiniMePill";
 import { MiniMeSurface } from "../minime/MiniMeSurface";
-import { FileCard } from "./FileChip";
+import { FileCard, FileChip } from "./FileChip";
+import { ReplyFileReadsProvider, useReplyStaleReads } from "./staleFileReads";
 import { TextComponentChip } from "./TextComponentChip";
 import { useDeveloperMode } from "../../hooks/useDeveloperMode";
 import { useJevDebug } from "../../hooks/useJevDebug";
@@ -67,6 +68,27 @@ function author(message: MessageView, miniMes: MiniMe[]): { name: string; miniMe
   }
 }
 
+/** Asset IDs already represented by a chip, card or component source inside this reply. */
+function shownReadIds(message: MessageView, components: Component[]): Set<Uuid> {
+  const ids = new Set<Uuid>();
+  for (const asset of message.attachments) ids.add(asset.id);
+  for (const component of message.text_components) {
+    if (component.kind === "asset") ids.add(component.id);
+  }
+  for (const component of components) {
+    if ((component.kind === "table" || component.kind === "chart") && component.source_asset_id) {
+      ids.add(component.source_asset_id);
+    }
+    if (component.kind === "code-output") {
+      const saved = (component.preview as { saved?: { asset_id?: string }[] } | null)?.saved ?? [];
+      for (const file of saved) {
+        if (file.asset_id) ids.add(file.asset_id);
+      }
+    }
+  }
+  return ids;
+}
+
 // Memoised: the Conversation's state keeps each unchanged message the same object, so only
 // the messages an event changed render again.
 export const MessageItem = memo(function MessageItem({
@@ -81,6 +103,7 @@ export const MessageItem = memo(function MessageItem({
   const developer = useDeveloperMode();
   const jevDebug = useJevDebug();
   const replyDebug = useReplyDebug();
+  const replyReads = useReplyStaleReads(message.id);
   const { name, miniMe: authorMiniMe } = author(message, miniMes);
 
   const miniMe = (id: string) => miniMes.find((m) => m.id === id);
@@ -201,10 +224,13 @@ export const MessageItem = memo(function MessageItem({
     !compact &&
     developer &&
     (replyDebug.reply_input || replyDebug.reply_details || replyDebug.reply_tools);
+  const shownIds = shownReadIds(message, shown);
+  const extraStaleReads = [...replyReads.values()].filter((read) => !shownIds.has(read.asset_id));
 
   return (
     <div className="flex flex-col gap-2">
       <ReplyLogicContext.Provider value={replyLogic}>
+      <ReplyFileReadsProvider messageId={message.id}>
       <MiniMeSurface
         miniMe={authorMiniMe}
         render={<article />}
@@ -293,6 +319,13 @@ export const MessageItem = memo(function MessageItem({
             {message.progress.fraction !== null && ` (${Math.round(message.progress.fraction * 100)}%)`}
           </p>
         )}
+        {!selectedStep && extraStaleReads.length > 0 && (
+          <div className="flex flex-wrap gap-2">
+            {extraStaleReads.map((read) => (
+              <FileChip key={read.asset_id} id={read.asset_id} name={read.asset_name} />
+            ))}
+          </div>
+        )}
         {attachments}
         <ReplyLogicSection
           entries={visibleLogic}
@@ -303,6 +336,7 @@ export const MessageItem = memo(function MessageItem({
         <ReactionPills reactions={message.reactions} miniMe={miniMe} />
         {notes}
       </MiniMeSurface>
+      </ReplyFileReadsProvider>
       </ReplyLogicContext.Provider>
       {/* Outside the reply's colours, where it reads as a developer note, not part of the reply. */}
       {debugged && <ReplyDebugBlock projectId={projectId} messageId={message.id} />}
