@@ -8,11 +8,12 @@ use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 use crate::accounts::secrets::is_provider;
-use crate::app::features::{self, FEATURES, Feature};
+use crate::accounts::telemetry_sync::RevokedBy;
+use crate::app::features::{self, FEATURES, FeatureFlag, StoredFlag};
 use crate::error::{AppError, AppResult};
 use crate::projects::paths::write_atomic;
-use crate::protocol::{Origin, new_id};
-use crate::sidecar::link::{ApiFormat, CallModel, DebugParts};
+use crate::protocol::{Origin, new_id, now_ms};
+use crate::sidecar::link::{ApiFormat, CallModel};
 
 const FILE_NAME: &str = "settings.json";
 pub const DEFAULT_VERSION_LIMIT: u32 = 15;
@@ -30,7 +31,7 @@ pub struct Settings {
     #[serde(default)]
     pub routing: RoutingSettings,
     #[serde(default)]
-    pub debug: DebugSettings,
+    pub show_debug: bool,
     #[serde(default)]
     pub home: HomeSettings,
     /// Shows developer options; while unset it follows the app (on in Mini-Me Canary, off in
@@ -44,16 +45,39 @@ pub struct Settings {
     /// shows What's new on the next launch.
     #[serde(default)]
     pub last_seen_version: Option<String>,
-    /// The feature flags whose ID was entered, which are on in Mini-Me.
     #[serde(default)]
-    pub unlocked_features: Vec<String>,
-    /// The feature flags turned off, which stay off in Mini-Me Canary until their ID is entered.
+    pub onboarding_done: bool,
+    /// The feature flags added or switched, each with its switch.
     #[serde(default)]
-    pub locked_features: Vec<String>,
+    pub feature_flags: Vec<StoredFlag>,
     #[serde(default)]
     pub code_approval: CodeApproval,
     #[serde(default)]
     pub files: FilesSettings,
+    #[serde(default = "sharing_by_default")]
+    pub share_usage_data: bool,
+    /// When sharing was last turned on, in Unix ms; anything queued earlier is never sent.
+    #[serde(default)]
+    pub sharing_since: Option<i64>,
+    #[serde(default)]
+    pub telemetry_installation_id: Option<Uuid>,
+    /// Blocks enrolling. Only the app's own revocation clears, when sharing is turned on.
+    #[serde(default)]
+    pub telemetry_revoked: Option<RevokedBy>,
+    /// An identity whose enrollment was never answered, registered again rather than replaced.
+    #[serde(default)]
+    pub telemetry_enrolling: Option<Uuid>,
+}
+
+fn sharing_by_default() -> bool {
+    true
+}
+
+/// `share` decides a Conversation's `share_content` once, when it is created.
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub struct Consent {
+    pub share: bool,
+    pub telemetry_installation_id: Option<Uuid>,
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -78,7 +102,9 @@ pub struct FilesSettings {
 
 impl Default for FilesSettings {
     fn default() -> Self {
-        Self { version_limit: DEFAULT_VERSION_LIMIT }
+        Self {
+            version_limit: DEFAULT_VERSION_LIMIT,
+        }
     }
 }
 
@@ -106,38 +132,16 @@ pub struct HomeSettings {
     pub show_mini_mes: bool,
 }
 
-/// Developer aids that store parts of each reply's debug records, only while Developer mode is
-/// on as well.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Serialize, Deserialize)]
-pub struct DebugSettings {
-    #[serde(default)]
-    pub reply_input: bool,
-    #[serde(default)]
-    pub reply_details: bool,
-    #[serde(default)]
-    pub reply_tools: bool,
-}
-
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct RoutingSettings {
     /// Below this confidence in its choice, Jev's Mini-Me is replaced by the fallback Mini-Me
     /// and its reaction is left out; from 0 to 1.
     pub threshold: f64,
-    /// A developer aid: store and show Jev's answers under each message.
-    #[serde(default)]
-    pub show_answers: bool,
-    /// A developer aid: store and show what was sent to Jev under each message.
-    #[serde(default)]
-    pub show_asked: bool,
 }
 
 impl Default for RoutingSettings {
     fn default() -> Self {
-        Self {
-            threshold: 0.5,
-            show_answers: false,
-            show_asked: false,
-        }
+        Self { threshold: 0.5 }
     }
 }
 
@@ -145,7 +149,9 @@ impl RoutingSettings {
     /// Clamped to 0..=1; a value that is not finite is refused.
     pub fn set_threshold(&mut self, threshold: f64) -> AppResult<()> {
         if !threshold.is_finite() {
-            return Err(AppError::invalid_input("The threshold must be a number from 0 to 1."));
+            return Err(AppError::invalid_input(
+                "The threshold must be a number from 0 to 1.",
+            ));
         }
         self.threshold = threshold.clamp(0.0, 1.0);
         Ok(())
@@ -185,7 +191,9 @@ impl AiSettings {
     /// Refuses `custom` without an http(s) endpoint; for other providers `custom` is kept unchecked.
     pub fn new(provider: &str, model: &str, custom: CustomEndpoint) -> AppResult<Self> {
         if !is_provider(provider) {
-            return Err(AppError::invalid_input(format!("Unknown provider {provider:?}.")));
+            return Err(AppError::invalid_input(format!(
+                "Unknown provider {provider:?}."
+            )));
         }
         let custom = CustomEndpoint {
             endpoint: custom.endpoint.trim().to_string(),
@@ -215,7 +223,9 @@ impl AiSettings {
 
 fn check_endpoint(endpoint: &str) -> AppResult<()> {
     if endpoint.is_empty() {
-        return Err(AppError::invalid_input("Type the URL of the custom endpoint."));
+        return Err(AppError::invalid_input(
+            "Type the URL of the custom endpoint.",
+        ));
     }
     let is_web_address = reqwest::Url::parse(endpoint).is_ok_and(|url| {
         matches!(url.scheme(), "http" | "https") && url.host_str().is_some_and(|h| !h.is_empty())
@@ -243,15 +253,20 @@ impl Settings {
             recent_projects: HashMap::new(),
             ai: AiSettings::default(),
             routing: RoutingSettings::default(),
-            debug: DebugSettings::default(),
+            show_debug: false,
             home: HomeSettings::default(),
             developer_mode: None,
             quarto_path: None,
             last_seen_version: Some(version.to_string()),
-            unlocked_features: Vec::new(),
-            locked_features: Vec::new(),
+            onboarding_done: false,
+            feature_flags: Vec::new(),
             code_approval: CodeApproval::Ask,
             files: FilesSettings::default(),
+            share_usage_data: true,
+            sharing_since: None,
+            telemetry_installation_id: None,
+            telemetry_revoked: None,
+            telemetry_enrolling: None,
         };
         settings.save(config_dir)?;
         Ok(settings)
@@ -260,7 +275,10 @@ impl Settings {
     /// Writes to a temporary file and renames it, so a crash never leaves a half-written file.
     pub fn save(&self, config_dir: &Path) -> AppResult<()> {
         std::fs::create_dir_all(config_dir)?;
-        write_atomic(&config_dir.join(FILE_NAME), serde_json::to_string_pretty(self)?.as_bytes())?;
+        write_atomic(
+            &config_dir.join(FILE_NAME),
+            serde_json::to_string_pretty(self)?.as_bytes(),
+        )?;
         Ok(())
     }
 
@@ -278,32 +296,75 @@ impl Settings {
         self.developer_mode.unwrap_or(is_canary)
     }
 
-    pub fn reply_debug(&self, is_canary: bool) -> DebugParts {
-        let on = self.developer_mode(is_canary);
-        DebugParts {
-            input: on && self.debug.reply_input,
-            details: on && self.debug.reply_details,
-            tools: on && self.debug.reply_tools,
+    pub fn feature_flags(&self, is_canary: bool) -> Vec<FeatureFlag> {
+        features::listed(FEATURES, &self.feature_flags, is_canary)
+    }
+
+    pub fn active_features(&self, is_canary: bool) -> Vec<String> {
+        let listed = self.feature_flags(is_canary).into_iter();
+        listed.filter(|flag| flag.on).map(|flag| flag.id).collect()
+    }
+
+    /// Lists the flag `id` switched on, as entering its ID does.
+    pub fn add_feature(&mut self, id: &str) {
+        self.switch_feature(id, true);
+    }
+
+    /// Switches the flag `id`; in Mini-Me only a listed flag.
+    pub fn set_feature(&mut self, id: &str, on: bool, is_canary: bool) {
+        if is_canary || self.feature_flags.iter().any(|flag| flag.id == id) {
+            self.switch_feature(id, on);
         }
     }
 
-    pub fn active_features(&self, is_canary: bool) -> Vec<&'static Feature> {
-        features::active(FEATURES, &self.unlocked_features, &self.locked_features, is_canary)
-    }
-
-    /// Records the flag `id` as on, as entering its ID does.
-    pub fn unlock_feature(&mut self, id: &str) {
-        self.locked_features.retain(|locked| locked != id);
-        if !self.unlocked_features.iter().any(|unlocked| unlocked == id) {
-            self.unlocked_features.push(id.to_string());
+    fn switch_feature(&mut self, id: &str, on: bool) {
+        match self.feature_flags.iter_mut().find(|flag| flag.id == id) {
+            Some(flag) => flag.on = on,
+            None => self.feature_flags.push(StoredFlag {
+                id: id.to_string(),
+                on,
+            }),
         }
     }
 
-    /// Records the flag `id` as off, so only its ID turns it on again.
-    pub fn lock_feature(&mut self, id: &str) {
-        self.unlocked_features.retain(|unlocked| unlocked != id);
-        if !self.locked_features.iter().any(|locked| locked == id) {
-            self.locked_features.push(id.to_string());
+    pub fn set_share_usage_data(&mut self, on: bool) {
+        if on && !self.share_usage_data {
+            self.sharing_since = Some(now_ms());
+            if !self.admin_revoked() {
+                self.telemetry_revoked = None;
+            }
+        }
+        self.share_usage_data = on;
+    }
+
+    pub fn sharing_cutoff(&self) -> i64 {
+        match (self.share_usage_data, self.sharing_since) {
+            (true, Some(since)) => since,
+            (true, None) => i64::MIN,
+            (false, _) => i64::MAX,
+        }
+    }
+
+    pub fn enrolled(&mut self, identity: Uuid) {
+        self.telemetry_installation_id = Some(identity);
+        self.telemetry_enrolling = None;
+    }
+
+    /// Nothing registers a fresh identity until the sharing switch goes off and on again.
+    pub fn forget_identity(&mut self) {
+        self.telemetry_installation_id = None;
+        self.telemetry_enrolling = None;
+        self.telemetry_revoked = Some(RevokedBy::Itself);
+    }
+
+    pub fn admin_revoked(&self) -> bool {
+        self.telemetry_revoked == Some(RevokedBy::Administrator)
+    }
+
+    pub fn consent(&self) -> Consent {
+        Consent {
+            share: self.share_usage_data,
+            telemetry_installation_id: self.telemetry_installation_id,
         }
     }
 
@@ -345,7 +406,7 @@ mod tests {
         assert!(!settings.developer_mode(false));
         assert!(settings.developer_mode(true));
         assert_eq!(settings.ai.model(), None);
-        assert!(settings.unlocked_features.is_empty() && settings.locked_features.is_empty());
+        assert!(settings.feature_flags.is_empty());
 
         let without_custom = r#"{ "installation_id": "0199d0a0-0000-7000-8000-0000000000e1",
                                   "user_id": "0199d0a0-0000-7000-8000-0000000000e2",

@@ -1,6 +1,7 @@
 """Clean Data: applies chosen actions with pandas, holding back any that would drop most rows."""
 
 import re
+from collections.abc import Callable
 from dataclasses import dataclass
 
 import pandas as pd
@@ -40,9 +41,7 @@ class Applied:
     held_back: bool = False
 
 
-def apply_actions(
-    frame: pd.DataFrame, actions: list[Action]
-) -> tuple[pd.DataFrame, list[Applied]]:
+def apply_actions(frame: pd.DataFrame, actions: list[Action]) -> tuple[pd.DataFrame, list[Applied]]:
     """The cleaned table and one entry per action: applied, held back or ignored."""
     frame = frame.copy()
     log: list[Applied] = []
@@ -76,26 +75,14 @@ def _apply(frame: pd.DataFrame, action: Action) -> tuple[pd.DataFrame, str, int]
     match action:
         case StripWhitespace(columns=columns):
             names = columns or [c for c in frame.columns if _is_text(frame[c])]
-            changed = 0
-            for name in names:
-                before = frame[name]
-                after = before.map(lambda v: v.strip() if isinstance(v, str) else v)
-                changed += _count_changed(before, after)
-                frame[name] = after
+            changed = sum(_map_text(frame, name, str.strip) for name in names)
             return frame, _names(columns, "all text columns"), changed
         case NormalizeMissing(values=values, columns=columns):
             names = columns or list(frame.columns)
-            changed = 0
-            for name in names:
-                mask = as_text(frame[name]).isin(values)
-                changed += int(mask.sum())
-                frame[name] = _retyped(frame[name].mask(mask))
+            changed = sum(_mark_missing(frame, name, values) for name in names)
             return frame, _names(columns, "all columns"), changed
         case ChangeCase(column=column, case=case):
-            before = frame[column]
-            after = before.map(lambda v: getattr(v, case)() if isinstance(v, str) else v)
-            frame[column] = after
-            return frame, column, _count_changed(before, after)
+            return frame, column, _map_text(frame, column, lambda v: getattr(v, case)())
         case Cast(column=column, type=kind):
             before = frame[column]
             frame[column] = _cast(before, kind)
@@ -108,11 +95,9 @@ def _apply(frame: pd.DataFrame, action: Action) -> tuple[pd.DataFrame, str, int]
             frame[column] = _retyped(before.where(~mask, text.map(table)))
             return frame, column, int(mask.sum())
         case ReplaceRegex(column=column, pattern=pattern, replacement=replacement):
-            before = frame[column]
             compiled = re.compile(pattern)
-            after = before.map(lambda v: compiled.sub(replacement, v) if isinstance(v, str) else v)
-            frame[column] = after
-            return frame, column, _count_changed(before, after)
+            changed = _map_text(frame, column, lambda v: compiled.sub(replacement, v))
+            return frame, column, changed
         case DropDuplicates(columns=columns):
             kept = frame.drop_duplicates(subset=columns or None)
             return kept, _names(columns, "all columns"), len(frame) - len(kept)
@@ -126,11 +111,7 @@ def _apply(frame: pd.DataFrame, action: Action) -> tuple[pd.DataFrame, str, int]
             return frame, column, _count_changed(before, after)
         case FillMissing(column=column, value=value):
             before = frame[column]
-            fill = value
-            if pd.api.types.is_numeric_dtype(before) and isinstance(value, str):
-                number = pd.to_numeric(pd.Series([value]), errors="coerce")[0]
-                fill = value if pd.isna(number) else number
-            frame[column] = before.fillna(fill)
+            frame[column] = before.fillna(_fill_value(before, value))
             return frame, column, int(before.isna().sum())
         case RenameColumns(renames=renames):
             mapping = {r.old: r.new for r in renames}
@@ -140,6 +121,26 @@ def _apply(frame: pd.DataFrame, action: Action) -> tuple[pd.DataFrame, str, int]
             moved = int((ordered.index.to_numpy() != frame.index.to_numpy()).sum())
             return ordered, ", ".join(columns), moved
     raise ValueError(f"unknown action {action!r}")
+
+
+def _map_text(frame: pd.DataFrame, column: str, change: Callable[[str], str]) -> int:
+    before = frame[column]
+    after = before.map(lambda v: change(v) if isinstance(v, str) else v)
+    frame[column] = after
+    return _count_changed(before, after)
+
+
+def _mark_missing(frame: pd.DataFrame, column: str, values: list[str]) -> int:
+    mask = as_text(frame[column]).isin(values)
+    frame[column] = _retyped(frame[column].mask(mask))
+    return int(mask.sum())
+
+
+def _fill_value(series: pd.Series, value: object) -> object:
+    if pd.api.types.is_numeric_dtype(series) and isinstance(value, str):
+        number = pd.to_numeric(pd.Series([value]), errors="coerce")[0]
+        return value if pd.isna(number) else number
+    return value
 
 
 def _cast(series: pd.Series, kind: str) -> pd.Series:

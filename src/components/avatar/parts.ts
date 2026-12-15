@@ -43,7 +43,8 @@ const loadParts = (files: Record<string, string>): AvatarPart[] =>
   Object.entries(files)
     .map(([path, markup]) => {
       const id = fileStem(path);
-      return { id, label: id.replace(/-/g, " "), markup: adapt(markup) };
+      const label = id.replace(/-/g, " ").replace(/\b\w/g, (c) => c.toUpperCase());
+      return { id, label, markup: adapt(markup) };
     })
     .sort((a, b) => a.id.localeCompare(b.id));
 

@@ -3,12 +3,12 @@
 
 export type Uuid = string;
 
-export interface Origin {
+interface Origin {
   installation_id: Uuid;
   user_id: Uuid;
 }
 
-export type AuthorKind = "user" | "mini_me" | "system";
+type AuthorKind = "user" | "mini_me" | "system";
 
 export interface Author {
   kind: AuthorKind;
@@ -59,7 +59,7 @@ export interface MessageStep {
   done: boolean;
 }
 
-export type LogicKind = "action" | "assumption";
+type LogicKind = "action" | "assumption";
 
 /** One plain-language action or assumption recorded while a Mini-Me produced a reply. */
 export interface LogicEntry {
@@ -147,8 +147,8 @@ export interface JevAnswer {
   probabilities: Record<string, number>;
 }
 
-/** A message's `jev` debug record. Each part is null while its developer setting was off;
- * `answers` is also null, and `error` set, when Jev did not answer. */
+/** A message's `jev` debug record. `asked` is null when no request reached Jev; `answers` is
+ * null, and `error` set, when Jev did not answer. */
 export interface JevRecord {
   /** What was sent to Jev: the state, and each question's instructions and option texts. */
   asked: {
@@ -162,7 +162,7 @@ export interface JevRecord {
 /** Any event on the wire, including types this version of the UI does not know. */
 export type ProtocolEvent = Envelope & { type: string; payload: unknown };
 
-export type SidecarState = "starting" | "ready" | "restarting" | "stopped" | "incompatible";
+type SidecarState = "starting" | "ready" | "restarting" | "stopped" | "incompatible";
 
 export interface SidecarStatus {
   state: SidecarState;
@@ -199,7 +199,7 @@ export interface Overview {
 }
 
 /** The component featured on the Overview, with its data, and the reply it belongs to. */
-export interface FeaturedOutput {
+interface FeaturedOutput {
   component: Component;
   author: Author;
   conversation_id: Uuid;
@@ -220,13 +220,13 @@ export interface OverviewOutput {
 }
 
 /** A Conversation named in a listing, such as where a Project file is used. */
-export interface ConversationRef {
+interface ConversationRef {
   id: Uuid;
   title: string;
 }
 
 /** Where an Asset downloaded from outside the Project came from. */
-export type AssetOrigin = {
+type AssetOrigin = {
   kind: "dataverse";
   /** The file's ID in CIP's Dataverse. */
   file_id: number;
@@ -257,7 +257,7 @@ export interface FileEntry extends AssetRef {
   version_limit_due: boolean;
 }
 
-export type VersionReason = "added" | "saved" | "replaced" | "changed_outside" | "restored";
+type VersionReason = "added" | "saved" | "replaced" | "changed_outside" | "restored";
 
 export interface AssetVersion {
   id: Uuid;
@@ -500,7 +500,7 @@ export interface TraitDraft {
 }
 
 /** A user-made entry of `library.json` left out because it breaks a rule. */
-export interface SkippedEntry {
+interface SkippedEntry {
   kind: "trait" | "mini_me";
   name: string | null;
   problems: string[];
@@ -558,9 +558,7 @@ export interface ProjectActivity {
 
 /** What arrives while Scribe drafts a document: some text, or the draft's end. */
 export type DraftEvent =
-  | { type: "delta"; text: string }
-  | { type: "done" }
-  | { type: "error"; error: ErrorInfo };
+  { type: "delta"; text: string } | { type: "done" } | { type: "error"; error: ErrorInfo };
 
 /** A reply whose Mini-Me run is in flight, in any Project. */
 export interface RunningReply {
@@ -583,11 +581,27 @@ export interface FilesSettings {
   version_limit: number;
 }
 
-/** A feature flag that is on: an experimental feature turned on by its key. */
-export interface FeatureFlag {
+type Trouble = "unconfigured" | "insecure" | "keychain" | "offline" | "unwritable" | "unanswerable";
+
+export interface UsageSharing {
+  share_usage_data: boolean;
+  /** CIP revoked this installation, so turning the switch on shares nothing. */
+  unavailable: boolean;
+  identity: Uuid | null;
+  trouble: Trouble | null;
+}
+
+/** A listed feature flag: an experimental feature with its switch. */
+interface FeatureFlag {
   id: string;
   name: string;
   description: string;
+  on: boolean;
+}
+
+export interface FeatureFlags {
+  flags: FeatureFlag[];
+  entering_ids: boolean;
 }
 
 /** The app-wide profile in `user-profile.json`. */
@@ -607,18 +621,7 @@ export interface AiSettings {
   accounts: { id: KeyAccount; name: string }[];
   /** Below this confidence in Jev's choice, the user is asked to mention a Mini-Me; 0 to 1. */
   threshold: number;
-  /** Developer setting: store and show Jev's answers under each message. */
-  show_answers: boolean;
-  /** Developer setting: store and show what was sent to Jev under each message. */
-  show_asked: boolean;
-  /** Developer settings: the parts of each reply's debug records to store and show. */
-  debug: ReplyDebugSettings;
-}
-
-export interface ReplyDebugSettings {
-  reply_input: boolean;
-  reply_details: boolean;
-  reply_tools: boolean;
+  show_debug: boolean;
 }
 
 /** The third-party software a release build ships (`scripts/third-party.mjs`). */
@@ -648,7 +651,7 @@ export interface DebugMessage {
   tool_call_id?: string;
 }
 
-/** A model call of a reply. Each part is null when its switch was off. */
+/** A model call of a reply. */
 export interface ModelCallRecord {
   type: "model_call";
   id: string;
@@ -658,10 +661,10 @@ export interface ModelCallRecord {
   /** The model call whose whole input this call's input starts with; `messages` then holds
    * only the messages after it. */
   continues: string | null;
-  messages: DebugMessage[] | null;
-  provider: string | null;
-  model: string | null;
-  duration_ms: number | null;
+  messages: DebugMessage[];
+  provider: string;
+  model: string;
+  duration_ms: number;
   tokens_in: number | null;
   tokens_out: number | null;
 }

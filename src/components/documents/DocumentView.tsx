@@ -23,7 +23,7 @@ import {
   QuoteIcon,
   RefreshCwIcon,
 } from "lucide-react";
-import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useEffectEvent, useRef, useState, type ReactNode } from "react";
 import { api, errorMessage } from "../../api";
 import { useMiniMes } from "../../hooks/useMiniMes";
 import { recheckQuarto, useQuarto } from "../../hooks/useQuarto";
@@ -104,13 +104,7 @@ const theme = EditorView.theme({
 
 /** A document's Quarto source, saved as the user types, beside a preview rendered like the PDF
  * export, and its comment threads; a draft fills as Scribe writes, editable once it ends. */
-export function DocumentView({
-  projectId,
-  assetId,
-  back,
-  draftFrom,
-  onClose,
-}: Props) {
+export function DocumentView({ projectId, assetId, back, draftFrom, onClose }: Props) {
   const [text, setText] = useState("");
   const [editedAt, setEditedAt] = useState<number | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -200,10 +194,7 @@ export function DocumentView({
       editor.dispatch({
         changes: { from: 0, to: editor.state.doc.length, insert: next },
         effects: placed
-          ? [
-              setThreadPlacements.of(placed.threads),
-              setSuggestionPlacements.of(placed.suggestions),
-            ]
+          ? [setThreadPlacements.of(placed.threads), setSuggestionPlacements.of(placed.suggestions)]
           : [],
       });
       loading.current = false;
@@ -261,11 +252,12 @@ export function DocumentView({
 
   // When Quarto becomes usable or stops being, the source can or cannot be edited, and the
   // preview renders again once it can.
-  useEffect(() => {
+  const quartoChanged = useEffectEvent((blocked: boolean) => {
     if (!loaded.current || drafting) return;
     setEditable(!blocked);
     if (!blocked) void render(text);
-  }, [blocked]);
+  });
+  useEffect(() => quartoChanged(blocked), [blocked]);
 
   // The editor is made once; the document's text is loaded into it below.
   useEffect(() => {
@@ -345,7 +337,7 @@ export function DocumentView({
       editor.destroy();
       view.current = null;
     };
-  }, []);
+  }, [openComments]);
 
   useEffect(() => {
     let active = true;
@@ -414,11 +406,14 @@ export function DocumentView({
 
   // A thread left before its first comment was never used, so it goes.
   const previous = useRef<Uuid | null>(null);
+  const dropIfUnused = useEffectEvent((left: Uuid | null) => {
+    const thread = threads.find((t) => t.conversation_id === left);
+    if (left && left !== selected && thread?.comments === 0) void remove(left);
+  });
   useEffect(() => {
     const left = previous.current;
     previous.current = selected;
-    const thread = threads.find((t) => t.conversation_id === left);
-    if (left && left !== selected && thread?.comments === 0) void remove(left);
+    dropIfUnused(left);
   }, [selected]);
 
   const place = (next: Map<Uuid, Placement>) =>
@@ -649,7 +644,9 @@ export function DocumentView({
                   onOpenChange={(open) => !open && setShowExported(false)}
                 >
                   <PopoverTrigger
-                    render={<Button variant="secondary" disabled={drafting || exporting || blocked} />}
+                    render={
+                      <Button variant="secondary" disabled={drafting || exporting || blocked} />
+                    }
                     onClick={exportPdf}
                   >
                     <FileDownIcon />

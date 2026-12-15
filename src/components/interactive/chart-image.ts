@@ -51,7 +51,12 @@ export function chartImage(chart: ChartData, state: ChartState, color?: string):
   const first = chart.description.colour ?? colours.first;
   const legend = legendRows(chart, state, first, colours.palette);
   const height = legend.height + Number(plot.getAttribute("height") ?? 0);
-  const image = svgElement("svg", { xmlns: SVG, width: PAGE_WIDTH, height, viewBox: `0 0 ${PAGE_WIDTH} ${height}` });
+  const image = svgElement("svg", {
+    xmlns: SVG,
+    width: PAGE_WIDTH,
+    height,
+    viewBox: `0 0 ${PAGE_WIDTH} ${height}`,
+  });
   image.append(svgElement("rect", { width: PAGE_WIDTH, height, fill: colours.card }));
   image.append(legend.group);
   plot.setAttribute("y", String(legend.height));

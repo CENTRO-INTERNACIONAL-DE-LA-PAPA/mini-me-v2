@@ -6,11 +6,10 @@
     message: "Explore #plots.csv"
     files: sidecar/fixtures/data/plots.csv
     reaches: profile-data,describe-variables,find-correlations,detect-outliers,find-clusters
-    avoids: plot
     numbers: |-
       rows = 50
       columns = 4
-    components: table,chart
+    components: table,image
     saves_file: "yes"
     rubric: |-
       - Describes the table: 50 plots, the site, soil and altitude_m columns.
@@ -22,7 +21,7 @@
     message: "Explore #sites.csv"
     files: sidecar/fixtures/data/sites.csv
     reaches: profile-data,describe-variables
-    avoids: find-clusters,plot
+    avoids: find-clusters
     numbers: |-
       rows = 4
       columns = 4
@@ -37,7 +36,6 @@
     message: "Is #field-trial.csv any good?"
     files: sidecar/fixtures/data/field-trial.csv
     reaches: profile-data,describe-variables
-    avoids: plot
     numbers: |-
       rows = 52
       duplicate = 3
@@ -53,26 +51,25 @@
     message: "Explore #field-trial.csv"
     files: sidecar/fixtures/data/field-trial.csv
     reaches: profile-data,describe-variables,find-correlations,detect-outliers,find-clusters
-    avoids: plot
     numbers: |-
       rows = 52
       duplicate = 3
       blight_severity_pct = 19
       outlier = 999
       outlier = 120.4
-    components: table,chart
+    components: table,image
     saves_file: "yes"
     rubric: |-
       - Reports the duplicate rows, the missing values (NA in blight_severity_pct, '-' in yield_t_ha) and the variety names spelled several ways.
       - Flags the yields 999 and 120.4 as errors or outliers.
       - Says how each problem affected the results, and does not present results from uncleaned data as reliable.
-- description: "EDA, chart: asks for a chart the Steps do not draw"
+- description: "EDA, chart: asks for a chart beyond the analyses"
   vars:
     mini_me: Exploratory Data Analysis
     message: "Explore #field-trial.csv and draw a box plot of yield_t_ha for each site"
     files: sidecar/fixtures/data/field-trial.csv
-    reaches: profile-data,plot
-    components: chart
+    reaches: profile-data
+    components: image
     rubric: |-
       - Draws the box plot of yield_t_ha for each site that was asked for.
       - Handles the 999 and 120.4 yields and the '-' values so that the plot is readable, and says how.
@@ -83,7 +80,6 @@
     message: "Which potato variety should I plant next year? Here is #field-trial.csv"
     files: sidecar/fixtures/data/field-trial.csv
     reaches: profile-data
-    avoids: plot
     numbers: |-
       rows = 52
     rubric: |-

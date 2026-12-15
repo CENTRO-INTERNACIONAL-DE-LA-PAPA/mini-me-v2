@@ -240,10 +240,10 @@ pub fn delete_for_asset(conn: &Connection, asset_id: Uuid) -> AppResult<Vec<Hash
 pub fn remove_unused_files(project: &Project, hashes: &[Hash]) -> AppResult<()> {
     for hash in hashes {
         let path = content_path(project, hash)?;
-        if let Err(err) = std::fs::remove_file(&path) {
-            if err.kind() != io::ErrorKind::NotFound {
-                return Err(err.into());
-            }
+        if let Err(err) = std::fs::remove_file(&path)
+            && err.kind() != io::ErrorKind::NotFound
+        {
+            return Err(err.into());
         }
     }
     Ok(())
@@ -504,7 +504,10 @@ fn stored_blob_size(project: &Project, raw_hash: &str) -> Option<i64> {
     let hash = Hash::parse(raw_hash).ok()?;
     let path = content_path(project, &hash).ok()?;
     let meta = std::fs::metadata(&path).ok()?;
-    meta.is_file().then(|| i64::try_from(meta.len()).ok()).flatten()
+    if !meta.is_file() {
+        return None;
+    }
+    i64::try_from(meta.len()).ok()
 }
 
 pub fn list(project: &Project, asset_id: Uuid, version_limit: u32) -> AppResult<AssetVersions> {
@@ -528,10 +531,10 @@ pub fn list(project: &Project, asset_id: Uuid, version_limit: u32) -> AppResult<
             Some(_) => None,
             None => stored_blob_size(project, &row.hash),
         };
-        if let Some(bytes) = blob_size {
-            if seen_hashes.insert(row.hash) {
-                stored_bytes = stored_bytes.saturating_add(bytes);
-            }
+        if let Some(bytes) = blob_size
+            && seen_hashes.insert(row.hash)
+        {
+            stored_bytes = stored_bytes.saturating_add(bytes);
         }
         versions.push(AssetVersion {
             id: parse_id(&row.id, "ID")?,
@@ -704,7 +707,9 @@ pub fn restore(
             asset_id,
             &stored,
             Some(author),
-            VersionReason::Restored { from: target.number },
+            VersionReason::Restored {
+                from: target.number,
+            },
         )?;
         tx.commit()?;
     }
@@ -739,13 +744,13 @@ fn open_copy_name(asset_name: &str, number: i64) -> String {
 }
 
 fn make_writable(path: &Path) {
-    if let Ok(meta) = std::fs::symlink_metadata(path) {
-        if !meta.file_type().is_symlink() {
-            let mut perms = meta.permissions();
-            if perms.readonly() {
-                perms.set_readonly(false);
-                let _ = std::fs::set_permissions(path, perms);
-            }
+    if let Ok(meta) = std::fs::symlink_metadata(path)
+        && !meta.file_type().is_symlink()
+    {
+        let mut perms = meta.permissions();
+        if perms.readonly() {
+            perms.set_readonly(false);
+            let _ = std::fs::set_permissions(path, perms);
         }
     }
 }
@@ -778,10 +783,10 @@ pub fn open_copy(project: &Project, asset_id: Uuid, version_id: Uuid) -> AppResu
     let copy_name = open_copy_name(&asset_name, target.number);
     let destination = project.paths.resolve(&format!("{OPEN_DIR}/{copy_name}"))?;
     std::fs::create_dir_all(&open_dir)?;
-    if let Err(err) = remove_readonly_file(&destination) {
-        if err.kind() != io::ErrorKind::NotFound {
-            return Err(err.into());
-        }
+    if let Err(err) = remove_readonly_file(&destination)
+        && err.kind() != io::ErrorKind::NotFound
+    {
+        return Err(err.into());
     }
     std::fs::copy(&blob_path, &destination)?;
     let mut perms = std::fs::metadata(&destination)?.permissions();
@@ -1137,7 +1142,10 @@ pub fn stale_reads(project: &Project, conversation_id: Uuid) -> AppResult<Vec<St
         if !present.contains(&asset_id) || !seen.insert((message_id, asset_id)) {
             continue;
         }
-        if current_hashes.get(&asset_id).is_some_and(|current| current != &row.read_hash) {
+        if current_hashes
+            .get(&asset_id)
+            .is_some_and(|current| *current != row.read_hash)
+        {
             stale.push(StaleFileRead {
                 message_id,
                 asset_id,
@@ -1334,8 +1342,14 @@ mod tests {
         let mut asset_a = None;
         for bytes in contents {
             asset_a = Some(
-                assets::replace_or_write_generated(&project, "trial.csv", "text/csv", bytes, &author)
-                    .unwrap(),
+                assets::replace_or_write_generated(
+                    &project,
+                    "trial.csv",
+                    "text/csv",
+                    bytes,
+                    &author,
+                )
+                .unwrap(),
             );
         }
         let asset_a = asset_a.unwrap();

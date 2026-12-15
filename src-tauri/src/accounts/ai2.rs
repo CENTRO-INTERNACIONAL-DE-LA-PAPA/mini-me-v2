@@ -42,13 +42,17 @@ struct AccessToken {
 #[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(tag = "state", rename_all = "snake_case")]
 pub enum Ai2Status {
-    SignedOut { error: Option<String> },
+    SignedOut {
+        error: Option<String>,
+    },
     /// Waiting for the user to confirm `user_code` at `verification_uri`.
     Pending {
         user_code: String,
         verification_uri: String,
     },
-    SignedIn { email: Option<String> },
+    SignedIn {
+        email: Option<String>,
+    },
 }
 
 /// Auth0's answer to a device-code or token request.
@@ -319,7 +323,10 @@ impl Auth0 for HttpAuth0 {
             ],
         )?;
         if status != 200 {
-            return Err(AppError::new("ai2_auth", "Ai2 refused to start the sign-in."));
+            return Err(AppError::new(
+                "ai2_auth",
+                "Ai2 refused to start the sign-in.",
+            ));
         }
         Ok(serde_json::from_value(body)?)
     }
@@ -328,7 +335,10 @@ impl Auth0 for HttpAuth0 {
         let (status, body) = Self::post(
             "/oauth/token",
             vec![
-                ("grant_type", "urn:ietf:params:oauth:grant-type:device_code".to_string()),
+                (
+                    "grant_type",
+                    "urn:ietf:params:oauth:grant-type:device_code".to_string(),
+                ),
                 ("device_code", device_code.to_string()),
                 ("client_id", CLIENT_ID.to_string()),
             ],
@@ -379,11 +389,16 @@ impl Auth0 for HttpAuth0 {
 }
 
 fn network_error(err: reqwest::Error) -> AppError {
-    AppError::new("ai2_unavailable", format!("Ai2 could not be reached: {err}"))
+    AppError::new(
+        "ai2_unavailable",
+        format!("Ai2 could not be reached: {err}"),
+    )
 }
 
 /// Runs `work` on a plain thread and waits for it.
-fn off_runtime<T: Send + 'static>(work: impl FnOnce() -> AppResult<T> + Send + 'static) -> AppResult<T> {
+fn off_runtime<T: Send + 'static>(
+    work: impl FnOnce() -> AppResult<T> + Send + 'static,
+) -> AppResult<T> {
     std::thread::spawn(work)
         .join()
         .unwrap_or_else(|_| Err(AppError::new("ai2_unavailable", "The Ai2 request failed.")))
@@ -440,10 +455,17 @@ mod tests {
         }
         fn poll(&self, _device_code: &str) -> AppResult<Poll> {
             let mut polls = self.polls.lock().unwrap();
-            Ok(if polls.is_empty() { Poll::Pending } else { polls.remove(0) })
+            Ok(if polls.is_empty() {
+                Poll::Pending
+            } else {
+                polls.remove(0)
+            })
         }
         fn refresh(&self, refresh_token: &str) -> AppResult<TokenResponse> {
-            self.refreshed.lock().unwrap().push(refresh_token.to_string());
+            self.refreshed
+                .lock()
+                .unwrap()
+                .push(refresh_token.to_string());
             if !self.refresh_ok {
                 return Err(AppError::new("ai2_auth", "no"));
             }
@@ -476,12 +498,18 @@ mod tests {
         let refreshed = Arc::clone(&auth0.refreshed);
         let ai2 = account(auth0, Some(tokens()));
         assert_eq!(ai2.access_token().as_deref(), Some("new-access"));
-        assert_eq!(ai2.store.load().unwrap().refresh_token.as_deref(), Some("rotated"));
+        assert_eq!(
+            ai2.store.load().unwrap().refresh_token.as_deref(),
+            Some("rotated")
+        );
         assert_eq!(ai2.access_token().as_deref(), Some("new-access"));
         assert_eq!(*refreshed.lock().unwrap(), ["refresh-1"]);
 
         let failing = account(FakeAuth0::new(Vec::new(), false), Some(tokens()));
         assert_eq!(failing.access_token(), None);
-        assert_eq!(failing.store.load().unwrap().refresh_token.as_deref(), Some("refresh-1"));
+        assert_eq!(
+            failing.store.load().unwrap().refresh_token.as_deref(),
+            Some("refresh-1")
+        );
     }
 }

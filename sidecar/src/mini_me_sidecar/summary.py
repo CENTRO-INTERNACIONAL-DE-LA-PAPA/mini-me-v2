@@ -8,7 +8,7 @@ from typing import Any
 from langchain_core.messages import HumanMessage, SystemMessage
 from pydantic import BaseModel, Field
 
-from mini_me_sidecar.adapters.model_chat import RESEARCH_CONTEXT
+from mini_me_sidecar.adapters.model_chat import USER_CONTEXT
 from mini_me_sidecar.adapters.providers import (
     PROVIDER_NAMES,
     chat_model,
@@ -48,7 +48,7 @@ MAX_TITLE_CHARS = 60
 
 
 def system_prompt(kind: str = "overview") -> str:
-    return f"{RESEARCH_CONTEXT} {TITLE_RULE if kind == 'title' else SUMMARY_RULE}"
+    return f"{USER_CONTEXT} {TITLE_RULE if kind == 'title' else SUMMARY_RULE}"
 
 
 def clean_title(text: str) -> str:
@@ -70,7 +70,7 @@ class ModelTest(BaseModel):
 
 
 async def _test_model(chat: Any, model: Model) -> str:
-    """"ok" when `model` calls the tool offered, as Mini-Mes need; else `tools_unsupported`."""
+    """ "ok" when `model` calls the tool offered, as Mini-Mes need; else `tools_unsupported`."""
     turns = [("system", "Call the tool you are given."), ("human", "Call it now with ok true.")]
     if not isinstance(await structured_answer(chat, ModelTest, turns), ModelTest):
         raise TraitError(

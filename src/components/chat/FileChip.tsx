@@ -127,7 +127,9 @@ export function FileCardView({
           {note ? `${name} ${note}` : name}
         </span>
         <span className="text-meta text-muted-foreground">
-          <MetaParts parts={[sizeBytes === undefined ? undefined : formatSize(sizeBytes), extension]} />
+          <MetaParts
+            parts={[sizeBytes === undefined ? undefined : formatSize(sizeBytes), extension]}
+          />
         </span>
       </span>
       {trailing}

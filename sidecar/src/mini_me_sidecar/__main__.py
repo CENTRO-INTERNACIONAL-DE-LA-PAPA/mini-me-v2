@@ -2,6 +2,8 @@
 
 import sys
 
+from mini_me_sidecar.stdio import reserve_stdout
+
 USAGE = """usage: python -I -m mini_me_sidecar
 
 Speaks the Mini-Me link protocol on standard input and output. Started by the Rust core.
@@ -14,12 +16,8 @@ def main() -> None:
         sys.stdout.write(USAGE)
         return
 
-    from mini_me_sidecar.stdio import reserve_stdout
-
-    # Reserve stdout before importing anything else, so output printed while modules load
-    # cannot reach the link.
     link_out = reserve_stdout()
-
+    # Imported once stdout is reserved, so output printed while modules load cannot reach the link.
     from mini_me_sidecar.app import run
 
     run(link_out)

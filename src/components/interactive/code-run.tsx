@@ -37,8 +37,7 @@ function CodeRun({
   const [sending, setSending] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const state = codeRunState(data, answer, replyStatus);
-  const label =
-    state === "approved" || state === "declined" ? STATE_LABELS[state] : null;
+  const label = state === "approved" || state === "declined" ? STATE_LABELS[state] : null;
 
   async function respond(approved: boolean) {
     if (!projectId || !messageId || !componentId) return;
@@ -56,11 +55,7 @@ function CodeRun({
   return (
     <ComponentCard
       title="Python"
-      actions={
-        label && (
-          <span className="text-meta text-muted-foreground">{label}</span>
-        )
-      }
+      actions={label && <span className="text-meta text-muted-foreground">{label}</span>}
     >
       <div className="grid gap-3 px-4 py-3">
         <pre className={CODE_BLOCK}>{data.code}</pre>
@@ -69,11 +64,7 @@ function CodeRun({
             <Button onClick={() => respond(true)} disabled={sending}>
               Run
             </Button>
-            <Button
-              variant="secondary"
-              onClick={() => respond(false)}
-              disabled={sending}
-            >
+            <Button variant="secondary" onClick={() => respond(false)} disabled={sending}>
               Don't run
             </Button>
           </div>

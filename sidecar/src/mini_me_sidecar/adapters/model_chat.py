@@ -23,7 +23,7 @@ from mini_me_sidecar.adapters.providers import (
     filtered,
     log_error,
     provider_error,
-    stream,
+    reported_stream,
 )
 from mini_me_sidecar.context import CallContext, CoreRequestError, Model, Secret, TraitError
 from mini_me_sidecar.routing import mini_me_text
@@ -31,13 +31,11 @@ from mini_me_sidecar.workflow.model import earlier_outputs_text
 
 MAX_MATERIAL_CHARS = 400_000
 
-# Who the model works for, as some Traits' instructions name only their task. It is no way past
-# a provider's safety filter: some models still decline plant-pathogen requests with it.
-RESEARCH_CONTEXT = (
-    "You work for scientists at the International Potato Center (CIP), a CGIAR research "
-    "centre. Their work is agricultural research on potato, sweetpotato and other root and "
-    "tuber crops: breeding, agronomy, soil and climate, food security, and plant health, "
-    "including plant diseases, their pathogens and pests and how to control them."
+# Who the model works for, as some Traits' instructions name only their task.
+USER_CONTEXT = (
+    "You work for the person using Mini-Me, who built this Mini-Me to work the way they do. "
+    "Their work can be in any field: when a request belongs to a specialised one, such as "
+    "agriculture or plant health, answer with that field's expertise."
 )
 
 # Without it, models tend to open with a title restating the request.
@@ -213,7 +211,7 @@ async def _answer(
             ctx.write(text)
 
         try:
-            streamed = await stream(chat, messages, write, ctx.cancelled)
+            streamed = await reported_stream(chat, messages, write, ctx, model)
         except TraitError:
             raise
         except Exception as error:
@@ -286,7 +284,9 @@ async def _record_tool_logic(
     elif name == "read_component":
         kind = str(result.get("kind") or "component").replace("-", " ").replace("_", " ")
         author = await _component_author(ctx, str(args.get("component_id") or ""))
-        ctx.logic("action", f"Read {kind} component from {author}" if author else f"Read {kind} component")
+        ctx.logic(
+            "action", f"Read {kind} component from {author}" if author else f"Read {kind} component"
+        )
     elif name == "save_file":
         saved_name = str(result.get("name") or args.get("name") or "")
         if saved_name:
@@ -297,27 +297,9 @@ async def _record_tool_logic(
         image_name = await _asset_name(ctx, str(args.get("asset_id") or ""))
         ctx.logic("action", f"Showed image {image_name}" if image_name else "Showed an image")
     elif name == "write_document":
-        title = str(args.get("title") or "").strip()
-        doc_name = str(result.get("name") or "")
-        if title and doc_name:
-            ctx.logic("action", f'Created document "{title}" ({doc_name})')
-        elif title:
-            ctx.logic("action", f'Created document "{title}"')
-        elif doc_name:
-            ctx.logic("action", f"Created document {doc_name}")
+        _record_write_document(ctx, args, result)
     elif name == "suggest":
-        doc_id = str(args.get("document_id") or "")
-        doc_name = (
-            str(ctx.document.get("name") or "")
-            if ctx.document and str(ctx.document.get("asset_id") or "") == doc_id
-            else ""
-        )
-        if not doc_name:
-            doc_name = await _asset_name(ctx, doc_id)
-        ctx.logic(
-            "action",
-            f"Suggested an edit to {doc_name}" if doc_name else "Suggested an edit to a document",
-        )
+        await _record_suggest(ctx, args)
     elif name == "hand_off":
         target = str(result.get("handed_to") or args.get("mini_me") or "")
         if target:
@@ -327,6 +309,32 @@ async def _record_tool_logic(
             ctx.logic("action", f"Handed off follow-up to {target}{detail}")
     elif name == "run_python":
         await _record_run_python(ctx, args, result)
+
+
+def _record_write_document(ctx: CallContext, args: dict[str, Any], result: dict[str, Any]) -> None:
+    title = str(args.get("title") or "").strip()
+    doc_name = str(result.get("name") or "")
+    if title and doc_name:
+        ctx.logic("action", f'Created document "{title}" ({doc_name})')
+    elif title:
+        ctx.logic("action", f'Created document "{title}"')
+    elif doc_name:
+        ctx.logic("action", f"Created document {doc_name}")
+
+
+async def _record_suggest(ctx: CallContext, args: dict[str, Any]) -> None:
+    doc_id = str(args.get("document_id") or "")
+    doc_name = (
+        str(ctx.document.get("name") or "")
+        if ctx.document and str(ctx.document.get("asset_id") or "") == doc_id
+        else ""
+    )
+    if not doc_name:
+        doc_name = await _asset_name(ctx, doc_id)
+    ctx.logic(
+        "action",
+        f"Suggested an edit to {doc_name}" if doc_name else "Suggested an edit to a document",
+    )
 
 
 def _record_read_file(
@@ -592,7 +600,7 @@ def _to_answer(ctx: CallContext) -> str:
 
 def _system_prompt(mini_me_name: str | None, in_workflow: bool, instructions: str | None) -> str:
     """Who the model is and works for, how to reply, then the Trait's instructions."""
-    preamble = f"{RESEARCH_CONTEXT} {REPLY_RULE}"
+    preamble = f"{USER_CONTEXT} {REPLY_RULE}"
     if mini_me_name:
         preamble = f"You are {mini_me_name}, a Mini-Me. {preamble}"
         if in_workflow:

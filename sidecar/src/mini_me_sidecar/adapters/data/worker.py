@@ -101,7 +101,7 @@ async def _answer(
         raise asyncio.CancelledError
     try:
         return reply.result()
-    except (EOFError, OSError):
+    except EOFError, OSError:
         raise TraitError(
             "worker_failed",
             "The computation stopped before it finished, possibly for lack of memory.",
@@ -118,7 +118,7 @@ def _serve(work: Connection, lifeline: Connection) -> None:
     while True:
         try:
             function, args = work.recv()
-        except (EOFError, OSError):
+        except EOFError, OSError:
             return
         try:
             work.send(("ok", function(*args)))
@@ -133,6 +133,6 @@ def _watch(lifeline: Connection) -> None:
     """Ends the worker once the sidecar's end of `lifeline` closes."""
     try:
         lifeline.recv()
-    except (EOFError, OSError):
+    except EOFError, OSError:
         pass
     os._exit(1)

@@ -87,7 +87,8 @@ def test_slots_must_name_columns_of_the_types_they_take():
     choice = ChartChoice.model_validate(
         {"template": "histogram", "title": "t", "value": "yield", **stray}
     )
-    assert choice.correlated_columns == [] and choice.aggregate is None
+    assert choice.correlated_columns == []
+    assert choice.aggregate is None
     assert choice_problem(choice, TYPES) is None
 
     misplaced = {"correlated_columns": ["yield", "block"], "facet": "site"}
@@ -123,8 +124,6 @@ def test_every_template_loads_fills_and_draws():
             assert {o["name"] for o in mark.get("options", [])} <= OPTIONS, template.name
         for slot in colour_slots(template) - {"correlated_columns"}:
             assert "number" in template.slots[slot].types, (template.name, slot)
-        if template.internal:
-            continue
         for fields in fillings(template):
             label = (template.name, fields)
             choice = choose(template=template.name, **fields)
@@ -135,4 +134,3 @@ def test_every_template_loads_fills_and_draws():
             statistical = [m for m in chart.marks if m.mark in STATISTICAL_MARKS]
             assert all(m.dataset in own_rows for m in statistical), label
             assert build_chart(TABLE, chart).fits, label
-

@@ -57,13 +57,17 @@ async function missing() {
     return "There is no debug build of Mini-Me Canary. Build it once with: npm.cmd run tauri:dev";
   }
   // A plain `cargo build` writes the same file as Mini-Me, which would open Mini-Me's own data.
-  const product = powershell(`(Get-Item -LiteralPath '${APP.replaceAll("'", "''")}').VersionInfo.ProductName`);
+  const product = powershell(
+    `(Get-Item -LiteralPath '${APP.replaceAll("'", "''")}').VersionInfo.ProductName`,
+  );
   if (product !== CANARY) {
     return `The debug build is "${product}", not ${CANARY}. Rebuild it with: npm.cmd run tauri:dev`;
   }
   if (appProcesses().length > 0) {
-    return `${CANARY} is already running from this checkout. Close it (or stop tauri:dev), ` +
-      "keep only the UI server running with: npm.cmd run dev";
+    return (
+      `${CANARY} is already running from this checkout. Close it (or stop tauri:dev), ` +
+      "keep only the UI server running with: npm.cmd run dev"
+    );
   }
   if (!(await answers(VITE_URL))) {
     return `Nothing answers at ${VITE_URL}. Start the UI's development server with: npm.cmd run dev`;

@@ -94,8 +94,10 @@ def join_assumptions(
         assumptions.append(
             (
                 f"Converted {noun} {keys} to text so mismatched types could match",
-                f"Clean the type of {stats.coerced_keys[0]} before joining instead of converting "
-                "it to text.",
+                (
+                    f"Clean the type of {stats.coerced_keys[0]} before joining instead of converting "
+                    "it to text."
+                ),
             )
         )
     return assumptions

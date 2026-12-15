@@ -134,6 +134,8 @@ Risks, follow-ups, decisions the reviewer should know about, screenshots.
 
 ## Code conventions
 
+`npm run lint` checks the rules below that a tool can check (`docs/development.md`, "Checks").
+
 - Put imports at the top of the file. Import inside a function or condition only for a
   reason you can name, and state it in a comment: an optional or platform-specific module,
   a package that is slow to load and that most runs never use, or an import that must run

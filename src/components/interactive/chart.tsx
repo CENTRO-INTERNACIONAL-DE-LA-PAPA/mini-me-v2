@@ -43,6 +43,7 @@ function ChartView({
   const existing = useProjectFile(sourceAssetId ?? null);
   const staleRead = useStaleFileRead(sourceAssetId);
   const stale = existing.exists ? staleRead : null;
+  const sourceName = (existing.exists ? existing.file?.name : undefined) ?? stale?.read.asset_name;
   const first = chart.description.colour ?? color ?? "var(--primary)";
   const notice = useHeaderNotice();
   const [logicOpen, setLogicOpen] = useState(false);
@@ -76,19 +77,19 @@ function ChartView({
         onClick={stale.openVersions}
         className="text-meta font-medium text-ink-2"
       >
-        {(existing.exists ? existing.file?.name : undefined) ?? stale.read.asset_name} (Earlier version)
+        {sourceName} (Earlier version)
       </Button>
     </p>
   ) : undefined;
-  const footer =
-    sampleFooter && sourceFooter ? (
+  let footer = sampleFooter ?? sourceFooter;
+  if (sampleFooter && sourceFooter) {
+    footer = (
       <div className="flex flex-wrap items-baseline gap-x-4 gap-y-1">
         {sampleFooter}
         {sourceFooter}
       </div>
-    ) : (
-      sampleFooter ?? sourceFooter
     );
+  }
 
   return (
     <ComponentCard

@@ -10,13 +10,14 @@ pub mod store;
 pub mod versions;
 
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use rusqlite::{Connection, OptionalExtension, params};
 use serde::Serialize;
 use uuid::Uuid;
 
+use crate::accounts::settings::Consent;
 use crate::conversations;
 use crate::documents::quarto;
 use crate::error::{AppError, AppResult};
@@ -65,7 +66,10 @@ pub fn validate_name(name: &str) -> AppResult<String> {
     let trimmed = name.trim();
     let length = trimmed.chars().count();
     if length == 0 {
-        return Err(AppError::new("invalid_name", "The Project name cannot be empty."));
+        return Err(AppError::new(
+            "invalid_name",
+            "The Project name cannot be empty.",
+        ));
     }
     if length > MAX_NAME_CHARS {
         return Err(AppError::new(
@@ -118,6 +122,11 @@ pub fn delete(folder: &Path) -> AppResult<()> {
     Ok(std::fs::remove_dir_all(folder)?)
 }
 
+/// False for what a part-finished removal left behind.
+pub fn is_whole(folder: &Path) -> bool {
+    folder.join("project.sqlite").is_file()
+}
+
 /// Reads a folder's Project metadata without migrating or writing anything.
 fn read_summary(folder: &Path) -> Option<ProjectSummary> {
     let database = folder.join("project.sqlite");
@@ -126,9 +135,11 @@ fn read_summary(folder: &Path) -> Option<ProjectSummary> {
     }
     let conn = db::open_read_only(&database).ok()?;
     let (id, name, created_at): (String, String, i64) = conn
-        .query_row("SELECT id, name, created_at FROM project LIMIT 1", [], |row| {
-            Ok((row.get(0)?, row.get(1)?, row.get(2)?))
-        })
+        .query_row(
+            "SELECT id, name, created_at FROM project LIMIT 1",
+            [],
+            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+        )
         .optional()
         .ok()??;
     Some(ProjectSummary {
@@ -148,10 +159,10 @@ pub fn list(
     let mut projects = Vec::new();
     for entry in std::fs::read_dir(data_root)? {
         let path = entry?.path();
-        if path.is_dir() {
-            if let Some(summary) = read_summary(&path) {
-                projects.push(summary);
-            }
+        if path.is_dir()
+            && let Some(summary) = read_summary(&path)
+        {
+            projects.push(summary);
         }
     }
     projects.sort_by_key(|p| {
@@ -182,10 +193,15 @@ pub fn read_each<T>(
 }
 
 /// Opens a Project for use: migrates its database and marks interrupted replies as failed.
-pub fn open(summary: &ProjectSummary, origin: Origin) -> AppResult<Project> {
+pub fn open(
+    summary: &ProjectSummary,
+    origin: Origin,
+    consent: Arc<Mutex<Consent>>,
+) -> AppResult<Project> {
     let paths = ProjectPaths::new(&summary.folder)?;
     let conn = db::open(&paths.database())?;
-    let project = Project::new(summary.id, paths, conn, origin);
+    let project = Project::new(summary.id, paths, conn, origin, consent);
+    conversations::usage::recover_interrupted_calls(&project)?;
     conversations::recover_interrupted(&project)?;
     quarto::remove_stale_renders(&project);
     versions::clear_open_copies(&project);
@@ -205,15 +221,21 @@ pub mod test_support {
 
     /// The user, as the author of the files tests import.
     pub fn user() -> crate::protocol::Author {
-        crate::protocol::Author { kind: crate::protocol::AuthorKind::User, id: "u".into() }
+        crate::protocol::Author {
+            kind: crate::protocol::AuthorKind::User,
+            id: "u".into(),
+        }
     }
 
-    /// A freshly created and opened Project inside a temporary Mini-Me Data folder.
     pub fn temp_project() -> (tempfile::TempDir, Project) {
+        temp_project_sharing(Arc::new(Mutex::new(Consent::default())))
+    }
+
+    pub fn temp_project_sharing(consent: Arc<Mutex<Consent>>) -> (tempfile::TempDir, Project) {
         let dir = tempfile::tempdir().unwrap();
         let root = ensure_data_root(dir.path(), DATA_FOLDER_NAME).unwrap();
         let summary = create(&root, "Test Project").unwrap();
-        let project = open(&summary, origin()).unwrap();
+        let project = open(&summary, origin(), consent).unwrap();
         (dir, project)
     }
 }

@@ -80,30 +80,54 @@ cd sidecar && uv run pytest                       # Python sidecar
 cd src-tauri && cargo test                        # Rust core
 ```
 
-CI ([`ci.yml`](../.github/workflows/ci.yml)) runs the frontend, sidecar and Rust tests on
-every pull request into `dev` or `main`.
+CI ([`ci.yml`](../.github/workflows/ci.yml)) runs the frontend, sidecar and Rust tests, and the
+[checks](#checks), on every pull request into `dev` or `main`.
+
+## Checks
+
+Linters and formatters check the code style and the `CLAUDE.md` rules a tool can check. Run them
+all before pushing:
+
+```bash
+npm run lint      # every check, in every language; reports all problems, then fails if any
+npm run format    # rewrites the code in the shared format
+```
+
+One language at a time: `npm run lint:ui`, `lint:rust`, `lint:py` or `lint:shared`.
+
+| Code | Checks | Formatter | Config |
+|---|---|---|---|
+| UI and `scripts/` | ESLint, knip | Prettier | `eslint.config.js`, `knip.json`, `.prettierrc.json` |
+| Rust core | Clippy | rustfmt | `src-tauri/Cargo.toml` `[lints.clippy]` |
+| Sidecar and `run_code.py` | Ruff | Ruff | `sidecar/pyproject.toml` `[tool.ruff]` |
+| All | jscpd (blocks written twice), `scripts/check-conventions.mjs` | | `.jscpd.json` |
+
+Editors with the ESLint, Prettier, rust-analyzer and Ruff extensions read the same configs.
+`src/components/ui/` (shadcn) is formatted but not linted.
+
+The conventions script fails on divider comments, the `·` separator, skipped or ignored tests, and
+a Python import inside a function without a comment right above it saying why.
+
+When a rule is wrong for one line, silence it there and name the rule:
+`// eslint-disable-next-line <rule>`, `# noqa: <code>`, or
+`#[expect(clippy::<lint>, reason = "...")]`. When a rule makes code read worse than a person
+would write it, change the rule in its config instead, and say why in the pull request.
+
+Rust is pinned in `src-tauri/rust-toolchain.toml`, so Clippy reports the same warnings everywhere.
+To upgrade it, change the version there in its own pull request, together with the fixes for any
+new Clippy warnings.
 
 ## Evaluating the data Mini-Mes
 
-[`sidecar/evals/`](../sidecar/evals) compares four variants of Exploratory Data Analysis and
-Diagnostic Analytics (fixed, code, persona and harness files) on the cases in
-[`sidecar/evals/cases/`](../sidecar/evals/cases), with [promptfoo](https://www.promptfoo.dev)
-pinned to 0.127.0. It calls real Anthropic models, so it is run by hand, never in CI or with the
-tests. Runs use Claude Sonnet 5.5 and the grader uses Claude Opus 5.5.
+[`sidecar/evals/`](../sidecar/evals) runs Exploratory Data Analysis and Diagnostic Analytics, as
+`builtin.json` defines them, on the cases in [`sidecar/evals/cases/`](../sidecar/evals/cases),
+with [promptfoo](https://www.promptfoo.dev) pinned to 0.127.0. It calls real Anthropic models, so
+it is run by hand, never in CI or with the tests. Runs use Claude Sonnet 5.5 and the grader uses
+Claude Opus 5.5.
 
-Each variant is the one before it plus one thing:
-
-1. **fixed:** the built-in Mini-Mes as `builtin.json` defines them; each Trait runs one fixed
-   analysis.
-2. **code:** the data Traits write and run Python for each request.
-3. **persona:** code, with the Statistician and Data Visualization Engineer personas from
-   [agency-agents](https://github.com/msitarzewski/agency-agents) (MIT) leading the Traits
-   ([`texts/`](../sidecar/evals/texts)).
-4. **files:** persona, with fixed `IDENTITY.md`, `SOUL.md`, `USER.md` and `MEMORY.md` texts
-   written for the evaluation, as AI harnesses use them
-   ([`texts/harness/`](../sidecar/evals/texts/harness)).
-
-So a variant's score against the one before it shows what its addition is worth.
+Each variant is a provider entry in `promptfooconfig.yaml` with a label and the feature flags it
+turns on (`config.flags`); the evaluation reports those flags to the sidecar as on. Only `code`,
+with no flags, is listed. To compare a flag, add an entry with that flag and run both.
 
 From the repository root, in PowerShell, after running `uv sync` in `sidecar/` once:
 
@@ -118,7 +142,7 @@ sidecar\.venv\Scripts\python.exe sidecar/evals/report.py sidecar/evals/results/<
 On Windows use `npx.cmd`, not `npx`: PowerShell's execution policy blocks `npx.ps1`. On macOS
 and Linux, use `export` for the variables, `npx`, and `sidecar/.venv/bin/python`.
 
-- **One variant:** add `--filter-providers "^code$"` (`fixed`, `code`, `persona` or `files`).
+- **One variant:** add `--filter-providers "^code$"`, with the variant's label.
 - **One Mini-Me or case:** add `--filter-pattern "Diagnostic"`, or part of a case's description.
 - **Compare with an earlier run:** pass its output as a second file to `report.py`.
 
@@ -127,9 +151,8 @@ the key is missing or the sidecar's protocol version is not the one the stand-in
 run's files, code and `result.json` are kept in `sidecar/evals/results/runs/`; the report is
 `results/<name>.html`. `results/` is ignored by git.
 
-**Cost:** about $0.01–0.05 per answer for the fixed variant, $0.10–0.40 for the code, persona and
-harness-files variants, and about $0.01 per graded answer, so roughly $5–10 for a full run of
-every case and variant.
+**Cost:** about $0.10–0.40 per answer and about $0.01 per graded answer, so roughly $1.5–5 for a
+full run of every case with one variant.
 
 Results stay on your computer. Do not use `promptfoo share` or upload results anywhere: the
 answers can contain CIP data.

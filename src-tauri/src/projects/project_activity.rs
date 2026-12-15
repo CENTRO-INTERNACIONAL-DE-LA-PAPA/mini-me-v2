@@ -47,6 +47,13 @@ fn read(project: &ProjectSummary, conn: &Connection) -> AppResult<ProjectActivit
         .query_map([], |row| row.get::<_, String>(0))?
         .filter_map(|id| Uuid::parse_str(&id.ok()?).ok())
         .collect();
-    let summary = conn.query_row("SELECT summary FROM overview WHERE id = 1", [], |row| row.get(0))?;
-    Ok(ProjectActivity { project_id: project.id, last_activity_at, mini_mes, summary })
+    let summary = conn.query_row("SELECT summary FROM overview WHERE id = 1", [], |row| {
+        row.get(0)
+    })?;
+    Ok(ProjectActivity {
+        project_id: project.id,
+        last_activity_at,
+        mini_mes,
+        summary,
+    })
 }

@@ -1,13 +1,13 @@
-import { createContext, useContext } from "react"
-import { Toggle as TogglePrimitive } from "@base-ui/react/toggle"
-import { ToggleGroup as ToggleGroupPrimitive } from "@base-ui/react/toggle-group"
-import { cn } from "@/lib/utils"
-import { tabSwitchOption, tabSwitchTrack } from "@/components/ui/tabs"
+import { createContext, useContext } from "react";
+import { Toggle as TogglePrimitive } from "@base-ui/react/toggle";
+import { ToggleGroup as ToggleGroupPrimitive } from "@base-ui/react/toggle-group";
+import { cn } from "@/lib/utils";
+import { tabSwitchOption, tabSwitchTrack } from "@/components/ui/tabs";
 
 // `switch` is the tab switch; `plain` leaves the look to the items, such as colour swatches.
-type Variant = "switch" | "plain"
+type Variant = "switch" | "plain";
 
-const VariantContext = createContext<Variant>("switch")
+const VariantContext = createContext<Variant>("switch");
 
 function ToggleGroup({
   className,
@@ -22,11 +22,11 @@ function ToggleGroup({
         {...props}
       />
     </VariantContext.Provider>
-  )
+  );
 }
 
 function ToggleGroupItem({ className, ...props }: TogglePrimitive.Props) {
-  const variant = useContext(VariantContext)
+  const variant = useContext(VariantContext);
   return (
     <TogglePrimitive
       data-slot="toggle-group-item"
@@ -35,11 +35,11 @@ function ToggleGroupItem({ className, ...props }: TogglePrimitive.Props) {
           ? tabSwitchOption
           : "cursor-pointer outline-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring",
         "focus-visible:z-10",
-        className
+        className,
       )}
       {...props}
     />
-  )
+  );
 }
 
-export { ToggleGroup, ToggleGroupItem }
+export { ToggleGroup, ToggleGroupItem };

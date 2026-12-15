@@ -77,7 +77,7 @@ function LogicEntries({ entries, miniMe }: { entries: LogicEntry[]; miniMe?: Min
             <div
               key={index}
               style={surfaceStyle(miniMe?.colors)}
-              className="flex items-start justify-between gap-3 rounded-xl bg-tint [--card-edge:transparent] px-3 py-2 text-ui text-mm-ink"
+              className="flex items-start justify-between gap-3 rounded-xl bg-tint px-3 py-2 text-ui text-mm-ink [--card-edge:transparent]"
             >
               <div className="flex min-w-0 flex-col gap-1">
                 <span className="text-meta font-medium">Assumed</span>

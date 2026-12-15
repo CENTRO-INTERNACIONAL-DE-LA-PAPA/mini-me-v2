@@ -1,7 +1,7 @@
-import { cva, type VariantProps } from "class-variance-authority"
-import { cn } from "@/lib/utils"
+import { cva, type VariantProps } from "class-variance-authority";
+import { cn } from "@/lib/utils";
 
-import { Label } from "@/components/ui/label"
+import { Label } from "@/components/ui/label";
 
 const fieldVariants = cva("group/field flex w-full", {
   variants: {
@@ -13,7 +13,7 @@ const fieldVariants = cva("group/field flex w-full", {
   defaultVariants: {
     orientation: "vertical",
   },
-})
+});
 
 function Field({
   className,
@@ -28,7 +28,7 @@ function Field({
       className={cn(fieldVariants({ orientation }), className)}
       {...props}
     />
-  )
+  );
 }
 
 function FieldContent({ className, ...props }: React.ComponentProps<"div">) {
@@ -38,11 +38,11 @@ function FieldContent({ className, ...props }: React.ComponentProps<"div">) {
       className={cn("flex min-w-0 flex-1 flex-col gap-1", className)}
       {...props}
     />
-  )
+  );
 }
 
 function FieldLabel({ className, ...props }: React.ComponentProps<typeof Label>) {
-  return <Label data-slot="field-label" className={cn("w-fit", className)} {...props} />
+  return <Label data-slot="field-label" className={cn("w-fit", className)} {...props} />;
 }
 
 function FieldDescription({ className, ...props }: React.ComponentProps<"p">) {
@@ -51,11 +51,11 @@ function FieldDescription({ className, ...props }: React.ComponentProps<"p">) {
       data-slot="field-description"
       className={cn(
         "text-meta text-muted-foreground [&>a]:underline [&>a]:underline-offset-4",
-        className
+        className,
       )}
       {...props}
     />
-  )
+  );
 }
 
 function FieldError({ className, ...props }: React.ComponentProps<"p">) {
@@ -66,7 +66,7 @@ function FieldError({ className, ...props }: React.ComponentProps<"p">) {
       className={cn("text-meta text-destructive", className)}
       {...props}
     />
-  )
+  );
 }
 
-export { Field, FieldContent, FieldDescription, FieldError, FieldLabel }
+export { Field, FieldContent, FieldDescription, FieldError, FieldLabel };

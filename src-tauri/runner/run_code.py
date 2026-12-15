@@ -14,15 +14,36 @@ from pathlib import Path
 
 NETWORK = {"socket.connect", "socket.bind", "socket.getaddrinfo", "socket.sendto", "socket.sendmsg"}
 PROCESSES = {
-    "subprocess.Popen", "os.system", "os.exec", "os.spawn", "os.posix_spawn", "os.fork",
-    "os.forkpty", "os.startfile",
+    "subprocess.Popen",
+    "os.system",
+    "os.exec",
+    "os.spawn",
+    "os.posix_spawn",
+    "os.fork",
+    "os.forkpty",
+    "os.startfile",
 }
 READS = {"os.listdir", "os.scandir", "os.chdir", "glob.glob"}
 WRITES = {
-    "os.remove", "os.rmdir", "os.mkdir", "os.chmod", "os.chown", "os.truncate", "os.utime",
-    "shutil.rmtree", "shutil.copymode", "shutil.copystat",
+    "os.remove",
+    "os.rmdir",
+    "os.mkdir",
+    "os.chmod",
+    "os.chown",
+    "os.truncate",
+    "os.utime",
+    "shutil.rmtree",
+    "shutil.copymode",
+    "shutil.copystat",
 }
-TWO_PATH_WRITES = {"os.rename", "os.link", "os.symlink", "shutil.copyfile", "shutil.copytree", "shutil.move"}
+TWO_PATH_WRITES = {
+    "os.rename",
+    "os.link",
+    "os.symlink",
+    "shutil.copyfile",
+    "shutil.copytree",
+    "shutil.move",
+}
 WRITE_FLAGS = os.O_WRONLY | os.O_RDWR | os.O_CREAT | os.O_APPEND | os.O_TRUNC
 
 
@@ -85,6 +106,7 @@ def run(code: str) -> dict:
     error = None
     with redirect_stdout(printed), redirect_stderr(printed):
         try:
+            # The model's code runs here, limited by the guard `main` installs first.
             exec(compile(code, "run.py", "exec"), {"__name__": "__main__"})
         except BaseException as exc:
             error = {
@@ -101,11 +123,10 @@ def main() -> None:
         sys.path.insert(0, sys.argv[3])
     folder = Path(os.path.realpath(os.getcwd()))
     code = (folder / "run.py").read_text(encoding="utf-8")
-    result_file = open(folder / "result.json", "w", encoding="utf-8")
-    readable = resolved({sys.prefix, sys.base_prefix, *sys.path})
-    sys.addaudithook(Guard(folder, readable, resolved([home, data_folder])))
-    json.dump(run(code), result_file)
-    result_file.close()
+    with open(folder / "result.json", "w", encoding="utf-8") as result_file:
+        readable = resolved({sys.prefix, sys.base_prefix, *sys.path})
+        sys.addaudithook(Guard(folder, readable, resolved([home, data_folder])))
+        json.dump(run(code), result_file)
 
 
 if __name__ == "__main__":

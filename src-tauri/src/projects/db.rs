@@ -6,10 +6,11 @@ use rusqlite::{Connection, OpenFlags};
 
 use crate::error::{AppError, AppResult};
 
-pub const SCHEMA_VERSION: i32 = 18;
+pub const SCHEMA_VERSION: i32 = 19;
 
 /// Ordered migrations; entry `i` upgrades the schema from version `i` to `i + 1`.
-const MIGRATIONS: &[&str] = &[r#"
+const MIGRATIONS: &[&str] = &[
+    r#"
 CREATE TABLE project (
     id          TEXT PRIMARY KEY,
     name        TEXT NOT NULL,
@@ -242,6 +243,102 @@ CREATE TABLE message_logic (
 ALTER TABLE message_steps DROP COLUMN show_results;
 "#,
     r#"
+-- A conversation's sync revision, bumped on anything usage-data sync cares about. A title
+-- change updates the row directly, without an event, so `last_seq` alone would miss it.
+ALTER TABLE conversations ADD COLUMN sync_rev INTEGER NOT NULL DEFAULT 0;
+
+-- Whether a conversation is shared with CIP, decided once from the "Share usage data" switch
+-- when the conversation is created and never changed.
+ALTER TABLE conversations ADD COLUMN share_content INTEGER NOT NULL DEFAULT 0;
+
+-- A message's position within its conversation, independent of the event log's own `seq`
+-- (which numbers every event, not only message creation). Backfilled below for every message
+-- that predates this column, ordered by `created_at` then `id`.
+ALTER TABLE messages ADD COLUMN sequence_number INTEGER
+    CHECK (sequence_number IS NULL OR sequence_number > 0);
+CREATE UNIQUE INDEX messages_conversation_sequence ON messages(conversation_id, sequence_number);
+UPDATE messages SET sequence_number = (
+    SELECT COUNT(*) FROM messages m2
+    WHERE m2.conversation_id = messages.conversation_id
+      AND (m2.created_at < messages.created_at
+           OR (m2.created_at = messages.created_at AND m2.id <= messages.id))
+) WHERE sequence_number IS NULL;
+
+-- One row per model invocation, success or failure, captured independent of Developer Mode.
+-- Written twice: 'running' when it starts, every outcome column still null, and again with a
+-- terminal status once it resolves. A row still 'running' after a restart means the sidecar or
+-- the app stopped mid-call; `usage::recover_interrupted_calls` sweeps these to 'failed'. Never
+-- holds the model's input messages, system prompts, tool call arguments/results, retrieved
+-- context, file attachments, credentials, or a raw provider error body -- only a normalized
+-- `error_code`.
+CREATE TABLE model_calls (
+    id              TEXT NOT NULL PRIMARY KEY,
+    message_id      TEXT NOT NULL REFERENCES messages(id),
+    call_id         TEXT NOT NULL,
+    run_id          TEXT NOT NULL,
+    step_id         TEXT,
+    trait_id        TEXT,
+    provider        TEXT NOT NULL,
+    model           TEXT NOT NULL,
+    status          TEXT NOT NULL CHECK (status IN ('running', 'success', 'failed', 'cancelled')),
+    error_code      TEXT,
+    tokens_in       INTEGER CHECK (tokens_in IS NULL OR tokens_in >= 0),
+    tokens_out      INTEGER CHECK (tokens_out IS NULL OR tokens_out >= 0),
+    duration_ms     INTEGER CHECK (duration_ms IS NULL OR duration_ms >= 0),
+    ttft_ms         INTEGER
+        CHECK (ttft_ms IS NULL OR (ttft_ms >= 0 AND duration_ms IS NOT NULL AND ttft_ms <= duration_ms)),
+    started_at      INTEGER NOT NULL,
+    completed_at    INTEGER,
+    -- A running call has no outcome field set at all yet; a terminal call always has one.
+    CHECK (
+        (status = 'running' AND completed_at IS NULL AND error_code IS NULL AND tokens_in IS NULL
+            AND tokens_out IS NULL AND duration_ms IS NULL AND ttft_ms IS NULL)
+        OR (status != 'running' AND completed_at IS NOT NULL)
+    ),
+    CHECK (completed_at IS NULL OR completed_at >= started_at)
+);
+CREATE INDEX model_calls_by_message ON model_calls(message_id);
+
+-- One row per terminal reply. No status, token, cost or call-count column: each would only be
+-- a copy of the message's own status or a SUM/COUNT over `model_calls`, read fresh instead.
+-- `error_code` stays its own fact -- a reply can fail for a reason no single model call carries.
+CREATE TABLE response_metrics (
+    message_id         TEXT NOT NULL PRIMARY KEY REFERENCES messages(id),
+    latency_ms         INTEGER NOT NULL CHECK (latency_ms >= 0),
+    active_duration_ms INTEGER NOT NULL
+        CHECK (active_duration_ms >= 0 AND active_duration_ms <= latency_ms),
+    ttft_ms            INTEGER CHECK (ttft_ms IS NULL OR (ttft_ms >= 0 AND ttft_ms <= latency_ms)),
+    error_code         TEXT,
+    completed_at       INTEGER NOT NULL
+);
+
+-- The one telemetry identity a conversation ever syncs under, for its whole local life --
+-- recorded before the first thing belonging to it is ever queued, and kept even after every
+-- queued row for it has drained (so a later deletion can still tell whether a remote delete is
+-- owed). `conversation_id` alone is the primary key: a second, different identity is never
+-- recorded for a conversation that already has one -- if its original identity is later lost,
+-- nothing further is queued for it under a new one; it simply stops syncing.
+CREATE TABLE conversation_identities (
+    conversation_id           TEXT NOT NULL PRIMARY KEY REFERENCES conversations(id),
+    telemetry_installation_id TEXT NOT NULL,
+    first_queued_at           INTEGER NOT NULL
+);
+
+-- A local durable queue of pointers ready to sync, drained in the order it was written -- never a
+-- copy of the entity's content.
+CREATE TABLE sync_outbox (
+    id                         TEXT NOT NULL PRIMARY KEY,
+    telemetry_installation_id  TEXT NOT NULL,
+    entity_type                TEXT NOT NULL CHECK (entity_type IN
+                                    ('conversation', 'message', 'response_metric', 'model_call')),
+    entity_id                  TEXT NOT NULL,
+    op                         TEXT NOT NULL CHECK (op IN ('upsert', 'delete')) DEFAULT 'upsert',
+    queued_at                  INTEGER NOT NULL,
+    CHECK (op = 'upsert' OR (op = 'delete' AND entity_type = 'conversation'))
+);
+CREATE INDEX sync_outbox_order ON sync_outbox(queued_at, id);
+"#,
+    r#"
 -- Per-Asset version history; `number` 1 is the Original, and `deleted_at` marks removed
 -- content while keeping the row. `asset_id` omits cascade so `.versions/` files are cleaned up
 -- before an Asset row is deleted.
@@ -396,8 +493,9 @@ mod tests {
         );
         let conn = open(&path).unwrap();
         let sql = "SELECT kind, position, content FROM debug_records WHERE message_id = 'm'";
-        let row: (String, i64, String) =
-            conn.query_row(sql, [], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?))).unwrap();
+        let row: (String, i64, String) = conn
+            .query_row(sql, [], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)))
+            .unwrap();
         assert_eq!(row, ("jev".into(), 0, "{}".into()));
     }
 
@@ -441,8 +539,9 @@ mod tests {
              quote, created_at, opened_from) VALUES ('t', 'a', 0, 1, 'x', 1, 'c');",
         );
         let conn = open(&path).unwrap();
-        let threads: i64 =
-            conn.query_row("SELECT count(*) FROM comment_threads", [], |row| row.get(0)).unwrap();
+        let threads: i64 = conn
+            .query_row("SELECT count(*) FROM comment_threads", [], |row| row.get(0))
+            .unwrap();
         assert_eq!(threads, 1);
         conn.execute("DELETE FROM comment_threads", []).unwrap();
         conn.execute_batch(
@@ -452,8 +551,9 @@ mod tests {
              DELETE FROM assets WHERE id = 'a';",
         )
         .unwrap();
-        let count: i64 =
-            conn.query_row("SELECT count(*) FROM suggestions", [], |row| row.get(0)).unwrap();
+        let count: i64 = conn
+            .query_row("SELECT count(*) FROM suggestions", [], |row| row.get(0))
+            .unwrap();
         assert_eq!(count, 0);
     }
 
@@ -485,20 +585,45 @@ mod tests {
             )
             .unwrap();
         assert_eq!(stored, ("action".into(), "Read trial.csv".into(), Some(0)));
-        assert!(conn
-            .execute(
+        assert!(
+            conn.execute(
                 "INSERT INTO message_logic \
                  (message_id, position, kind, text, correction, component_ids, step_index) \
                  VALUES ('missing', 0, 'action', 'orphan', NULL, '[]', NULL)",
                 [],
             )
-            .is_err());
+            .is_err()
+        );
     }
 
     #[test]
-    fn a_version_17_database_upgrades_and_stores_asset_versions() {
+    fn a_version_16_database_backfills_message_sequence_numbers_in_order() {
         let (_dir, path) = at_version(
-            17,
+            16,
+            "INSERT INTO conversations (id, title, created_at, last_activity_at) \
+             VALUES ('c', 'Trial', 1, 1); \
+             INSERT INTO messages (id, conversation_id, author_kind, author_id, content, \
+             status, attachments, text_components, created_at) VALUES \
+             ('m1', 'c', 'user', 'u', 'first', 'complete', '[]', '[]', 100), \
+             ('m2', 'c', 'mini_me', 'x', 'third', 'complete', '[]', '[]', 300), \
+             ('m3', 'c', 'user', 'u', 'second', 'complete', '[]', '[]', 200);",
+        );
+        let conn = open(&path).unwrap();
+        let seq = |id: &str| -> i64 {
+            conn.query_row(
+                "SELECT sequence_number FROM messages WHERE id = ?1",
+                [id],
+                |row| row.get(0),
+            )
+            .unwrap()
+        };
+        assert_eq!((seq("m1"), seq("m3"), seq("m2")), (1, 2, 3));
+    }
+
+    #[test]
+    fn a_version_18_database_upgrades_and_stores_asset_versions() {
+        let (_dir, path) = at_version(
+            18,
             "INSERT INTO conversations (id, title, created_at, last_activity_at) \
              VALUES ('c', 'Trial', 1, 1); \
              INSERT INTO messages (id, conversation_id, author_kind, author_id, content, \
@@ -529,14 +654,15 @@ mod tests {
             [hash.as_str()],
         )
         .unwrap();
-        assert!(conn
-            .execute(
+        assert!(
+            conn.execute(
                 "INSERT INTO asset_versions \
                  (id, asset_id, number, hash, size_bytes, created_at, reason) \
                  VALUES ('v1-dup', 'a', 1, ?1, 10, 3, 'replaced')",
                 [hash.as_str()],
             )
-            .is_err());
+            .is_err()
+        );
 
         conn.execute_batch(
             "INSERT INTO message_file_versions (message_id, version_id) \
@@ -545,8 +671,10 @@ mod tests {
         .unwrap();
 
         let reads = || -> i64 {
-            conn.query_row("SELECT COUNT(*) FROM message_file_versions", [], |row| row.get(0))
-                .unwrap()
+            conn.query_row("SELECT COUNT(*) FROM message_file_versions", [], |row| {
+                row.get(0)
+            })
+            .unwrap()
         };
         assert_eq!(reads(), 2);
 

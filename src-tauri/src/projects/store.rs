@@ -15,6 +15,7 @@ use rusqlite::{Connection, OptionalExtension, Transaction, params};
 use serde_json::Value;
 use uuid::Uuid;
 
+use crate::accounts::settings::Consent;
 use crate::conversations::history::ComponentLabel;
 use crate::error::{AppError, AppResult};
 use crate::projects::paths::ProjectPaths;
@@ -75,11 +76,18 @@ pub struct ProjectState {
     pub conn: Connection,
     project_id: Uuid,
     origin: Origin,
+    consent: Arc<Mutex<Consent>>,
     subscribers: HashMap<Uuid, Vec<Subscription>>,
 }
 
 impl Project {
-    pub fn new(id: Uuid, paths: ProjectPaths, conn: Connection, origin: Origin) -> Self {
+    pub fn new(
+        id: Uuid,
+        paths: ProjectPaths,
+        conn: Connection,
+        origin: Origin,
+        consent: Arc<Mutex<Consent>>,
+    ) -> Self {
         Self {
             id,
             paths,
@@ -87,6 +95,7 @@ impl Project {
                 conn,
                 project_id: id,
                 origin,
+                consent,
                 subscribers: HashMap::new(),
             }),
         }
@@ -95,7 +104,9 @@ impl Project {
     /// Stored in the database only; no folder is renamed. Returns the trimmed name.
     pub fn rename(&self, name: &str) -> AppResult<String> {
         let name = crate::projects::validate_name(name)?;
-        self.lock().conn.execute("UPDATE project SET name = ?1", rusqlite::params![name])?;
+        self.lock()
+            .conn
+            .execute("UPDATE project SET name = ?1", rusqlite::params![name])?;
         Ok(name)
     }
 
@@ -135,6 +146,10 @@ impl Project {
 }
 
 impl ProjectState {
+    pub fn consent(&self) -> Consent {
+        *locked(&self.consent)
+    }
+
     pub fn require_conversation(&self, conversation_id: Uuid) -> AppResult<()> {
         let exists: Option<i64> = self
             .conn
@@ -166,7 +181,9 @@ impl ProjectState {
         thread::Builder::new()
             .name("conversation-events".into())
             .spawn(move || deliver(receiver, running, sink))
-            .map_err(|e| AppError::new("subscribe_failed", format!("Cannot deliver events: {e}")))?;
+            .map_err(|e| {
+                AppError::new("subscribe_failed", format!("Cannot deliver events: {e}"))
+            })?;
         let id = new_id();
         self.subscribers
             .entry(conversation_id)
@@ -279,7 +296,10 @@ impl ProjectState {
         message_id: Uuid,
         component_data: bool,
     ) -> AppResult<Option<(Uuid, Message)>> {
-        Ok(self.messages_in(Scope::Message(message_id), component_data)?.into_iter().next())
+        Ok(self
+            .messages_in(Scope::Message(message_id), component_data)?
+            .into_iter()
+            .next())
     }
 
     /// `scope`'s messages in creation order, with components (`data` if asked) and Steps.
@@ -312,12 +332,16 @@ impl ProjectState {
             let message = Message {
                 id,
                 author: Author {
-                    kind: AuthorKind::parse(&row.author_kind).ok_or_else(|| unreadable("message"))?,
+                    kind: AuthorKind::parse(&row.author_kind)
+                        .ok_or_else(|| unreadable("message"))?,
                     id: row.author_id,
                 },
                 content: row.content,
                 status: MessageStatus::parse(&row.status).ok_or_else(|| unreadable("message"))?,
-                reply_to: row.reply_to.map(|id| parse_id(&id, "message")).transpose()?,
+                reply_to: row
+                    .reply_to
+                    .map(|id| parse_id(&id, "message"))
+                    .transpose()?,
                 attachments: serde_json::from_str::<Vec<AssetRef>>(&row.attachments)?,
                 text_components: serde_json::from_str::<Vec<TextComponent>>(&row.text_components)?,
                 components: components.remove(&id).unwrap_or_default(),
@@ -347,7 +371,10 @@ impl ProjectState {
         for row in rows {
             let (message_id, raw) = row?;
             let message_id = parse_id(&message_id, "component")?;
-            components.entry(message_id).or_default().push(raw.into_component()?);
+            components
+                .entry(message_id)
+                .or_default()
+                .push(raw.into_component()?);
         }
         Ok(components)
     }
@@ -583,7 +610,10 @@ impl ProjectState {
         conversation_id: Option<Uuid>,
     ) -> AppResult<Vec<MessageAt>> {
         // The statuses are fixed identifiers, so listing them in the SQL text is safe.
-        let listed: Vec<String> = statuses.iter().map(|s| format!("'{}'", s.as_str())).collect();
+        let listed: Vec<String> = statuses
+            .iter()
+            .map(|s| format!("'{}'", s.as_str()))
+            .collect();
         let mut stmt = self.conn.prepare(&format!(
             "SELECT conversation_id, id FROM messages WHERE status IN ({}) \
              AND (?1 IS NULL OR conversation_id = ?1)",
@@ -635,8 +665,11 @@ impl ProjectState {
                 }
             })
             .collect();
-        let index: HashMap<Uuid, usize> =
-            views.iter().enumerate().map(|(i, v)| (v.message.id, i)).collect();
+        let index: HashMap<Uuid, usize> = views
+            .iter()
+            .enumerate()
+            .map(|(i, v)| (v.message.id, i))
+            .collect();
 
         // A re-added reaction is a new row, so `rowid` order is the UI's order.
         let mut stmt = self.conn.prepare(
@@ -692,7 +725,11 @@ impl ProjectState {
                 EventKind::MessageResumed { message_id } => {
                     paused.remove(&message_id);
                 }
-                EventKind::MessageProgress { message_id, label, fraction } => {
+                EventKind::MessageProgress {
+                    message_id,
+                    label,
+                    fraction,
+                } => {
                     if let Some(i) = view(&message_id).filter(|_| !paused.contains(&message_id)) {
                         views[i].progress = Some(Progress { label, fraction });
                     }
@@ -808,7 +845,11 @@ impl ComponentRow {
                 .as_deref()
                 .map(|id| parse_id(id, "component"))
                 .transpose()?,
-            answer: self.answer.map(|a| serde_json::from_str(&a)).transpose()?.unwrap_or_default(),
+            answer: self
+                .answer
+                .map(|a| serde_json::from_str(&a))
+                .transpose()?
+                .unwrap_or_default(),
             step_index: self.step_index,
         })
     }
@@ -849,10 +890,12 @@ pub(crate) fn parse_id(value: &str, what: &str) -> AppResult<Uuid> {
 fn apply_projection(tx: &Transaction<'_>, event: &Event) -> AppResult<()> {
     match &event.kind {
         EventKind::MessageCreated { message } => {
+            // Read and written in one statement, so two messages never share a position.
             tx.execute(
                 "INSERT INTO messages (id, conversation_id, author_kind, author_id, content, \
-                 status, reply_to, attachments, text_components, created_at) \
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
+                 status, reply_to, attachments, text_components, created_at, sequence_number) \
+                 SELECT ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, \
+                 COALESCE(MAX(sequence_number), 0) + 1 FROM messages WHERE conversation_id = ?2",
                 params![
                     message.id.to_string(),
                     event.conversation_id.to_string(),
@@ -887,7 +930,12 @@ fn apply_projection(tx: &Transaction<'_>, event: &Event) -> AppResult<()> {
                 params![message_id.to_string()],
             )?;
         }
-        EventKind::StepStarted { message_id, step_id, step_type, name } => {
+        EventKind::StepStarted {
+            message_id,
+            step_id,
+            step_type,
+            name,
+        } => {
             tx.execute(
                 "INSERT INTO message_steps (message_id, position, step_id, type, name) \
                  SELECT ?1, COALESCE(MAX(position), 0) + 1, ?2, ?3, ?4 \
@@ -896,7 +944,11 @@ fn apply_projection(tx: &Transaction<'_>, event: &Event) -> AppResult<()> {
             )?;
         }
         // A Step inside a loop starts once per iteration, so the latest run is completed.
-        EventKind::StepCompleted { message_id, step_id, output } => {
+        EventKind::StepCompleted {
+            message_id,
+            step_id,
+            output,
+        } => {
             tx.execute(
                 "UPDATE message_steps SET output = ?3, done = 1 WHERE message_id = ?1 \
                  AND position = (SELECT MAX(position) FROM message_steps \
@@ -904,7 +956,11 @@ fn apply_projection(tx: &Transaction<'_>, event: &Event) -> AppResult<()> {
                 params![message_id.to_string(), step_id, output],
             )?;
         }
-        EventKind::ComponentAnswered { message_id, component_id, answer } => {
+        EventKind::ComponentAnswered {
+            message_id,
+            component_id,
+            answer,
+        } => {
             tx.execute(
                 "UPDATE components SET answer = ?3 WHERE id = ?1 AND message_id = ?2 \
                  AND answer IS NULL",
@@ -915,7 +971,10 @@ fn apply_projection(tx: &Transaction<'_>, event: &Event) -> AppResult<()> {
                 ],
             )?;
         }
-        EventKind::MessageCompleted { message_id, content } => {
+        EventKind::MessageCompleted {
+            message_id,
+            content,
+        } => {
             tx.execute(
                 "UPDATE messages SET content = ?2, status = 'complete' WHERE id = ?1",
                 params![message_id.to_string(), content],
@@ -946,7 +1005,10 @@ fn apply_projection(tx: &Transaction<'_>, event: &Event) -> AppResult<()> {
                 params![message_id.to_string(), serde_json::to_string(&attachments)?],
             )?;
         }
-        EventKind::ComponentAdded { message_id, component } => {
+        EventKind::ComponentAdded {
+            message_id,
+            component,
+        } => {
             tx.execute(
                 "INSERT INTO components \
                  (id, message_id, kind, version, preview, text, step_index, created_at, \
@@ -980,14 +1042,22 @@ fn apply_projection(tx: &Transaction<'_>, event: &Event) -> AppResult<()> {
                 ],
             )?;
         }
-        EventKind::ReactionAdded { message_id, emoji, by } => {
+        EventKind::ReactionAdded {
+            message_id,
+            emoji,
+            by,
+        } => {
             tx.execute(
                 "INSERT OR IGNORE INTO reactions (message_id, emoji, by_kind, by_id) \
                  VALUES (?1, ?2, ?3, ?4)",
                 params![message_id.to_string(), emoji, by.kind.as_str(), by.id],
             )?;
         }
-        EventKind::ReactionRemoved { message_id, emoji, by } => {
+        EventKind::ReactionRemoved {
+            message_id,
+            emoji,
+            by,
+        } => {
             tx.execute(
                 "DELETE FROM reactions WHERE message_id = ?1 AND emoji = ?2 \
                  AND by_kind = ?3 AND by_id = ?4",
@@ -1018,7 +1088,10 @@ pub mod test_support {
         pub fn settled(&self, count: usize) -> Vec<Event> {
             let start = std::time::Instant::now();
             while self.events().len() < count {
-                assert!(start.elapsed() < Duration::from_secs(2), "fewer than {count} events");
+                assert!(
+                    start.elapsed() < Duration::from_secs(2),
+                    "fewer than {count} events"
+                );
                 thread::sleep(Duration::from_millis(5));
             }
             thread::sleep(BATCH_WINDOW * 4);
@@ -1039,10 +1112,12 @@ pub mod test_support {
             .conn
             .prepare("SELECT body FROM events WHERE conversation_id = ?1 ORDER BY seq")
             .unwrap();
-        stmt.query_map(params![conversation_id.to_string()], |row| row.get::<_, String>(0))
-            .unwrap()
-            .map(|body| serde_json::from_str(&body.unwrap()).unwrap())
-            .collect()
+        stmt.query_map(params![conversation_id.to_string()], |row| {
+            row.get::<_, String>(0)
+        })
+        .unwrap()
+        .map(|body| serde_json::from_str(&body.unwrap()).unwrap())
+        .collect()
     }
 }
 
@@ -1078,7 +1153,9 @@ mod tests {
         let (_dir, project) = temp_project();
         let conversation = conversations::create(&project).unwrap().id;
         let collector = Collector::default();
-        project.open(conversation, Box::new(collector.clone())).unwrap();
+        project
+            .open(conversation, Box::new(collector.clone()))
+            .unwrap();
 
         let mut state = project.lock();
         state.conn.execute_batch("DROP TABLE events").unwrap();
@@ -1099,9 +1176,14 @@ mod tests {
         }
 
         let collector = Collector::default();
-        let opened = project.open(conversation, Box::new(collector.clone())).unwrap();
+        let opened = project
+            .open(conversation, Box::new(collector.clone()))
+            .unwrap();
         assert_eq!(opened.last_seq, 5);
-        project.lock().persist(conversation, cancel(new_id())).unwrap();
+        project
+            .lock()
+            .persist(conversation, cancel(new_id()))
+            .unwrap();
         let seqs: Vec<i64> = collector.settled(1).iter().map(|e| e.seq).collect();
         assert_eq!(seqs, vec![6]);
     }
@@ -1124,7 +1206,10 @@ mod tests {
         let collector = Collector::default();
         let sink = Locking(Arc::clone(&project), collector.clone());
         project.open(conversation, Box::new(sink)).unwrap();
-        project.lock().persist(conversation, cancel(new_id())).unwrap();
+        project
+            .lock()
+            .persist(conversation, cancel(new_id()))
+            .unwrap();
         assert_eq!(collector.settled(1).len(), 1);
     }
 
@@ -1141,7 +1226,9 @@ mod tests {
                 state.persist(conversation, event.kind).unwrap();
             }
         }
-        let opened = project.open(conversation, Box::new(Collector::default())).unwrap();
+        let opened = project
+            .open(conversation, Box::new(Collector::default()))
+            .unwrap();
         let mut opened = serde_json::to_value(&opened).unwrap();
         assert_eq!(opened["last_seq"], fixture["opened"]["lastSeq"]);
         // Persisting stamps the current time, so `created_at` is only checked for presence.

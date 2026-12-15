@@ -1,11 +1,4 @@
-import {
-  createContext,
-  useContext,
-  useEffect,
-  useMemo,
-  useState,
-  type ReactNode,
-} from "react";
+import { createContext, useContext, useEffect, useMemo, useState, type ReactNode } from "react";
 import { api } from "../../api";
 import type { StaleFileRead, Uuid } from "../../protocol/types";
 
@@ -110,9 +103,7 @@ export function StaleFileReadsProvider({
     () => ({ byMessage, openVersion: onOpenVersion }),
     [byMessage, onOpenVersion],
   );
-  return (
-    <StaleFileReadsContext.Provider value={value}>{children}</StaleFileReadsContext.Provider>
-  );
+  return <StaleFileReadsContext.Provider value={value}>{children}</StaleFileReadsContext.Provider>;
 }
 
 /** Provides one reply's stale file reads through context so chips and components inside memoised
@@ -128,9 +119,7 @@ export function ReplyFileReadsProvider({
   const reads = context?.byMessage.get(messageId) ?? EMPTY_READS;
   const openVersion = context?.openVersion;
   const value = useMemo(() => ({ reads, openVersion }), [reads, openVersion]);
-  return (
-    <ReplyFileReadsContext.Provider value={value}>{children}</ReplyFileReadsContext.Provider>
-  );
+  return <ReplyFileReadsContext.Provider value={value}>{children}</ReplyFileReadsContext.Provider>;
 }
 
 /** The stale file reads recorded against `messageId`, keyed by Asset ID. */

@@ -1,4 +1,4 @@
-"""The app's built-in library, read at run time so the fixed variant is always the app's own."""
+"""The app's built-in library, read at run time so every variant runs the app's own."""
 
 import json
 from dataclasses import dataclass
@@ -15,8 +15,6 @@ class Plan:
     mini_me: dict[str, str]
     workflow: dict[str, Any]
     traits: list[dict[str, Any]]
-    # Text set before the app's Workflow summary prompt for this run only; empty keeps the app's.
-    summary_preface: str = ""
 
 
 def all_steps(steps: list[dict[str, Any]]) -> list[dict[str, Any]]:
@@ -44,7 +42,6 @@ def builtin_plan(name: str) -> Plan:
         mini_me={"id": mini_me["id"], "name": mini_me["name"]},
         workflow=mini_me["workflow"],
         traits=[
-            {k: traits[i].get(k) for k in ("id", "name", "instructions", "adapter")}
-            for i in used
+            {k: traits[i].get(k) for k in ("id", "name", "instructions", "adapter")} for i in used
         ],
     )

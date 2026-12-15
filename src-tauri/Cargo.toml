@@ -2,7 +2,7 @@
 name = "mini-me"
 # Not the app's version, which is set in package.json and read from there by tauri.conf.json.
 version = "0.0.0"
-description = "Local-first, customizable desktop research tool for scientists at the International Potato Center (CIP)"
+description = "Local-first desktop app for building Mini-Mes: small versions of yourself that work the way you do"
 authors = ["International Potato Center"]
 license = "GPL-3.0-or-later"
 edition = "2024"
@@ -45,9 +45,12 @@ tauri-plugin-notification = "2"
 keyring = { version = "3", features = ["apple-native", "windows-native", "sync-secret-service", "crypto-rust"] }
 percent-encoding = "2"
 reqwest = { version = "0.13", features = ["blocking", "json", "form"] }
+sha2 = "0.10"
+getrandom = "0.3"
+# Already in the lock as a transitive dependency; the usage-data service takes RFC 3339 times.
+time = { version = "0.3", features = ["formatting"] }
 diffy = "0.5.2"
 unicode-normalization = "0.1.26"
-sha2 = "0.10"
 dirs = { version = "7", optional = true }
 
 [target.'cfg(unix)'.dependencies]
@@ -67,3 +70,6 @@ strip = true
 
 [dev-dependencies]
 tempfile = "3.27.0"
+
+[lints.clippy]
+large_enum_variant = "allow"

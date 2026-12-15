@@ -24,7 +24,7 @@ import type {
   LibraryView,
   FileEntry,
   FilesSettings,
-  FeatureFlag,
+  FeatureFlags,
   CodeApproval,
   HomeSettings,
   Message,
@@ -33,8 +33,8 @@ import type {
   MiniMeDefinition,
   OpenedDocument,
   QuartoStatus,
-  ReplyDebugSettings,
   ThirdParty,
+  UsageSharing,
   Overview,
   PausedApproval,
   ProjectSummary,
@@ -105,7 +105,6 @@ export const api = {
   /** The most recently active Conversations across all Projects, newest first. */
   listProjectActivity: () => invoke<ProjectActivity[]>("list_project_activity"),
 
-
   /** Opens the native file picker; resolves with the imported Assets and the taken names. */
   importAssets: (project_id: Uuid) => invoke<Imported>("import_assets", { project_id }),
   resolveImport: (project_id: Uuid, pending_id: Uuid, choice: TakenChoice) =>
@@ -161,7 +160,8 @@ export const api = {
   openAsset: (project_id: Uuid, asset_id: Uuid) =>
     invoke<void>("open_asset", { project_id, asset_id }),
   /** A page of CIP Dataverse's datasets matching `search`. */
-  dataverseSearch: (search: DataverseSearch) => invoke<DataversePage>("dataverse_search", { search }),
+  dataverseSearch: (search: DataverseSearch) =>
+    invoke<DataversePage>("dataverse_search", { search }),
   /** A dataset's files, with the Asset each already is in the Project. */
   dataverseFiles: (project_id: Uuid, dataset_id: string) =>
     invoke<DatasetFile[]>("dataverse_files", { project_id, dataset_id }),
@@ -312,9 +312,7 @@ export const api = {
     invoke<void>("save_api_key", { provider, key }),
   removeApiKey: (provider: KeyAccount) => invoke<void>("remove_api_key", { provider }),
   setRoutingThreshold: (threshold: number) => invoke<void>("set_routing_threshold", { threshold }),
-  setShowJevAnswers: (show: boolean) => invoke<void>("set_show_jev_answers", { show }),
-  setShowJevAsked: (show: boolean) => invoke<void>("set_show_jev_asked", { show }),
-  setReplyDebug: (debug: ReplyDebugSettings) => invoke<void>("set_reply_debug", { debug }),
+  setShowDebug: (show: boolean) => invoke<void>("set_show_debug", { show }),
   /** Deletes every debug record of the Project. */
   clearDebugRecords: (project_id: Uuid) => invoke<void>("clear_debug_records", { project_id }),
   /** Opens the sidecar log in the system's default app for it. */
@@ -323,15 +321,17 @@ export const api = {
   getThirdParty: () => invoke<ThirdParty | null>("get_third_party"),
   /** Whether to open What's new now; true once after the app updated, never in Mini-Me Canary. */
   takeWhatsNew: () => invoke<boolean>("take_whats_new"),
+  getOnboardingDue: () => invoke<boolean>("get_onboarding_due"),
+  finishOnboarding: () => invoke<void>("finish_onboarding"),
   /** Whether developer options are shown: on in Mini-Me Canary and off in Mini-Me until set. */
   getDeveloperMode: () => invoke<boolean>("get_developer_mode"),
   setDeveloperMode: (on: boolean) => invoke<void>("set_developer_mode", { on }),
-  /** The feature flags that are on. */
-  listFeatureFlags: () => invoke<FeatureFlag[]>("list_feature_flags"),
-  /** Turns on the flag `id` names; fails with the code `wrong_id` when it is none. */
-  unlockFeatureFlag: (id: string) => invoke<FeatureFlag>("unlock_feature_flag", { id }),
-  /** Turns the flag off; only its key turns it on again. */
-  lockFeatureFlag: (id: string) => invoke<void>("lock_feature_flag", { id }),
+  getUsageSharing: () => invoke<UsageSharing>("get_usage_sharing"),
+  setShareUsageData: (on: boolean) => invoke<UsageSharing>("set_share_usage_data", { on }),
+  listFeatureFlags: () => invoke<FeatureFlags>("list_feature_flags"),
+  /** Lists the flag `id` names, switched on; fails with the code `wrong_id` when it is none. */
+  addFeatureFlag: (id: string) => invoke<void>("add_feature_flag", { id }),
+  setFeatureFlag: (id: string, on: boolean) => invoke<void>("set_feature_flag", { id, on }),
   getHomeSettings: () => invoke<HomeSettings>("get_home_settings"),
   setShowHomeMiniMes: (show: boolean) => invoke<void>("set_show_home_mini_mes", { show }),
   getCodeApproval: () => invoke<CodeApproval>("get_code_approval"),
@@ -348,7 +348,6 @@ export const api = {
     return invoke<void>("subscribe_ai2_status", { on_status });
   },
   ai2SignOut: () => invoke<void>("ai2_sign_out"),
-
 
   /** Calls `onStatus` with the current update status, then with every change. */
   subscribeUpdateStatus: (onStatus: (status: UpdateStatus) => void) => {

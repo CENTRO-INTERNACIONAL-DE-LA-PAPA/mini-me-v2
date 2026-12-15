@@ -95,7 +95,12 @@ impl Runs {
             match answers.recv_timeout(POLL) {
                 Ok(approved) => break Ok(approved),
                 Err(RecvTimeoutError::Timeout) if !stop() => continue,
-                Err(_) => break Err(AppError::new("call_not_active", "This Trait call has ended.")),
+                Err(_) => {
+                    break Err(AppError::new(
+                        "call_not_active",
+                        "This Trait call has ended.",
+                    ));
+                }
             }
         };
         locked(&self.code_answers).remove(&component_id);
@@ -109,9 +114,14 @@ impl Runs {
         component_id: Uuid,
         approved: bool,
     ) -> AppResult<()> {
-        let waiting = locked(&self.code_answers).remove(&component_id).ok_or_else(|| {
-            AppError::new("not_waiting", "This code is no longer waiting for an answer.")
-        })?;
+        let waiting = locked(&self.code_answers)
+            .remove(&component_id)
+            .ok_or_else(|| {
+                AppError::new(
+                    "not_waiting",
+                    "This code is no longer waiting for an answer.",
+                )
+            })?;
         let recorded = conversations::answer_code_run(project, message_id, component_id, approved);
         let _ = waiting.send(approved && recorded.is_ok());
         recorded
@@ -151,7 +161,11 @@ fn read_inputs(place: &Place, library: &Library, ids: &[Uuid]) -> AppResult<Vec<
 
 fn available_inputs(place: &Place, library: &Library) -> AppResult<Vec<AssetRef>> {
     let found = place.conversation_results(&place.project.lock(), library)?;
-    Ok(found.assets.into_iter().map(|listed| listed.asset).collect())
+    Ok(found
+        .assets
+        .into_iter()
+        .map(|listed| listed.asset)
+        .collect())
 }
 
 fn save_outputs(place: &Place, outcome: &Outcome) -> AppResult<Vec<AssetRef>> {
@@ -188,8 +202,10 @@ fn show_output(place: &Place, outcome: &Outcome, saved: &[AssetRef]) -> AppResul
         }
         None => (outcome.printed.clone(), None),
     };
-    let saved_files: Vec<Value> =
-        saved.iter().map(|a| json!({ "asset_id": a.id, "name": a.name })).collect();
+    let saved_files: Vec<Value> = saved
+        .iter()
+        .map(|a| json!({ "asset_id": a.id, "name": a.name }))
+        .collect();
     let card = NewComponent {
         kind: "code-output".into(),
         version: 1,
@@ -242,16 +258,17 @@ mod tests {
 
     use super::super::test_support::{STEP, error_code, quick, result};
     use crate::code_runs::on_device::POLL;
-    use crate::sidecar::link::SidecarFrame;
-    use crate::sync::locked;
     use crate::projects::assets;
     use crate::projects::test_support::user;
+    use crate::sidecar::link::SidecarFrame;
+    use crate::sync::locked;
 
     #[test]
     fn only_a_code_trait_runs_code_and_only_on_files_it_may_read() {
         let f = quick();
         let elsewhere =
-            assets::import_bytes(&f.project, "trial.csv", "text/csv", b"yield\n1\n", &user()).unwrap();
+            assets::import_bytes(&f.project, "trial.csv", "text/csv", b"yield\n1\n", &user())
+                .unwrap();
         let run = json!({ "code": "print(1)", "inputs": [elsewhere.id] });
 
         let (prompt_call, _) = f.start_call("prompt");
@@ -281,9 +298,10 @@ mod tests {
                     std::thread::sleep(POLL);
                 };
                 match answer {
-                    Some(approved) => {
-                        f.runs.answer_code_run(&f.project, reply, component_id, approved).unwrap()
-                    }
+                    Some(approved) => f
+                        .runs
+                        .answer_code_run(&f.project, reply, component_id, approved)
+                        .unwrap(),
                     None => f.runs.handle(SidecarFrame::RunDone { run_id }),
                 }
                 asked.join().unwrap()

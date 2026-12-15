@@ -50,7 +50,6 @@ class Template(BaseModel):
     slots: dict[str, SlotSpec]
     value_axis: Literal["x", "y"] = "y"
     facets: bool = True
-    internal: bool = False
     chart: dict[str, Any]
 
 
@@ -105,7 +104,6 @@ class ChartChoice(BaseModel):
         return {**kept, "ignored_columns": [n for names in named for n in names]}
 
 
-
 def _column_names(value: Any) -> list[str]:
     """The column names in a slot's value, written as names or as `{"name": ...}` objects."""
     items = value if isinstance(value, list) else [value]
@@ -128,8 +126,6 @@ def _load() -> dict[str, Template]:
 
 TEMPLATES = _load()
 
-PLOT_TEMPLATES = {name: t for name, t in TEMPLATES.items() if not t.internal}
-
 
 def uses_aggregate(template: Template) -> bool:
     return "{aggregate}" in json.dumps(template.chart)
@@ -138,7 +134,7 @@ def uses_aggregate(template: Template) -> bool:
 def templates_text() -> str:
     """The templates as the model reads them: name, description and slots."""
     lines = ["The chart templates, with the slots each takes:"]
-    for template in PLOT_TEMPLATES.values():
+    for template in TEMPLATES.values():
         slots = [
             f"{name} ({' or '.join(spec.types)}{'' if spec.required else ', optional'})"
             for name, spec in template.slots.items()
@@ -152,7 +148,7 @@ def templates_text() -> str:
 
 def choice_problem(choice: ChartChoice, types: dict[str, str]) -> str | None:
     """Why `choice` can't be drawn from a table whose columns have `types`, or None."""
-    template = PLOT_TEMPLATES.get(choice.template)
+    template = TEMPLATES.get(choice.template)
     if template is None:
         return f"no chart template `{choice.template}`"
     for slot, spec in template.slots.items():
@@ -185,7 +181,7 @@ def suggestions(choice: ChartChoice | None, types: dict[str, str]) -> list[str]:
     """What could be drawn instead: for `choice`, the table's columns that fit each slot it gets
     wrong, then up to three charts of the columns it named (or, with none, of the table)."""
     lines = []
-    template = PLOT_TEMPLATES.get(choice.template) if choice else None
+    template = TEMPLATES.get(choice.template) if choice else None
     for slot, spec in (template.slots if template else {}).items():
         if _slot_problem(getattr(choice, slot), slot, spec, types) is None:
             continue
@@ -211,7 +207,7 @@ def _examples(columns: dict[str, str], skip: Template | None, use_all: bool = Fa
     `use_all`, optional slots take the columns left over too, and charts using more of
     `columns` come first; otherwise the simplest come first."""
     found = []
-    for template in PLOT_TEMPLATES.values():
+    for template in TEMPLATES.values():
         filled = _example_slots(template, columns, use_all) if template is not skip else None
         if filled:
             used = sum(len(names) for names in filled.values())
@@ -395,11 +391,9 @@ def _facet(datasets: list[Any], marks: list[Mark], column: str) -> tuple[list[An
     taken = any(c.name == "fy" for m in marks for c in m.channels)
     panel = Channel(name="fx" if taken else "fy", column=column)
     marks = [
-        m.model_copy(update={"channels": [*m.channels, panel]}) if m.dataset else m
-        for m in marks
+        m.model_copy(update={"channels": [*m.channels, panel]}) if m.dataset else m for m in marks
     ]
     return grouped, marks
-
 
 
 def unplaced_columns(choice: ChartChoice) -> list[str]:

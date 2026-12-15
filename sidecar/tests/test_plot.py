@@ -55,13 +55,15 @@ def test_own_rows_are_kept_while_they_fit_and_sampled_the_same_way_after():
     rng = np.random.default_rng(1)
     small = pd.DataFrame({"x": rng.normal(size=12000), "y": rng.normal(size=12000)})
     result = draw(small, [dataset("d")], [mark("dot", "d", x="x", y="y")])
-    assert len(rows(result)) == 12000 and "sample" not in result.data["datasets"]["d"]
+    assert len(rows(result)) == 12000
+    assert "sample" not in result.data["datasets"]["d"]
 
     large = pd.DataFrame({"x": rng.normal(size=120000), "y": rng.normal(size=120000)})
     marks = [mark("dot", "d", x="x", y="y"), mark("boxY", "d", y="y")]
     first, second = (draw(large, [dataset("d")], marks) for _ in range(2))
     sample = first.data["datasets"]["d"]["sample"]
-    assert sample["total"] == 120000 and sample["shown"] < 120000
+    assert sample["total"] == 120000
+    assert sample["shown"] < 120000
     assert len(json.dumps(first.data)) <= MAX_BYTES
     assert rows(first) == rows(second)
 
@@ -70,4 +72,3 @@ def test_own_rows_are_kept_while_they_fit_and_sampled_the_same_way_after():
     grouped = dataset("d", {"kind": "group", "by": ["plot"], "aggregates": [COUNT]})
     result = draw(frame, [grouped], [mark("barY", "d", x="plot", y="count")])
     assert not result.fits
-

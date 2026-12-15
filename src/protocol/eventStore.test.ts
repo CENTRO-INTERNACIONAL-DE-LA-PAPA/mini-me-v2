@@ -77,7 +77,9 @@ describe("forward compatibility", () => {
 describe("Workflow replies", () => {
   const reply = "0199d0a0-0000-7000-8000-000000000199";
   const created = events.find(
-    (e) => e.type === "message.created" && (e.payload as { message: Message }).message.status === "streaming",
+    (e) =>
+      e.type === "message.created" &&
+      (e.payload as { message: Message }).message.status === "streaming",
   )!;
   let seq = 0;
   const event = (type: string, payload: object): ProtocolEvent => ({

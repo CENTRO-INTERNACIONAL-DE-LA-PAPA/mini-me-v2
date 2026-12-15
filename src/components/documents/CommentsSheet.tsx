@@ -196,102 +196,99 @@ function ThreadView({
   const replying = state.messages.some((m) => m.status === "streaming" || m.status === "paused");
   const composer = useRef<ComposerHandle>(null);
   const canReply = !detached && !thread.resolved;
-  const prefillComposer = useCallback(
-    (miniMe: MiniMe | undefined, text: string) => {
-      composer.current?.prefill(miniMe, text);
-    },
-    [],
-  );
+  const prefillComposer = useCallback((miniMe: MiniMe | undefined, text: string) => {
+    composer.current?.prefill(miniMe, text);
+  }, []);
 
   // The list's counts and the source's suggestions follow new messages and finished replies.
   const activity = useRef(onActivity);
   activity.current = onActivity;
   const changes = state.messages.map((m) => m.status).join();
   useEffect(() => {
-    if (state.messages.length > 0) activity.current();
+    if (changes) activity.current();
   }, [changes]);
 
   // `grid-cols-1` keeps the columns at the sheet's width, so a long passage truncates instead
   // of widening the sheet.
   return (
     <ComposerDraftContext.Provider value={canReply ? prefillComposer : null}>
-    <div className="grid grid-cols-1 gap-4">
-      <nav className="-mx-2 flex items-center gap-1">
-        <Button variant="ghost" size="sm" onClick={onBack}>
-          <ChevronLeftIcon />
-          All comments
-        </Button>
-        <span className="ml-auto text-meta text-muted-foreground">{position}</span>
-        <Button
-          variant="ghost"
-          size="icon-sm"
-          aria-label="Previous thread"
-          disabled={!onPrevious}
-          onClick={onPrevious}
-        >
-          <ChevronUpIcon />
-        </Button>
-        <Button
-          variant="ghost"
-          size="icon-sm"
-          aria-label="Next thread"
-          disabled={!onNext}
-          onClick={onNext}
-        >
-          <ChevronDownIcon />
-        </Button>
-      </nav>
-      <div className="grid grid-cols-1 gap-1 border-b border-border pb-3">
-        <div className="flex items-center gap-2">
-          <h3 className="flex min-w-0 flex-1 items-center gap-2 text-ui font-medium text-foreground">
-            <NumberBadge number={number} />
-            <span className="min-w-0 truncate">{location ?? `“${thread.quote}”`}</span>
-          </h3>
-          <ItemMenu
-            name="this thread"
-            actions={
-              thread.resolved
-                ? [{ label: "Reopen", onSelect: () => onResolve(false) }]
-                : !detached && state.messages.length > 0
-                  ? [{ label: "Resolve", onSelect: () => onResolve(true) }]
-                  : []
-            }
-            remove={{
-              question: `Delete this thread and its ${count(thread.comments, "comment")}?`,
-              onDelete: async () => onDelete(),
-            }}
-          />
+      <div className="grid grid-cols-1 gap-4">
+        <nav className="-mx-2 flex items-center gap-1">
+          <Button variant="ghost" size="sm" onClick={onBack}>
+            <ChevronLeftIcon />
+            All comments
+          </Button>
+          <span className="ml-auto text-meta text-muted-foreground">{position}</span>
+          <Button
+            variant="ghost"
+            size="icon-sm"
+            aria-label="Previous thread"
+            disabled={!onPrevious}
+            onClick={onPrevious}
+          >
+            <ChevronUpIcon />
+          </Button>
+          <Button
+            variant="ghost"
+            size="icon-sm"
+            aria-label="Next thread"
+            disabled={!onNext}
+            onClick={onNext}
+          >
+            <ChevronDownIcon />
+          </Button>
+        </nav>
+        <div className="grid grid-cols-1 gap-1 border-b border-border pb-3">
+          <div className="flex items-center gap-2">
+            <h3 className="flex min-w-0 flex-1 items-center gap-2 text-ui font-medium text-foreground">
+              <NumberBadge number={number} />
+              <span className="min-w-0 truncate">{location ?? `“${thread.quote}”`}</span>
+            </h3>
+            <ItemMenu
+              name="this thread"
+              actions={
+                thread.resolved
+                  ? [{ label: "Reopen", onSelect: () => onResolve(false) }]
+                  : !detached && state.messages.length > 0
+                    ? [{ label: "Resolve", onSelect: () => onResolve(true) }]
+                    : []
+              }
+              remove={{
+                question: `Delete this thread and its ${count(thread.comments, "comment")}?`,
+                onDelete: async () => onDelete(),
+              }}
+            />
+          </div>
+          {/* Without a location, the title is already the passage. */}
+          {location && (
+            <p className="line-clamp-2 text-ui wrap-anywhere text-muted-foreground">
+              “{thread.quote}”
+            </p>
+          )}
+          {detached && <p className="text-meta text-muted-foreground">Passage not found</p>}
         </div>
-        {/* Without a location, the title is already the passage. */}
-        {location && (
-          <p className="line-clamp-2 text-ui text-muted-foreground wrap-anywhere">
-            “{thread.quote}”
-          </p>
+        {state.messages.length > 0 && (
+          <div className="grid grid-cols-1 gap-3">
+            {state.messages.map((message) => (
+              <MessageItem key={message.id} projectId={projectId} message={message} compact />
+            ))}
+          </div>
         )}
-        {detached && <p className="text-meta text-muted-foreground">Passage not found</p>}
+        {error && <ErrorText>{error}</ErrorText>}
+        {canReply && (
+          <div className="sticky bottom-0 bg-background pt-1">
+            <Composer
+              ref={composer}
+              projectId={projectId}
+              conversationId={thread.conversation_id}
+              replying={replying}
+              choosing={false}
+              onSent={() => {}}
+              thread
+            />
+          </div>
+        )}
       </div>
-      {state.messages.length > 0 && (
-        <div className="grid grid-cols-1 gap-3">
-          {state.messages.map((message) => (
-            <MessageItem key={message.id} projectId={projectId} message={message} compact />
-          ))}
-        </div>
-      )}
-      {error && <ErrorText>{error}</ErrorText>}
-      {canReply && (
-        <div className="sticky bottom-0 bg-background pt-1">
-          <Composer
-            ref={composer}
-            projectId={projectId}
-            conversationId={thread.conversation_id}
-            replying={replying}
-            choosing={false}
-            onSent={() => {}}
-            thread
-          />
-        </div>
-      )}
-    </div>
     </ComposerDraftContext.Provider>
   );
 }

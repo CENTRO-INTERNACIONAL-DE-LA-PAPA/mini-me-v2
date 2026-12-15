@@ -17,7 +17,8 @@ const MARK = "data-app-driver-target";
 function markInPage(text, kind, mark) {
   const visible = (el) => el.getClientRects().length > 0;
   const own = (s) => (s ?? "").replace(/\s+/g, " ").trim();
-  const clickables = 'button, a, [role="button"], [role="tab"], [role="link"], [role="menuitem"], ' +
+  const clickables =
+    'button, a, [role="button"], [role="tab"], [role="link"], [role="menuitem"], ' +
     '[role="option"], [role="switch"], [role="checkbox"], [role="radio"], summary';
   const fields = 'input:not([type="hidden"]), textarea, select, [contenteditable="true"]';
   document.querySelectorAll(`[${mark}]`).forEach((el) => el.removeAttribute(mark));
@@ -25,9 +26,14 @@ function markInPage(text, kind, mark) {
     .filter(visible)
     .filter((el) =>
       kind === "click"
-        ? [el.getAttribute("aria-label"), el.getAttribute("title"), el.innerText].some((s) => own(s) === text)
-        : [el.getAttribute("aria-label"), el.getAttribute("placeholder"), ...[...(el.labels ?? [])].map((l) => l.innerText)]
-            .some((s) => own(s) === text),
+        ? [el.getAttribute("aria-label"), el.getAttribute("title"), el.innerText].some(
+            (s) => own(s) === text,
+          )
+        : [
+            el.getAttribute("aria-label"),
+            el.getAttribute("placeholder"),
+            ...[...(el.labels ?? [])].map((l) => l.innerText),
+          ].some((s) => own(s) === text),
     );
   if (found.length === 1) found[0].setAttribute(mark, "");
   return found.length;
@@ -46,7 +52,7 @@ export async function click(browser, text) {
   await element.click();
 }
 
-export async function readText(browser) {
+async function readText(browser) {
   return browser.execute(() => document.body.innerText);
 }
 
@@ -71,7 +77,8 @@ export const windowCommands = {
     usage: "type <label> <text>",
     summary: "Replace the text of the field with this label",
     run: async ([label, text]) => {
-      if (!label || text === undefined) throw new Error('Give a label and the text, such as: type "Model ID" claude-haiku-5-5');
+      if (!label || text === undefined)
+        throw new Error('Give a label and the text, such as: type "Model ID" claude-haiku-5-5');
       const browser = await openSession();
       const field = await find(browser, label, "field");
       await field.setValue(text);

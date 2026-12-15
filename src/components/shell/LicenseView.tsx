@@ -11,9 +11,7 @@ export function LicenseView({ onClose }: { onClose: () => void }) {
       actions={<Button onClick={onClose}>Close</Button>}
       className="mx-auto max-w-[760px]"
     >
-      <pre className="font-mono text-meta whitespace-pre-wrap text-foreground">
-        {notice.trim()}
-      </pre>
+      <pre className="font-mono text-meta whitespace-pre-wrap text-foreground">{notice.trim()}</pre>
       <pre className="mx-auto mt-6 w-fit max-w-full font-mono text-meta whitespace-pre-wrap text-muted-foreground">
         {license.trim()}
       </pre>

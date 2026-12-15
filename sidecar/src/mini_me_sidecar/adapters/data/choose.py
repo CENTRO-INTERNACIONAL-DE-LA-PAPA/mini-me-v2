@@ -3,7 +3,7 @@
 import json
 import sys
 from collections.abc import Iterator
-from typing import Any, TypeVar, get_args, get_origin
+from typing import Any, get_args, get_origin
 
 from pydantic import BaseModel, ValidationError
 
@@ -11,8 +11,6 @@ from mini_me_sidecar.adapters.base import require_model
 from mini_me_sidecar.adapters.providers import MAX_LOGGED_CHARS, ask_arguments
 from mini_me_sidecar.context import CallContext, TraitError
 from mini_me_sidecar.workflow.model import earlier_outputs_text
-
-Plan = TypeVar("Plan", bound=BaseModel)
 
 
 class UnusableAnswer(TraitError):
@@ -27,7 +25,7 @@ class UnusableAnswer(TraitError):
         self.malformed = malformed
 
 
-async def choose(
+async def choose[Plan: BaseModel](
     ctx: CallContext,
     schema: type[Plan],
     text: str,
@@ -67,7 +65,9 @@ def choice_material(
     return "\n\n".join(parts)
 
 
-def fit_plan(schema: type[Plan], arguments: Any) -> tuple[Plan | None, list[tuple[str, str]]]:
+def fit_plan[Plan: BaseModel](
+    schema: type[Plan], arguments: Any
+) -> tuple[Plan | None, list[tuple[str, str]]]:
     """`arguments` as a `schema` without its malformed list entries, and those entries' labels
     and reasons; None when nothing usable is left."""
     if not isinstance(arguments, dict):

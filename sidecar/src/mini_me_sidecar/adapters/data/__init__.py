@@ -25,12 +25,4 @@ DATA_TRAITS = [
     DataTrait("data-clean", "clean"),
     DataTrait("data-join", "join_tables"),
     DataTrait("data-plot", "plot"),
-    DataTrait("data-describe-variables", "describe_variables"),
-    DataTrait("data-correlations", "find_correlations"),
-    DataTrait("data-outliers", "detect_outliers"),
-    DataTrait("data-clusters", "find_clusters"),
-    DataTrait("data-compare-groups", "compare_groups"),
-    DataTrait("data-drivers", "find_drivers"),
-    DataTrait("data-confounders", "check_confounders"),
-    DataTrait("data-trends", "analyze_trends"),
 ]

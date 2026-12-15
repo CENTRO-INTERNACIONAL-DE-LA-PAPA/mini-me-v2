@@ -69,6 +69,7 @@ export function ChatView({
   );
   const stepsOf =
     panel?.kind === "steps" ? state.messages.find((m) => m.id === panel.messageId) : undefined;
+  const activeTool = panel?.kind === "outline" || panel?.kind === "report" ? panel.kind : null;
   const tools: ToolOption<"outline" | "report">[] = [
     { id: "outline", label: "Outline", icon: SummaryIcon },
     { id: "report", label: "Report", icon: NotebookPenIcon },
@@ -86,21 +87,15 @@ export function ChatView({
   const replying = state.messages.some((m) => m.status === "streaming" || m.status === "paused");
 
   const composer = useRef<ComposerHandle>(null);
-  const prefillComposer = useCallback(
-    (miniMe: MiniMe | undefined, text: string) => {
-      composer.current?.prefill(miniMe, text);
-    },
-    [],
-  );
+  const prefillComposer = useCallback((miniMe: MiniMe | undefined, text: string) => {
+    composer.current?.prefill(miniMe, text);
+  }, []);
   const used = useMemo(() => outline(state.messages), [state.messages]);
   // Stable across renders, so the memoized messages that read it do not re-render with every
   // streamed event.
   const openDocumentRef = useRef(onOpenDocument);
   openDocumentRef.current = onOpenDocument;
-  const openDocument = useCallback(
-    (assetId: Uuid) => openDocumentRef.current(assetId),
-    [],
-  );
+  const openDocument = useCallback((assetId: Uuid) => openDocumentRef.current(assetId), []);
   const [draggingFiles, setDraggingFiles] = useState(false);
 
   useEffect(() => {
@@ -180,142 +175,142 @@ export function ChatView({
   return (
     <FeaturingProvider projectId={projectId}>
       <ExistingFilesProvider projectId={projectId} refreshKey={filesKey}>
-      <StaleFileReadsProvider
-        projectId={projectId}
-        conversationId={conversationId}
-        refreshKey={staleKey}
-        onOpenVersion={openVersion}
-      >
-      <OpenDocumentProvider open={openDocument}>
-      <ComposerDraftContext.Provider value={prefillComposer}>
-          <div className="flex min-h-0 min-w-0 flex-1 gap-3">
-            <MainSheet>
-              {draggingFiles && (
-                <div
-                  role="status"
-                  className={cn(
-                    "pointer-events-none absolute inset-3 z-30 flex flex-col items-center",
-                    "justify-center gap-2 rounded-2xl border-2 border-dashed border-primary",
-                    "bg-background/90 text-ui font-semibold",
+        <StaleFileReadsProvider
+          projectId={projectId}
+          conversationId={conversationId}
+          refreshKey={staleKey}
+          onOpenVersion={openVersion}
+        >
+          <OpenDocumentProvider open={openDocument}>
+            <ComposerDraftContext.Provider value={prefillComposer}>
+              <div className="flex min-h-0 min-w-0 flex-1 gap-3">
+                <MainSheet>
+                  {draggingFiles && (
+                    <div
+                      role="status"
+                      className={cn(
+                        "pointer-events-none absolute inset-3 z-30 flex flex-col items-center",
+                        "justify-center gap-2 rounded-2xl border-2 border-dashed border-primary",
+                        "bg-background/90 text-ui font-semibold",
+                      )}
+                    >
+                      <PaperclipIcon aria-hidden className="size-6" />
+                      Drop to attach
+                    </div>
                   )}
-                >
-                  <PaperclipIcon aria-hidden className="size-6" />
-                  Drop to attach
-                </div>
-              )}
-              <SheetHeader
-                title={title}
-                titleAction={
-                  <ConversationMenu name={title} onRename={onRename} onDelete={onDelete} />
-                }
-                compact={panel !== null}
-                actions={
-                  <ToolSwitch
-                    label="Tools"
-                    options={tools}
-                    value={panel?.kind === "outline" || panel?.kind === "report" ? panel.kind : null}
-                    onToggle={(kind) => toggle({ kind })}
-                  />
-                }
-              >
-                <Participants messages={state.messages} />
-              </SheetHeader>
-              {/* A gutter on both sides keeps the column centred like the composer whether or
-                  not a scrollbar shows. */}
-              <div
-                ref={scroller}
-                onScroll={(event) => {
-                  const box = event.currentTarget;
-                  pinned.current = box.scrollHeight - box.scrollTop - box.clientHeight < 80;
-                }}
-                className="relative min-h-0 flex-1 overflow-y-auto [scrollbar-gutter:stable_both-edges]"
-              >
-                <div
-                  aria-hidden
-                  className="pointer-events-none sticky top-0 z-10 -mb-14 h-14 bg-linear-to-b from-background to-transparent"
-                />
-                {/* The bottom padding lets the last reply clear the floating composer. */}
-                <div
-                  ref={column}
-                  className={cn(
-                    "flex flex-col gap-6 pt-8 pb-[150px]",
-                    chatColumn(panel !== null, "messages"),
-                  )}
-                >
-                  {state.messages.map((message) => (
-                    <MessageItem
-                      key={message.id}
-                      projectId={projectId}
-                      message={message}
-                      onToggleSteps={toggleSteps}
-                      stepsShown={stepsOf?.id === message.id}
+                  <SheetHeader
+                    title={title}
+                    titleAction={
+                      <ConversationMenu name={title} onRename={onRename} onDelete={onDelete} />
+                    }
+                    compact={panel !== null}
+                    actions={
+                      <ToolSwitch
+                        label="Tools"
+                        options={tools}
+                        value={activeTool}
+                        onToggle={(kind) => toggle({ kind })}
+                      />
+                    }
+                  >
+                    <Participants messages={state.messages} />
+                  </SheetHeader>
+                  {/* A gutter on both sides keeps the column centred like the composer whether or
+                      not a scrollbar shows. */}
+                  <div
+                    ref={scroller}
+                    onScroll={(event) => {
+                      const box = event.currentTarget;
+                      pinned.current = box.scrollHeight - box.scrollTop - box.clientHeight < 80;
+                    }}
+                    className="relative min-h-0 flex-1 [scrollbar-gutter:stable_both-edges] overflow-y-auto"
+                  >
+                    <div
+                      aria-hidden
+                      className="pointer-events-none sticky top-0 z-10 -mb-14 h-14 bg-linear-to-b from-background to-transparent"
                     />
-                  ))}
-                  {choosing && (
-                    <p role="status" className="text-meta text-muted-foreground">
-                      Choosing a Mini-Me…
-                    </p>
-                  )}
-                  {state.messages.length === 0 && (
-                    <Empty>
-                      <EmptyDescription>No messages yet.</EmptyDescription>
-                    </Empty>
-                  )}
-                </div>
+                    {/* The bottom padding lets the last reply clear the floating composer. */}
+                    <div
+                      ref={column}
+                      className={cn(
+                        "flex flex-col gap-6 pt-8 pb-[150px]",
+                        chatColumn(panel !== null, "messages"),
+                      )}
+                    >
+                      {state.messages.map((message) => (
+                        <MessageItem
+                          key={message.id}
+                          projectId={projectId}
+                          message={message}
+                          onToggleSteps={toggleSteps}
+                          stepsShown={stepsOf?.id === message.id}
+                        />
+                      ))}
+                      {choosing && (
+                        <p role="status" className="text-meta text-muted-foreground">
+                          Choosing a Mini-Me…
+                        </p>
+                      )}
+                      {state.messages.length === 0 && (
+                        <Empty>
+                          <EmptyDescription>No messages yet.</EmptyDescription>
+                        </Empty>
+                      )}
+                    </div>
+                  </div>
+                  {error && <ErrorText className="px-8 py-2">{error}</ErrorText>}
+                  <Composer
+                    ref={composer}
+                    narrow={panel !== null}
+                    projectId={projectId}
+                    conversationId={conversationId}
+                    replying={replying}
+                    choosing={choosing}
+                    onSent={(message) => {
+                      setRouting(message.id);
+                      onActivity();
+                      // Named from the first message while the reply runs; the core ignores any
+                      // other message, and a failure keeps the default title.
+                      void api
+                        .nameConversation(projectId, conversationId)
+                        .then((named) => named && onActivity())
+                        .catch(() => {});
+                    }}
+                  />
+                </MainSheet>
+                {panel?.kind === "outline" && (
+                  <OutlinePanel outline={used} onClose={() => setPanel(null)} />
+                )}
+                {panel?.kind === "report" && (
+                  <ReportPanel
+                    projectId={projectId}
+                    messages={state.messages}
+                    replying={replying || choosing}
+                    onDraft={async () => {
+                      const asset = await api.createDocument(projectId, title);
+                      onOpenDocument(asset.id, "draft");
+                    }}
+                    onStartBlank={async () => {
+                      const asset = await api.createDocument(projectId, "Untitled document");
+                      onOpenDocument(asset.id);
+                    }}
+                    onOpen={(assetId) => onOpenDocument(assetId)}
+                    onClose={() => setPanel(null)}
+                  />
+                )}
+                {stepsOf && <StepsPanel message={stepsOf} onClose={() => setPanel(null)} />}
+                {panel?.kind === "versions" && (
+                  <VersionsSheet
+                    projectId={projectId}
+                    assetId={panel.assetId}
+                    markedVersionId={panel.markedVersionId}
+                    onClose={() => setPanel(null)}
+                  />
+                )}
               </div>
-              {error && <ErrorText className="px-8 py-2">{error}</ErrorText>}
-              <Composer
-                ref={composer}
-                narrow={panel !== null}
-                projectId={projectId}
-                conversationId={conversationId}
-                replying={replying}
-                choosing={choosing}
-                onSent={(message) => {
-                  setRouting(message.id);
-                  onActivity();
-                  // Named from the first message while the reply runs; the core ignores any
-                  // other message, and a failure keeps the default title.
-                  void api
-                    .nameConversation(projectId, conversationId)
-                    .then((named) => named && onActivity())
-                    .catch(() => {});
-                }}
-              />
-            </MainSheet>
-            {panel?.kind === "outline" && (
-              <OutlinePanel outline={used} onClose={() => setPanel(null)} />
-            )}
-            {panel?.kind === "report" && (
-              <ReportPanel
-                projectId={projectId}
-                messages={state.messages}
-                replying={replying || choosing}
-                onDraft={async () => {
-                  const asset = await api.createDocument(projectId, title);
-                  onOpenDocument(asset.id, "draft");
-                }}
-                onStartBlank={async () => {
-                  const asset = await api.createDocument(projectId, "Untitled document");
-                  onOpenDocument(asset.id);
-                }}
-                onOpen={(assetId) => onOpenDocument(assetId)}
-                onClose={() => setPanel(null)}
-              />
-            )}
-            {stepsOf && <StepsPanel message={stepsOf} onClose={() => setPanel(null)} />}
-            {panel?.kind === "versions" && (
-              <VersionsSheet
-                projectId={projectId}
-                assetId={panel.assetId}
-                markedVersionId={panel.markedVersionId}
-                onClose={() => setPanel(null)}
-              />
-            )}
-          </div>
-      </ComposerDraftContext.Provider>
-      </OpenDocumentProvider>
-      </StaleFileReadsProvider>
+            </ComposerDraftContext.Provider>
+          </OpenDocumentProvider>
+        </StaleFileReadsProvider>
       </ExistingFilesProvider>
     </FeaturingProvider>
   );

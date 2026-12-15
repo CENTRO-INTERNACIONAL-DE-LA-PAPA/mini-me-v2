@@ -40,7 +40,8 @@ export function approvalComponents(
 ): Array<Component | undefined> {
   const asked = (stepId: string) =>
     components.filter(
-      (c) => c.kind === "approval" && (c.preview as { step_id?: string } | null)?.step_id === stepId,
+      (c) =>
+        c.kind === "approval" && (c.preview as { step_id?: string } | null)?.step_id === stepId,
     );
   const runs = new Map<string, number>();
   return steps.map((step) => {
@@ -147,7 +148,11 @@ export function WorkflowProgress({
             const decision = step.type === "condition" || step.type === "loop";
             // A decision's outcome, or an approval's answer.
             const answer = answers[index];
-            const outcome = step.done ? (decision ? step.output : answer && ANSWER_LABELS[answer]) : undefined;
+            const outcome = step.done
+              ? decision
+                ? step.output
+                : answer && ANSWER_LABELS[answer]
+              : undefined;
             const label = (
               <>
                 <StepMark state={state} color={color} />

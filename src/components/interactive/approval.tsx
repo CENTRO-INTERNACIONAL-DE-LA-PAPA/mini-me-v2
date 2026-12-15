@@ -29,7 +29,14 @@ export function approvalState(
 
 /** A Workflow's approval Step with Approve and Reject, or a text box with Send and Skip; draws
  * nothing unless it is asking. */
-function Approval({ preview, answer, projectId, messageId, componentId, replyStatus }: RendererProps) {
+function Approval({
+  preview,
+  answer,
+  projectId,
+  messageId,
+  componentId,
+  replyStatus,
+}: RendererProps) {
   const { prompt, answer: kind } = (preview ?? {}) as ApprovalData;
   const [text, setText] = useState("");
   const [sending, setSending] = useState(false);

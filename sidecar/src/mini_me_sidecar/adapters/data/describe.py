@@ -52,4 +52,3 @@ def _may_list(name: str, distinct: int, non_null: int) -> bool:
         return False
     # Mostly distinct values (IDs, free text) say little about categories and a lot about rows.
     return distinct <= non_null / 2
-

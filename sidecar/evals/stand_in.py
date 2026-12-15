@@ -12,6 +12,8 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
+from code_runs import CodeRunRefused, run_code
+
 from mini_me_sidecar.adapters import load_adapters
 from mini_me_sidecar.app import frame_handlers
 from mini_me_sidecar.context import Requests
@@ -21,12 +23,10 @@ from mini_me_sidecar.routing import Router
 from mini_me_sidecar.runs import Runs
 from mini_me_sidecar.summary import Summarizer
 
-from code_runs import CodeRunRefused, run_code
-
 Frame = dict[str, Any]
 
 # The protocol version whose requests and frame shapes this stand-in answers.
-STAND_IN_PROTOCOL = 25
+STAND_IN_PROTOCOL = 26
 
 FIXTURE = Path(__file__).parents[2] / "src-tauri" / "fixtures" / "sidecar-frames.json"
 
@@ -169,7 +169,7 @@ class StandIn:
     `folder`, and keeps what the run writes there too, so nothing outside `folder` is read or
     written."""
 
-    def __init__(self, folder: Path, files: list[Path]) -> None:
+    def __init__(self, folder: Path, files: list[Path], flags: list[str]) -> None:
         self.folder = folder
         self.assets: dict[str, Asset] = {}
         self.components: list[Component] = []
@@ -178,7 +178,7 @@ class StandIn:
         # starts again with `resume`), what the sidecar sent and the stand-in's responses.
         self.exchange: list[Frame] = []
         self._methods: dict[str, Callable[[Frame], Frame]] = {
-            "features.active": lambda params: {"features": []},
+            "features.active": lambda params: {"features": flags},
             "conversation.history": lambda params: {"messages": [], "truncated": False},
             "conversation.results": self._results,
             "asset.read": self._read_asset,
@@ -282,8 +282,13 @@ class StandIn:
         return {
             "assets": [a.listed() for a in reversed(self.assets.values())],
             "components": [
-                {"id": c.id, "kind": c.kind, "version": c.version, "message_id": "",
-                 "author": "mini_me"}
+                {
+                    "id": c.id,
+                    "kind": c.kind,
+                    "version": c.version,
+                    "message_id": "",
+                    "author": "mini_me",
+                }
                 for c in reversed(self.components)
             ],
         }
@@ -354,8 +359,7 @@ class StandIn:
             record.error = {"type": refused.code, "message": str(refused), "traceback": ""}
             raise CoreError(refused.code, str(refused)) from None
         saved = [
-            self._keep(f.name, f.path.read_bytes(), "written", hidden=False)
-            for f in outcome.saved
+            self._keep(f.name, f.path.read_bytes(), "written", hidden=False) for f in outcome.saved
         ]
         record.printed, record.error = outcome.printed, outcome.error
         record.saved, record.dropped = [a.name for a in saved], outcome.dropped

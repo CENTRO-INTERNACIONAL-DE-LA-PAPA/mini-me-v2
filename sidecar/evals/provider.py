@@ -5,16 +5,11 @@ import asyncio
 import json
 import time
 import uuid
-from collections.abc import Iterator
-from contextlib import contextmanager
 from pathlib import Path
 from typing import Any
 
-from mini_me_sidecar.workflow import summary
-
-from library import Plan
+from library import Plan, builtin_plan
 from stand_in import Asset, StandIn, anthropic_key, check_protocol
-from variants import plan_for
 
 RUN_MODEL = {"provider": "anthropic", "model": "claude-sonnet-5-5"}
 
@@ -23,9 +18,6 @@ PRICES = {"claude-sonnet-5-5": (2.0, 10.0), "claude-opus-5-5": (4.0, 20.0)}
 
 REPO = Path(__file__).parents[2]
 RUNS = Path(__file__).parent / "results" / "runs"
-
-# Asks the sidecar for each model call's model and token counts, which carry no prompt text.
-DEBUG = {"input": False, "details": True, "tools": True}
 
 
 def extension_hook(hook_name: str, context: dict[str, Any]) -> None:
@@ -43,8 +35,13 @@ def message(text: str, assets: list[Asset]) -> dict[str, Any]:
         start = text.find(label)
         if start >= 0:
             references.append(
-                {"kind": "asset", "id": asset.id, "label": label,
-                 "start": start, "end": start + len(label)}
+                {
+                    "kind": "asset",
+                    "id": asset.id,
+                    "label": label,
+                    "start": start,
+                    "end": start + len(label),
+                }
             )
     return {"content": text, "attachments": [], "text_components": references}
 
@@ -68,8 +65,12 @@ async def drive(stand_in: StandIn, start: dict[str, Any], answer: str | None) ->
     frames = await stand_in.run(start)
     while frames[-1]["type"] == "run.paused" and answer is not None:
         paused = frames[-1]
-        resume = {"state": paused["state"], "step_id": paused["step_id"], "approved": True,
-                  "text": answer}
+        resume = {
+            "state": paused["state"],
+            "step_id": paused["step_id"],
+            "approved": True,
+            "text": answer,
+        }
         frames += await stand_in.run({**start, "resume": resume})
         answer = None
     return frames
@@ -86,21 +87,36 @@ def cost(calls: list[dict[str, Any]]) -> float:
 def collect(stand_in: StandIn, frames: list[dict], seconds: float) -> dict[str, Any]:
     """What the run made, from its frames and from what the stand-in kept."""
     names = {f["step_id"]: f["name"] for f in frames if f["type"] == "step.started"}
-    calls = [f["entry"] for f in frames
-             if f["type"] == "run.debug" and f["entry"].get("type") == "model_call"]
+    calls = [
+        f["entry"]
+        for f in frames
+        if f["type"] == "run.debug" and f["entry"].get("type") == "model_call"
+    ]
     end = frames[-1]
     return {
         "reply": "".join(f["text"] for f in frames if f["type"] == "run.delta"),
-        "steps": [{"id": f["step_id"], "name": names.get(f["step_id"]), "output": f["output"]}
-                  for f in frames if f["type"] == "step.completed"],
+        "steps": [
+            {"id": f["step_id"], "name": names.get(f["step_id"]), "output": f["output"]}
+            for f in frames
+            if f["type"] == "step.completed"
+        ],
         "path": [f["step_id"] for f in frames if f["type"] == "step.started"],
         "questions": [f["prompt"] for f in frames if f["type"] == "run.paused"],
         "components": [{"kind": c.kind, "text": c.text} for c in stand_in.components],
-        "files": [a.name for a in stand_in.assets.values()
-                  if a not in stand_in.declared and not a.hidden],
-        "code_runs": [{"code": r.code, "inputs": r.inputs, "printed": r.printed,
-                       "error": r.error, "saved": r.saved, "dropped": r.dropped}
-                      for r in stand_in.code_runs],
+        "files": [
+            a.name for a in stand_in.assets.values() if a not in stand_in.declared and not a.hidden
+        ],
+        "code_runs": [
+            {
+                "code": r.code,
+                "inputs": r.inputs,
+                "printed": r.printed,
+                "error": r.error,
+                "saved": r.saved,
+                "dropped": r.dropped,
+            }
+            for r in stand_in.code_runs
+        ],
         "end": end["type"],
         "error": end.get("error"),
         "seconds": round(seconds, 1),
@@ -128,19 +144,6 @@ def shown(result: dict[str, Any]) -> str:
     return "\n\n".join(parts)
 
 
-@contextmanager
-def summary_prompt(preface: str) -> Iterator[None]:
-    """The app's Workflow summary prompt with `preface` before it, in this process only, until
-    the block ends."""
-    app_prompt = summary.SYSTEM
-    if preface:
-        summary.SYSTEM = f"{preface}\n\n---\n\n{app_prompt}"
-    try:
-        yield
-    finally:
-        summary.SYSTEM = app_prompt
-
-
 def recording(stand_in: StandIn) -> dict[str, Any]:
     """The run as `frames.json` keeps it, for loading into the app: the first `run.start`, the
     `resume` that continued it after an approval (or null), and every other frame in order."""
@@ -155,16 +158,15 @@ def recording(stand_in: StandIn) -> dict[str, Any]:
 
 def call_api(prompt: str, options: dict[str, Any], context: dict[str, Any]) -> dict[str, Any]:
     case = context.get("vars", {})
-    plan = plan_for(options.get("config", {}).get("variant", "fixed"), case["mini_me"])
+    config = options.get("config", {})
+    plan = builtin_plan(case["mini_me"])
     run_id = str(uuid.uuid4())
     # One repo-relative path per line: promptfoo would turn a list into one case per item.
     files = [REPO / line.strip() for line in case.get("files", "").splitlines() if line.strip()]
-    stand_in = StandIn(RUNS / run_id, files)
-    start = run_start(run_id, plan, prompt,
-                      {"message": message(prompt, stand_in.declared), "debug": DEBUG})
+    stand_in = StandIn(RUNS / run_id, files, config.get("flags", []))
+    start = run_start(run_id, plan, prompt, {"message": message(prompt, stand_in.declared)})
     began = time.monotonic()
-    with summary_prompt(plan.summary_preface):
-        frames = asyncio.run(drive(stand_in, start, case.get("answer")))
+    frames = asyncio.run(drive(stand_in, start, case.get("answer")))
     result = collect(stand_in, frames, time.monotonic() - began)
     result["shown"] = shown(result)
     stand_in.folder.mkdir(parents=True, exist_ok=True)
@@ -177,6 +179,9 @@ def call_api(prompt: str, options: dict[str, Any], context: dict[str, Any]) -> d
     return {
         "output": result,
         "cost": result["cost_usd"],
-        "tokenUsage": {"prompt": result["tokens_in"], "completion": result["tokens_out"],
-                       "total": result["tokens_in"] + result["tokens_out"]},
+        "tokenUsage": {
+            "prompt": result["tokens_in"],
+            "completion": result["tokens_out"],
+            "total": result["tokens_in"] + result["tokens_out"],
+        },
     }

@@ -147,8 +147,7 @@ the code and why, without naming the AI model.
 
 ### Requirement: Model Trait
 The Trait library SHALL contain *Model* (keeping its placeholder ID
-`5f0c8a2e-6d1b-4b7e-9a43-2c8e1f0d7a15`, icon `sigma`, adapter `code`, gated behind
-`experimental-traits`). Its instructions SHALL guide the AI model to write and run Python
+`5f0c8a2e-6d1b-4b7e-9a43-2c8e1f0d7a15`, icon `sigma`, adapter `code`). Its instructions SHALL guide the AI model to write and run Python
 through `run_python` (confined to the run's folder under `sandboxes/<run-id>/` and executed
 only after user approval per the code approval setting) that:
 - classifies the predictive task from the target column and data structure (binary
@@ -189,8 +188,7 @@ only after user approval per the code approval setting) that:
 
 ### Requirement: Predict Trait
 The Trait library SHALL contain *Predict* (keeping its placeholder ID
-`5f0c8a2e-6d1b-4b7e-9a43-2c8e1f0d7a16`, icon `trending-up`, adapter `code`, gated behind
-`experimental-traits`). Its instructions SHALL guide the AI model to write and run Python
+`5f0c8a2e-6d1b-4b7e-9a43-2c8e1f0d7a16`, icon `trending-up`, adapter `code`). Its instructions SHALL guide the AI model to write and run Python
 through `run_python` (confined to the run's folder under `sandboxes/<run-id>/` and executed
 only after user approval per the code approval setting) that:
 - loads a saved model bundle (`.joblib`, plus `model_metadata.json` when present) and a table
@@ -219,3 +217,54 @@ only after user approval per the code approval setting) that:
   came from an earlier Step)
 - **THEN** *Predict* replies as the Mini-Me asking the user to reference the missing file with
   `#` instead of guessing
+
+### Requirement: Analysis code Traits
+The Trait library SHALL contain eight analysis Traits with adapter `code`, each keeping its ID:
+*Describe Variables*, *Find Correlations*, *Detect Outliers*, *Find Clusters*, *Compare
+Groups*, *Find Drivers*, *Check Confounders* and *Analyze Trends*. Each one's instructions SHALL
+give its own analysis and ask it to save any table worth keeping as a CSV file in `output/`. Figures are drawn by the code run and shown as images.
+
+#### Scenario: A figure from an analysis Step
+- **WHEN** *Describe Variables* runs on `field-trial.csv` and its code draws the distribution of
+  `yield_t_ha`
+- **THEN** the run saves a PNG file, and the reply shows it as an `image` Interactive Component
+
+#### Scenario: Code runs need approval
+- **WHEN** *Find Clusters* writes code and the code approval setting asks before each run
+- **THEN** the code runs only after the user approves it
+
+### Requirement: Each analysis code Trait has its own analysis
+Each analysis code Trait's instructions SHALL give it one analysis, which its code computes and
+its answer reports, as the scenarios below list.
+
+#### Scenario: Describe Variables
+- **WHEN** *Describe Variables* describes a table
+- **THEN** its code computes count, mean, median, spread and range of the number columns, the distinct and most common values of the text columns, and values that look like typos or missing data
+
+#### Scenario: Find Correlations
+- **WHEN** *Find Correlations* looks for correlations
+- **THEN** its code computes pairwise Pearson coefficients, or Spearman's when ranks are asked for, and names the strongest pairs
+
+#### Scenario: Detect Outliers
+- **WHEN** *Detect Outliers* looks for outliers
+- **THEN** its code computes unusual values by the interquartile-range rule, with the rows that hold them
+
+#### Scenario: Find Clusters
+- **WHEN** *Find Clusters* groups rows
+- **THEN** its code computes k-means on the standardised number columns, with the number of groups chosen by silhouette score, and describes each group
+
+#### Scenario: Compare Groups
+- **WHEN** *Compare Groups* compares groups
+- **THEN** its code computes each group's size, mean and spread, and a suitable test with its p-value and effect size
+
+#### Scenario: Find Drivers
+- **WHEN** *Find Drivers* looks for drivers of an outcome
+- **THEN** its code computes a suitable regression with each column's effect, its uncertainty and the share of the outcome explained, and says this is an association, not a cause
+
+#### Scenario: Check Confounders
+- **WHEN** *Check Confounders* checks a link for confounders
+- **THEN** its code computes the effect the earlier Steps found, with and without each candidate column
+
+#### Scenario: Analyze Trends
+- **WHEN** *Analyze Trends* follows a trend
+- **THEN** its code computes the outcome by period and its trend, and before against after a date the message names

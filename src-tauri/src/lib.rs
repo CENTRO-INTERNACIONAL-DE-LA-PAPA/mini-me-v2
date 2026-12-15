@@ -41,10 +41,10 @@ pub fn run() {
             Ok(())
         })
         .on_window_event(|window, event| {
-            if let WindowEvent::DragDrop(DragDropEvent::Drop { paths, .. }) = event {
-                if let Some(state) = window.try_state::<ipc::AppState>() {
-                    state.record_drop(paths.clone());
-                }
+            if let WindowEvent::DragDrop(DragDropEvent::Drop { paths, .. }) = event
+                && let Some(state) = window.try_state::<ipc::AppState>()
+            {
+                state.record_drop(paths.clone());
             }
         })
         .invoke_handler(tauri::generate_handler![
@@ -137,15 +137,17 @@ pub fn run() {
             ipc::save_api_key,
             ipc::remove_api_key,
             ipc::set_routing_threshold,
-            ipc::set_show_jev_answers,
-            ipc::set_show_jev_asked,
+            ipc::set_show_debug,
             ipc::get_developer_mode,
             ipc::take_whats_new,
+            ipc::get_onboarding_due,
+            ipc::finish_onboarding,
             ipc::set_developer_mode,
-            ipc::set_reply_debug,
+            ipc::get_usage_sharing,
+            ipc::set_share_usage_data,
             ipc::list_feature_flags,
-            ipc::unlock_feature_flag,
-            ipc::lock_feature_flag,
+            ipc::add_feature_flag,
+            ipc::set_feature_flag,
             ipc::get_home_settings,
             ipc::get_code_approval,
             ipc::set_code_approval,
@@ -161,12 +163,12 @@ pub fn run() {
         .build(tauri::generate_context!())
         .expect("error while building tauri application")
         .run(|app, event| {
-            if let RunEvent::Exit = event {
-                if let Some(state) = app.try_state::<ipc::AppState>() {
-                    state.sidecar.shutdown();
-                    // After the sidecar stops, so the installer can replace its files.
-                    state.updates.install_pending();
-                }
+            if let RunEvent::Exit = event
+                && let Some(state) = app.try_state::<ipc::AppState>()
+            {
+                state.sidecar.shutdown();
+                // After the sidecar stops, so the installer can replace its files.
+                state.updates.install_pending();
             }
         });
 }

@@ -19,8 +19,13 @@ const CHECK_INTERVAL: Duration = Duration::from_secs(4 * 60 * 60);
 #[serde(tag = "state", rename_all = "snake_case")]
 pub enum UpdateStatus {
     None,
-    Downloading { version: String, percent: Option<u8> },
-    Ready { version: String },
+    Downloading {
+        version: String,
+        percent: Option<u8>,
+    },
+    Ready {
+        version: String,
+    },
 }
 
 type StatusSink = Sink<UpdateStatus>;
@@ -87,10 +92,10 @@ impl Updates {
         let this = Arc::clone(self);
         std::thread::spawn(move || {
             loop {
-                if this.should_check() {
-                    if let Err(e) = tauri::async_runtime::block_on(this.check(&app)) {
-                        this.check_failed(&e.to_string());
-                    }
+                if this.should_check()
+                    && let Err(e) = tauri::async_runtime::block_on(this.check(&app))
+                {
+                    this.check_failed(&e.to_string());
                 }
                 std::thread::sleep(CHECK_INTERVAL);
             }
@@ -100,11 +105,11 @@ impl Updates {
     /// Installs the downloaded update, if any; `true` when it was installed. On Windows this
     /// starts the installer and ends the process, so the sidecar must already be stopped.
     pub fn install_pending(&self) -> bool {
-        let Some((update, bytes)) = locked(&self.pending).take()
-        else {
+        let Some((update, bytes)) = locked(&self.pending).take() else {
             return false;
         };
-        self.log.line(&format!("update: installing {}", update.version));
+        self.log
+            .line(&format!("update: installing {}", update.version));
         match update.install(bytes) {
             Ok(()) => {
                 #[cfg(target_os = "macos")]
@@ -124,7 +129,8 @@ impl Updates {
     }
 
     fn check_failed(&self, error: &str) {
-        self.log.line(&format!("update: check or download failed: {error}"));
+        self.log
+            .line(&format!("update: check or download failed: {error}"));
         self.set_status(UpdateStatus::None);
     }
 

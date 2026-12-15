@@ -5,11 +5,12 @@
 mod replay;
 
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
 use serde::Deserialize;
 use serde_json::Value;
 
+use crate::accounts::settings::Consent;
 use crate::conversations;
 use crate::error::{AppError, AppResult};
 use crate::projects::{self, ProjectSummary};
@@ -105,20 +106,34 @@ fn canary_origin(identifier: &str) -> Origin {
             .and_then(|s| s.parse().ok())
             .unwrap_or_else(new_id)
     };
-    Origin { installation_id: id("installation_id"), user_id: id("user_id") }
+    Origin {
+        installation_id: id("installation_id"),
+        user_id: id("user_id"),
+    }
 }
 
 /// Creates one Project in `data_root` and fills it; nothing else in `data_root` is opened.
 fn load(eval_file: &Path, data_root: &Path, origin: Origin) -> AppResult<Loaded> {
     let evaluation = Evaluation::read(eval_file)?;
     let summary = projects::create(data_root, &evaluation.project_name(eval_file))?;
-    let project = Arc::new(projects::open(&summary, origin)?);
+    let consent = Arc::new(Mutex::new(Consent::default()));
+    let project = Arc::new(projects::open(&summary, origin, consent)?);
     let replayer = Replayer::new()?;
-    let mut loaded = Loaded { project: summary, conversations: 0, notes: Vec::new() };
+    let mut loaded = Loaded {
+        project: summary,
+        conversations: 0,
+        notes: Vec::new(),
+    };
     for answer in &evaluation.answers {
         let title = answer.title();
-        let Some(folder) = answer.folder.as_deref().filter(|f| f.join(RECORDING).is_file()) else {
-            loaded.notes.push(format!("{title}: skipped, its run folder has no {RECORDING}"));
+        let Some(folder) = answer
+            .folder
+            .as_deref()
+            .filter(|f| f.join(RECORDING).is_file())
+        else {
+            loaded.notes.push(format!(
+                "{title}: skipped, its run folder has no {RECORDING}"
+            ));
             continue;
         };
         let conversation = conversations::create(&project)?.id;
@@ -177,17 +192,31 @@ impl Evaluation {
         let raw = std::fs::read_to_string(path)
             .map_err(|e| AppError::not_found(format!("{}: {e}", path.display())))?;
         let output: Output = serde_json::from_str(&raw).map_err(|e| {
-            AppError::invalid_input(format!("{} is not a promptfoo output file: {e}", path.display()))
+            AppError::invalid_input(format!(
+                "{} is not a promptfoo output file: {e}",
+                path.display()
+            ))
         })?;
-        let answers = output.results.results.into_iter().map(Answer::from_row).collect();
+        let answers = output
+            .results
+            .results
+            .into_iter()
+            .map(Answer::from_row)
+            .collect();
         let date = output.results.timestamp.chars().take(10).collect();
         Ok(Self { date, answers })
     }
 
     fn project_name(&self, path: &Path) -> String {
-        let stem = path.file_stem().map(|s| s.to_string_lossy()).unwrap_or_default();
-        let name = format!("Eval · {stem} · {}", self.date);
-        name.trim_end_matches([' ', '·']).chars().take(100).collect()
+        let stem = path
+            .file_stem()
+            .map(|s| s.to_string_lossy())
+            .unwrap_or_default();
+        let name = format!("Eval - {stem} - {}", self.date);
+        name.trim_end_matches([' ', '-'])
+            .chars()
+            .take(100)
+            .collect()
     }
 }
 
@@ -209,8 +238,10 @@ impl Answer {
     }
 
     fn title(&self) -> String {
-        let score = self.score.map_or("no score".to_string(), |s| format!("{s:.2}"));
-        format!("{} · {} · {score}", self.case, self.variant)
+        let score = self
+            .score
+            .map_or("no score".to_string(), |s| format!("{s:.2}"));
+        format!("{} - {} - {score}", self.case, self.variant)
     }
 }
 
@@ -238,7 +269,8 @@ mod tests {
 
     /// A run that shows a table of its input file, as the stand-in records it.
     fn recorded_run(folder: &Path) {
-        let (input, run, call, mini_me, trait_id) = (new_id(), new_id(), new_id(), new_id(), new_id());
+        let (input, run, call, mini_me, trait_id) =
+            (new_id(), new_id(), new_id(), new_id(), new_id());
         let table = folder.join("input").join(input.to_string());
         std::fs::create_dir_all(&table).unwrap();
         std::fs::write(table.join("plots.csv"), "site,yield\nHuancayo,21.5\n").unwrap();
@@ -301,10 +333,14 @@ mod tests {
         assert!(loaded.notes.is_empty(), "{:?}", loaded.notes);
         assert_eq!(files(&existing.folder), before);
         assert_eq!(std::fs::read_dir(&canary).unwrap().count(), 2);
-        let conn = rusqlite::Connection::open(loaded.project.folder.join("project.sqlite")).unwrap();
-        let asset: String = conn.query_row("SELECT id FROM assets", [], |r| r.get(0)).unwrap();
-        let source: String =
-            conn.query_row("SELECT source_asset_id FROM components", [], |r| r.get(0)).unwrap();
+        let conn =
+            rusqlite::Connection::open(loaded.project.folder.join("project.sqlite")).unwrap();
+        let asset: String = conn
+            .query_row("SELECT id FROM assets", [], |r| r.get(0))
+            .unwrap();
+        let source: String = conn
+            .query_row("SELECT source_asset_id FROM components", [], |r| r.get(0))
+            .unwrap();
         assert_eq!(source, asset);
     }
 }

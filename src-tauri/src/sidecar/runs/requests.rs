@@ -13,15 +13,13 @@ use uuid::Uuid;
 
 use crate::accounts::dataverse;
 use crate::conversations::components;
-use crate::conversations::history::{
-    HISTORY_BUDGET_CHARS, ResultAsset, Results, history, results,
-};
+use crate::conversations::history::{HISTORY_BUDGET_CHARS, ResultAsset, Results, history, results};
 use crate::conversations::{self, NewComponent};
 use crate::documents::comments;
 use crate::documents::suggestions;
 use crate::error::{AppError, AppResult};
-use crate::projects::assets;
 use crate::library::Library;
+use crate::projects::assets;
 use crate::projects::store::{Project, ProjectState};
 use crate::projects::versions;
 use crate::protocol::{Author, ErrorInfo};
@@ -100,9 +98,13 @@ impl Place {
         library: &Library,
     ) -> AppResult<Results> {
         let messages = state.conversation_messages(self.conversation_id)?;
-        Ok(results(&messages, self.answers, self.reply, library, |id| {
-            assets::find_with_hidden(state, id).ok()
-        }))
+        Ok(results(
+            &messages,
+            self.answers,
+            self.reply,
+            library,
+            |id| assets::find_with_hidden(state, id).ok(),
+        ))
     }
 }
 
@@ -158,7 +160,10 @@ fn show_document(place: &Place, asset_id: Uuid) -> AppResult<()> {
         }
         assets::find(&state, asset_id)?.name
     };
-    let title = name.strip_suffix(crate::documents::EXTENSION).unwrap_or(&name).to_string();
+    let title = name
+        .strip_suffix(crate::documents::EXTENSION)
+        .unwrap_or(&name)
+        .to_string();
     let card = NewComponent {
         kind: "document".into(),
         version: 1,
@@ -207,7 +212,13 @@ fn read_asset(place: &Place, params: AssetReadParams) -> AppResult<Value> {
 
 impl Runs {
     /// The `core.response` to a request from a call or a routing request.
-    pub fn respond(&self, request_id: String, call_id: Uuid, method: &str, params: Value) -> CoreFrame {
+    pub fn respond(
+        &self,
+        request_id: String,
+        call_id: Uuid,
+        method: &str,
+        params: Value,
+    ) -> CoreFrame {
         let outcome = self.answer(call_id, method, params);
         match outcome {
             Ok(result) => CoreFrame::CoreResponse {
@@ -229,16 +240,18 @@ impl Runs {
     fn answer(&self, call_id: Uuid, method: &str, params: Value) -> AppResult<Value> {
         let (place, is_route, summary_provider) = {
             let inner = self.lock();
-            let place = inner.run_of_call(call_id).map(|(run, step_id, kind)| Place {
-                project: Arc::clone(&run.project),
-                conversation_id: run.conversation_id,
-                answers: run.answers,
-                reply: run.message_id,
-                author: run.spec.author.clone(),
-                provider: run.provider.clone(),
-                step_id: step_id.to_string(),
-                call: kind.clone(),
-            });
+            let place = inner
+                .run_of_call(call_id)
+                .map(|(run, step_id, kind)| Place {
+                    project: Arc::clone(&run.project),
+                    conversation_id: run.conversation_id,
+                    answers: run.answers,
+                    reply: run.message_id,
+                    author: run.spec.author.clone(),
+                    provider: run.provider.clone(),
+                    step_id: step_id.to_string(),
+                    call: kind.clone(),
+                });
             // A summary or a draft may only get its own model's key.
             let summary_provider = inner.key_providers.get(&call_id).cloned();
             (place, inner.routes.contains_key(&call_id), summary_provider)
@@ -250,10 +263,18 @@ impl Runs {
             if let Some(provider) = summary_provider {
                 return self.answer_key("summary request", Some(&provider), method, params);
             }
-            return Err(AppError::new("call_not_active", "This Trait call has ended."));
+            return Err(AppError::new(
+                "call_not_active",
+                "This Trait call has ended.",
+            ));
         };
         let CallKind::Trait { adapter } = &place.call else {
-            return self.answer_key("Workflow decision", place.provider.as_deref(), method, params);
+            return self.answer_key(
+                "Workflow decision",
+                place.provider.as_deref(),
+                method,
+                params,
+            );
         };
         match method {
             "asset.read" => read_asset(&place, parse_params(params)?),
@@ -353,16 +374,19 @@ impl Runs {
 
 #[cfg(test)]
 mod tests {
+    use super::super::test_support::{error_code, quick, result};
     use super::*;
     use crate::projects::test_support::{temp_project, user};
-    use super::super::test_support::{error_code, quick, result};
 
     #[test]
     fn assets_are_read_in_chunks_within_the_project() {
         let f = quick();
         let (call_id, _) = f.start_call("echo");
-        let content: Vec<u8> = (0..(ASSET_CHUNK_BYTES * 5 / 2)).map(|i| (i % 251) as u8).collect();
-        let store = |project| assets::import_bytes(project, "trial.bin", "", &content, &user()).unwrap();
+        let content: Vec<u8> = (0..(ASSET_CHUNK_BYTES * 5 / 2))
+            .map(|i| (i % 251) as u8)
+            .collect();
+        let store =
+            |project| assets::import_bytes(project, "trial.bin", "", &content, &user()).unwrap();
         let asset = store(&f.project);
 
         let mut read = Vec::new();
@@ -393,7 +417,9 @@ mod tests {
         );
         assert_eq!(error_code(response).as_deref(), Some("not_found"));
 
-        let response = f.runs.respond("r".into(), call_id, "files.delete", json!({}));
+        let response = f
+            .runs
+            .respond("r".into(), call_id, "files.delete", json!({}));
         assert_eq!(error_code(response).as_deref(), Some("unknown_method"));
     }
 }

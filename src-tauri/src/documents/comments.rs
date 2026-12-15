@@ -43,7 +43,13 @@ pub fn move_anchors(
         conn.execute(
             "UPDATE comment_threads SET passage_start = ?1, passage_end = ?2, quote = ?3 \
              WHERE conversation_id = ?4 AND asset_id = ?5",
-            params![anchor.start, anchor.end, quote, anchor.id.to_string(), asset_id.to_string()],
+            params![
+                anchor.start,
+                anchor.end,
+                quote,
+                anchor.id.to_string(),
+                asset_id.to_string()
+            ],
         )?;
     }
     Ok(())
@@ -69,7 +75,9 @@ pub fn thread_of(state: &ProjectState, conversation_id: Uuid) -> AppResult<Optio
 
 /// None for an ordinary Conversation.
 pub fn document_of(state: &ProjectState, conversation_id: Uuid) -> AppResult<Option<AssetRef>> {
-    thread_of(state, conversation_id)?.map(|t| assets::find(state, t.asset_id)).transpose()
+    thread_of(state, conversation_id)?
+        .map(|t| assets::find(state, t.asset_id))
+        .transpose()
 }
 
 /// The thread's document for a run, with the passage as saved now, or as last quoted when the
@@ -87,7 +95,11 @@ pub fn run_document(project: &Project, conversation_id: Uuid) -> AppResult<Optio
     let text = documents::read(project, document.id)?;
     let current = passage(&text, thread.start, thread.end).filter(|p| *p == thread.quote);
     let passage = current.unwrap_or(thread.quote);
-    Ok(Some(RunDocument { asset_id: document.id, name: document.name, passage }))
+    Ok(Some(RunDocument {
+        asset_id: document.id,
+        name: document.name,
+        passage,
+    }))
 }
 
 /// Starts a thread on `start..end` of `asset_id`, which reads `quote`.
@@ -98,12 +110,17 @@ pub fn create(
     quote: &str,
 ) -> AppResult<CommentThread> {
     if start >= end || quote.trim().is_empty() {
-        return Err(AppError::invalid_input("A comment needs a passage of the document."));
+        return Err(AppError::invalid_input(
+            "A comment needs a passage of the document.",
+        ));
     }
     let state = project.lock();
     let asset = assets::find(&state, asset_id)?;
     if !documents::is_document(&asset.name) {
-        return Err(AppError::invalid_input(format!("\"{}\" is not a document.", asset.name)));
+        return Err(AppError::invalid_input(format!(
+            "\"{}\" is not a document.",
+            asset.name
+        )));
     }
     let (conversation_id, created_at) = insert_thread(&state, asset_id, (start, end), quote)?;
     Ok(CommentThread {
@@ -127,7 +144,7 @@ fn insert_thread(
 ) -> AppResult<(Uuid, i64)> {
     // One transaction, so a thread's Conversation never shows up as an ordinary Conversation.
     let tx = state.conn.unchecked_transaction()?;
-    let conversation = conversations::insert(&tx)?;
+    let conversation = conversations::insert(&tx, &state.consent())?;
     tx.execute(
         "INSERT INTO comment_threads (conversation_id, asset_id, passage_start, passage_end, \
          quote, created_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
@@ -231,12 +248,26 @@ mod tests {
         let report = documents::create(&project, "Report", None, "", &user()).unwrap();
         let thread = create(&project, report.id, (0, 5), "Yield").unwrap();
         let text = "Last year, yield fell.";
-        let moved = Anchor { id: thread.conversation_id, start: 11, end: 16 };
-        let outside = Anchor { id: thread.conversation_id, start: 30, end: 40 };
-        let anchors = documents::Anchors { threads: vec![moved, outside], suggestions: Vec::new() };
+        let moved = Anchor {
+            id: thread.conversation_id,
+            start: 11,
+            end: 16,
+        };
+        let outside = Anchor {
+            id: thread.conversation_id,
+            start: 30,
+            end: 40,
+        };
+        let anchors = documents::Anchors {
+            threads: vec![moved, outside],
+            suggestions: Vec::new(),
+        };
         documents::save(&project, report.id, text, &anchors).unwrap();
         let saved = list(&project, report.id).unwrap().remove(0);
-        assert_eq!((saved.start, saved.end, saved.quote.as_str()), (11, 16, "yield"));
+        assert_eq!(
+            (saved.start, saved.end, saved.quote.as_str()),
+            (11, 16, "yield")
+        );
         assert_eq!(passage("añ🥔b", 2, 4).as_deref(), Some("🥔"));
     }
 
@@ -244,7 +275,9 @@ mod tests {
     /// document, the thread and the reply.
     fn commented(project: &Project) -> (Uuid, CommentThread, Uuid) {
         let text = "Yield fell above 3,800 m, mainly at Huancayo.";
-        let document = documents::create(project, "Report", None, "", &user()).unwrap().id;
+        let document = documents::create(project, "Report", None, "", &user())
+            .unwrap()
+            .id;
         documents::save(project, document, text, &Default::default()).unwrap();
         let thread = create(project, document, (36, 44), "Huancayo").unwrap();
         let input = conversations::SendMessageInput {
@@ -254,7 +287,10 @@ mod tests {
         };
         let conversation = thread.conversation_id;
         let comment = conversations::send_message(project, conversation, input, new_id()).unwrap();
-        let scribe = Author { kind: AuthorKind::MiniMe, id: "scribe".into() };
+        let scribe = Author {
+            kind: AuthorKind::MiniMe,
+            id: "scribe".into(),
+        };
         let reply = conversations::start_reply(project, conversation, comment.id, scribe).unwrap();
         (document, thread, reply)
     }
@@ -275,6 +311,9 @@ mod tests {
         }
         assert!(assets::find(&state, saved.id).is_ok());
         drop(state);
-        assert_eq!(delete(&project, thread.conversation_id).unwrap_err().code, "not_found");
+        assert_eq!(
+            delete(&project, thread.conversation_id).unwrap_err().code,
+            "not_found"
+        );
     }
 }

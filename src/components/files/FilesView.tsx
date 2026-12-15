@@ -112,16 +112,22 @@ export function FilesView({ project, onOpenConversation, onOpenDocument, onChang
     }
   }
 
-
   const needle = query.trim().toLowerCase();
   const shown = entries.filter(
     (entry) =>
       (tab === "all" ||
-        (tab === "outputs" ? entry.source === "generated" : fileKind(entry.media_type, entry.name) === tab)) &&
+        (tab === "outputs"
+          ? entry.source === "generated"
+          : fileKind(entry.media_type, entry.name) === tab)) &&
       (!needle || entry.name.toLowerCase().includes(needle)),
   );
   const total = entries.reduce((sum, entry) => sum + entry.size_bytes, 0);
   const dueFiles = entries.filter((entry) => entry.version_limit_due);
+
+  const handleFilesChanged = () => {
+    void refresh();
+    onChanged();
+  };
 
   return (
     <>
@@ -188,10 +194,7 @@ export function FilesView({ project, onOpenConversation, onOpenDocument, onChang
                       entry={entry}
                       onOpen={() => open(entry.id, isDocument(entry.name))}
                       onVersions={() => setVersionsAssetId(entry.id)}
-                      onChanged={() => {
-                        void refresh();
-                        onChanged();
-                      }}
+                      onChanged={handleFilesChanged}
                       onOpenConversation={onOpenConversation}
                     />
                   ))}
@@ -218,10 +221,7 @@ export function FilesView({ project, onOpenConversation, onOpenDocument, onChang
         <VersionsSheet
           projectId={project.id}
           assetId={versionsAssetId}
-          onChanged={() => {
-            void refresh();
-            onChanged();
-          }}
+          onChanged={handleFilesChanged}
           onClose={() => setVersionsAssetId(null)}
         />
       )}

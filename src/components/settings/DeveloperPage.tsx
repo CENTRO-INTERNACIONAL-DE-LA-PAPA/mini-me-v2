@@ -5,21 +5,22 @@ import { Empty, EmptyDescription } from "@/components/ui/empty";
 import { Button } from "@/components/ui/button";
 
 import { Input } from "@/components/ui/input";
+import { FieldError } from "@/components/ui/field";
+import { Switch } from "@/components/ui/switch";
 
 import { useState, type FormEvent } from "react";
 
 import { api, errorMessage } from "../../api";
 
-import type { AiSettings, ReplyDebugSettings } from "../../protocol/types";
+import type { AiSettings } from "../../protocol/types";
 
-import { refreshJevDebug, type JevDebug } from "../../hooks/useJevDebug";
-import { refreshReplyDebug } from "../../hooks/useReplyDebug";
+import { refreshShowDebug } from "../../hooks/useShowDebug";
 import { reloadFeatureFlags, useFeatureFlags } from "../../hooks/useFeatureFlags";
 import { refreshMiniMes } from "../../hooks/useMiniMes";
 
 import { ConfirmButton } from "../shell/Confirm";
 
-import { AccountCard, SettingRow, StatusLabel, SwitchRow } from "./SettingRows";
+import { AccountCard, SettingRow, SwitchRow } from "./SettingRows";
 
 /** The options for developing and testing Mini-Me. Listed only while Developer mode is on. */
 export function DeveloperPage({
@@ -37,13 +38,13 @@ export function DeveloperPage({
 }) {
   return (
     <>
-      <PageTitle className="mb-7"
+      <PageTitle
+        className="mb-7"
         title="Developer"
         description="Options for developing and testing Mini-Me. This page is listed while Developer mode (Settings → About) is on."
       />
       <ThresholdRow settings={settings} onChanged={onChanged} />
-      <JevDebugRows settings={settings} onChanged={onChanged} />
-      <ReplyDebugRows settings={settings} onChanged={onChanged} />
+      <ShowDebugRow settings={settings} onChanged={onChanged} />
       <DebugDataRow projectId={projectId} />
       <SidecarLogRow />
       <SettingRow
@@ -72,16 +73,16 @@ function reloadFlagGatedLists() {
   refreshMiniMes();
 }
 
-/** Turns feature flags on by ID, and lists the ones that are on, each with Turn off. */
+/** Lists feature flags by ID where the app asks for one, and switches each listed flag. */
 function FeatureFlagsSection() {
-  const flags = useFeatureFlags();
+  const { flags, entering_ids } = useFeatureFlags();
   const [id, setId] = useState("");
   const [error, setError] = useState<string | null>(null);
 
-  async function enable(event: FormEvent) {
+  async function add(event: FormEvent) {
     event.preventDefault();
     try {
-      await api.unlockFeatureFlag(id);
+      await api.addFeatureFlag(id);
       setId("");
       reloadFlagGatedLists();
     } catch (e) {
@@ -89,9 +90,9 @@ function FeatureFlagsSection() {
     }
   }
 
-  async function turnOff(id: string) {
+  async function set(id: string, on: boolean) {
     try {
-      await api.lockFeatureFlag(id);
+      await api.setFeatureFlag(id, on);
       reloadFlagGatedLists();
     } catch (e) {
       setError(errorMessage(e));
@@ -99,41 +100,47 @@ function FeatureFlagsSection() {
   }
 
   return (
-    <SheetSection className="mt-7 first:mt-0"
+    <SheetSection
+      className="mt-7 first:mt-0"
       title="Feature flags"
       description="Experimental features this version carries switched off."
     >
-      <form onSubmit={enable}>
-        <SettingRow
-          label="ID"
-          htmlFor="feature-id"
-          description="Enter a feature's ID to turn it on."
-          error={error}
-        >
-          <Input
-            id="feature-id"
-            className="w-56"
-            value={id}
-            onChange={(e) => {
-              setId(e.target.value);
-              setError(null);
-            }}
-            placeholder="Feature ID"
-            autoComplete="off"
-            spellCheck={false}
-          />
-          <Button type="submit" disabled={id.trim() === ""}>
-            Enable
-          </Button>
-        </SettingRow>
-      </form>
+      {entering_ids && (
+        <form onSubmit={add}>
+          <SettingRow
+            label="ID"
+            htmlFor="feature-id"
+            description="Enter a feature's ID to add it, switched on."
+            error={error}
+          >
+            <Input
+              id="feature-id"
+              className="w-56"
+              value={id}
+              onChange={(e) => {
+                setId(e.target.value);
+                setError(null);
+              }}
+              placeholder="Feature ID"
+              autoComplete="off"
+              spellCheck={false}
+            />
+            <Button type="submit" disabled={id.trim() === ""}>
+              Add
+            </Button>
+          </SettingRow>
+        </form>
+      )}
       {flags.length === 0 ? (
         <Empty>
-          <EmptyDescription>No feature flags are on.</EmptyDescription>
+          <EmptyDescription>
+            {entering_ids
+              ? "No feature flags are added."
+              : "This version carries no feature flags."}
+          </EmptyDescription>
         </Empty>
       ) : (
-        <>
-          <h4 className="mt-5 mb-2 text-meta font-medium text-muted-foreground">Active</h4>
+        <div className={entering_ids ? "mt-5" : undefined}>
           <AccountCard render={<ul />}>
             {flags.map((flag) => (
               <li key={flag.id} className="border-b border-border last:border-b-0">
@@ -141,19 +148,19 @@ function FeatureFlagsSection() {
                   name={flag.name}
                   meta={flag.description}
                   trailing={
-                    <>
-                      <StatusLabel on>On</StatusLabel>
-                      <Button variant="secondary" onClick={() => void turnOff(flag.id)}>
-                        Turn off
-                      </Button>
-                    </>
+                    <Switch
+                      aria-label={flag.name}
+                      checked={flag.on}
+                      onCheckedChange={(on) => void set(flag.id, on)}
+                    />
                   }
                 />
               </li>
             ))}
           </AccountCard>
-        </>
+        </div>
       )}
+      {!entering_ids && error && <FieldError className="mt-2">{error}</FieldError>}
     </SheetSection>
   );
 }
@@ -182,8 +189,8 @@ function ThresholdRow({ settings, onChanged }: { settings: AiSettings; onChanged
         htmlFor="threshold"
         description={
           <>
-            From 0 to 1. When Jev is less sure than this of its choice, Assistant answers
-            instead, and Jev adds no reaction.
+            From 0 to 1. When Jev is less sure than this of its choice, Assistant answers instead,
+            and Jev adds no reaction.
           </>
         }
         status={status}
@@ -210,72 +217,21 @@ function ThresholdRow({ settings, onChanged }: { settings: AiSettings; onChanged
   );
 }
 
-/** Switches for Jev's debug record under each message; each part is stored only while on. */
-function JevDebugRows({ settings, onChanged }: { settings: AiSettings; onChanged: () => void }) {
-  async function set(part: keyof JevDebug, checked: boolean) {
-    await (part === "answers" ? api.setShowJevAnswers(checked) : api.setShowJevAsked(checked));
-    const shown = { answers: settings.show_answers, asked: settings.show_asked };
-    refreshJevDebug({ ...shown, [part]: checked });
+function ShowDebugRow({ settings, onChanged }: { settings: AiSettings; onChanged: () => void }) {
+  async function set(checked: boolean) {
+    await api.setShowDebug(checked);
+    refreshShowDebug(checked);
     onChanged();
   }
 
   return (
-    <>
-      <SwitchRow
-        id="show-jev-answers"
-        label="Show Jev's answers"
-        description="Stores Jev's answers and shows them under each message."
-        checked={settings.show_answers}
-        onChange={(checked) => set("answers", checked)}
-      />
-      <SwitchRow
-        id="show-jev-asked"
-        label="Show what Jev was asked"
-        description="Stores the questions and options sent to Jev and shows them under each message."
-        checked={settings.show_asked}
-        onChange={(checked) => set("asked", checked)}
-      />
-    </>
-  );
-}
-
-/** The switches for the parts of each reply's debug records. */
-function ReplyDebugRows({ settings, onChanged }: { settings: AiSettings; onChanged: () => void }) {
-  async function set(part: keyof ReplyDebugSettings, checked: boolean) {
-    const debug = { ...settings.debug, [part]: checked };
-    await api.setReplyDebug(debug);
-    refreshReplyDebug(debug);
-    onChanged();
-  }
-
-  const row = (part: keyof ReplyDebugSettings, label: string, description: string) => (
     <SwitchRow
-      id={`debug-${part}`}
-      label={label}
-      description={description}
-      checked={settings.debug[part]}
-      onChange={(checked) => set(part, checked)}
+      id="show-debug"
+      label="Show debug"
+      description="Shows what Jev and each AI model did under every message."
+      checked={settings.show_debug}
+      onChange={set}
     />
-  );
-
-  return (
-    <>
-      {row(
-        "reply_input",
-        "Show what the AI read",
-        "Stores what each model call read and shows it under each reply.",
-      )}
-      {row(
-        "reply_details",
-        "Show model call details",
-        "Stores each model call's provider, model, time and tokens, shown under each reply.",
-      )}
-      {row(
-        "reply_tools",
-        "Show tool calls",
-        "Stores each tool the AI calls, with arguments and result, shown under each reply.",
-      )}
-    </>
   );
 }
 

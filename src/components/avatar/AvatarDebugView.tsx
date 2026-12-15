@@ -12,7 +12,6 @@ interface Props {
   onClose: () => void;
 }
 
-
 /** A development-only page for trying combinations of avatar parts and colours. */
 export function AvatarDebugView({ onClose }: Props) {
   const [avatar, setAvatar] = useState<MiniMeAvatar>({

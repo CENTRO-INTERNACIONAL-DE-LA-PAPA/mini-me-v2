@@ -107,9 +107,14 @@ fn apply(
     (user, author): (&Author, &Author),
 ) -> AppResult<String> {
     let document = documents::read(project, asset_id)?;
-    let ours = passage(&document, start, end).filter(|p| p == quote).ok_or_else(|| {
-        AppError::new("suggestion_detached", "This passage can't be found in the document.")
-    })?;
+    let ours = passage(&document, start, end)
+        .filter(|p| p == quote)
+        .ok_or_else(|| {
+            AppError::new(
+                "suggestion_detached",
+                "This passage can't be found in the document.",
+            )
+        })?;
     let merged = merge(base, &ours, text).ok_or_else(|| {
         AppError::new(
             "suggestion_conflict",
@@ -137,7 +142,11 @@ fn apply(
             };
             moved as u32
         };
-        Anchor { id, start: shift(from), end: shift(to) }
+        Anchor {
+            id,
+            start: shift(from),
+            end: shift(to),
+        }
     };
     let anchors = Anchors {
         threads: comments::list(project, asset_id)?
@@ -181,7 +190,13 @@ pub fn move_anchors(
         conn.execute(
             "UPDATE suggestions SET passage_start = ?1, passage_end = ?2, quote = ?3 \
              WHERE id = ?4 AND asset_id = ?5 AND state = 'waiting'",
-            params![anchor.start, anchor.end, quote, anchor.id.to_string(), asset_id.to_string()],
+            params![
+                anchor.start,
+                anchor.end,
+                quote,
+                anchor.id.to_string(),
+                asset_id.to_string()
+            ],
         )?;
     }
     Ok(())
@@ -220,7 +235,10 @@ fn waiting_where(state: &ProjectState, condition: &str, id: Uuid) -> AppResult<V
             quote: row.quote,
             base: row.base,
             text: row.text,
-            author: Author { kind, id: row.author_id },
+            author: Author {
+                kind,
+                id: row.author_id,
+            },
             created_at: row.created_at,
         });
     }
@@ -294,7 +312,11 @@ fn only_passage(document: &str, name: &str, find: &str) -> AppResult<(u32, u32)>
 fn beginning(text: &str) -> String {
     let mut chars = text.chars();
     let start: String = chars.by_ref().take(40).collect();
-    if chars.next().is_some() { format!("{start}…") } else { start }
+    if chars.next().is_some() {
+        format!("{start}…")
+    } else {
+        start
+    }
 }
 
 /// Stores the suggestion on `start..end`, which reads `base`, after marking the waiting ones it
@@ -342,12 +364,17 @@ mod tests {
     const SENTENCE: &str = "Yield fell above 3,800 m in both 2024 and 2025, mainly at Huancayo.";
 
     fn scribe() -> Author {
-        Author { kind: AuthorKind::MiniMe, id: "scribe".into() }
+        Author {
+            kind: AuthorKind::MiniMe,
+            id: "scribe".into(),
+        }
     }
 
     /// A document reading `text`.
     fn document(project: &Project, text: &str) -> Uuid {
-        let report = documents::create(project, "Report", None, "", &user()).unwrap().id;
+        let report = documents::create(project, "Report", None, "", &user())
+            .unwrap()
+            .id;
         documents::save(project, report, text, &Anchors::default()).unwrap();
         report
     }
@@ -375,7 +402,10 @@ mod tests {
 
     /// Saves `text` as the user would, with the suggestion now on `start..end`.
     fn edit(project: &Project, document: Uuid, id: Uuid, text: &str, (start, end): (u32, u32)) {
-        let anchors = Anchors { threads: Vec::new(), suggestions: vec![Anchor { id, start, end }] };
+        let anchors = Anchors {
+            threads: Vec::new(),
+            suggestions: vec![Anchor { id, start, end }],
+        };
         documents::save(project, document, text, &anchors).unwrap();
     }
 
@@ -397,15 +427,23 @@ mod tests {
         assert_eq!(accepted.text, "Yield fell above 3,800 m. Next steps.");
         assert_eq!(documents::read(&project, report).unwrap(), accepted.text);
         let thread = &accepted.threads[0];
-        assert_eq!((thread.start, thread.end, thread.quote.as_str()), (26, 36, "Next steps"));
-        let [waiting] = accepted.suggestions.as_slice() else { panic!("expected one suggestion") };
+        assert_eq!(
+            (thread.start, thread.end, thread.quote.as_str()),
+            (26, 36, "Next steps")
+        );
+        let [waiting] = accepted.suggestions.as_slice() else {
+            panic!("expected one suggestion")
+        };
         assert_eq!((waiting.id, waiting.start, waiting.end), (later, 26, 37));
         assert_eq!(accept(&project, id, &user()).unwrap_err().code, "not_found");
 
         let potato = document(&project, "🥔 Yield fell above 3,800 m.");
         let high = add(&project, potato, &scribe(), "above 3,800 m", "high up").unwrap();
         let listed = list(&project, potato).unwrap();
-        assert_eq!((listed[0].id, listed[0].start, listed[0].end), (high, 14, 27));
+        assert_eq!(
+            (listed[0].id, listed[0].start, listed[0].end),
+            (high, 14, 27)
+        );
     }
 
     #[test]
@@ -417,20 +455,28 @@ mod tests {
         let edited = SENTENCE.replace("Huancayo.", "Huancayo and Junín.");
         edit(&project, report, id, &edited, (0, utf16_len(&edited)));
         let accepted = accept(&project, id, &user()).unwrap();
-        assert_eq!(accepted.text, "Yield fell above 3,800 m, mainly at Huancayo and Junín.");
+        assert_eq!(
+            accepted.text,
+            "Yield fell above 3,800 m, mainly at Huancayo and Junín."
+        );
 
         let report = document(&project, SENTENCE);
         let id = add(&project, report, &scribe(), SENTENCE, shorter).unwrap();
         let edited = SENTENCE.replace("in both 2024 and 2025", "in 2024 only");
         edit(&project, report, id, &edited, (0, utf16_len(&edited)));
-        assert_eq!(accept(&project, id, &user()).unwrap_err().code, "suggestion_conflict");
+        assert_eq!(
+            accept(&project, id, &user()).unwrap_err().code,
+            "suggestion_conflict"
+        );
         assert_eq!(documents::read(&project, report).unwrap(), edited);
         assert_eq!(list(&project, report).unwrap()[0].id, id);
 
         let report = document(&project, SENTENCE);
         let id = add(&project, report, &scribe(), "Huancayo", "Junín").unwrap();
         std::fs::write(assets::file_path(&project, report).unwrap(), "Rewritten.").unwrap();
-        assert_eq!(accept(&project, id, &user()).unwrap_err().code, "suggestion_detached");
+        assert_eq!(
+            accept(&project, id, &user()).unwrap_err().code,
+            "suggestion_detached"
+        );
     }
-
 }

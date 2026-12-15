@@ -45,7 +45,9 @@ export function ToolSheet({
     >
       <header className="flex items-start gap-4 px-6 pt-6 pb-4">
         <div className="min-w-0 flex-1">
-          <h2 className="truncate font-serif text-tool-title font-medium text-foreground">{title}</h2>
+          <h2 className="truncate font-serif text-tool-title font-medium text-foreground">
+            {title}
+          </h2>
           {meta && <p className="mt-1 text-meta text-muted-foreground">{meta}</p>}
         </div>
         <CloseButton label="Close" onClick={onClose} />
@@ -137,10 +139,7 @@ export function ToolSwitch<Id extends string>({
   onToggle: (id: Id) => void;
 }) {
   return (
-    <ToggleGroup
-      aria-label={label}
-      value={value === null ? [] : [value]}
-    >
+    <ToggleGroup aria-label={label} value={value === null ? [] : [value]}>
       {options.map(({ id, label, icon: Icon }) => (
         <ToggleGroupItem key={id} value={id} onClick={() => onToggle(id)}>
           <Icon />
@@ -259,7 +258,11 @@ export function SheetSection({
 
 export function BackLink({ label, onBack }: { label: string; onBack: () => void }) {
   return (
-    <Button variant="link" className="w-fit gap-2 text-control text-muted-foreground" onClick={onBack}>
+    <Button
+      variant="link"
+      className="w-fit gap-2 text-control text-muted-foreground"
+      onClick={onBack}
+    >
       <ChevronLeftIcon />
       {label}
     </Button>

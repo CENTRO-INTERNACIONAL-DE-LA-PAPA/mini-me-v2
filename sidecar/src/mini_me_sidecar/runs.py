@@ -5,13 +5,15 @@ import asyncio
 import sys
 import traceback
 import uuid
+from collections.abc import Iterator
+from contextlib import contextmanager
 from typing import Any
 
 from langgraph.types import Command
 
 from mini_me_sidecar.adapters.base import Adapter
 from mini_me_sidecar.context import CallContext, Requests, TraitError
-from mini_me_sidecar.debug import Parts, recording
+from mini_me_sidecar.debug import recording
 from mini_me_sidecar.link import Link, log
 from mini_me_sidecar.workflow import state as saved_state
 from mini_me_sidecar.workflow.decide import decide, write_questions
@@ -42,7 +44,6 @@ class Run:
         self.model = frame.get("model")
         self.input: dict[str, Any] = frame.get("input") or {}
         self.context: dict[str, Any] = frame.get("context") or {}
-        self.debug = Parts.from_context(self.context.get("debug"))
         self.mini_me_name = (frame.get("mini_me") or {}).get("name")
         self.resume: dict[str, Any] | None = frame.get("resume")
         self.cancelled = False
@@ -101,7 +102,7 @@ class Run:
         }
         ctx = self._call(call_id, start, stream)
         try:
-            with recording(self.debug, self.send_debug, step_name, str(definition.get("name"))):
+            with recording(self.send_debug, step_name, str(definition.get("name"))):
                 await adapter.run(ctx, dict(self.input))
         finally:
             self._close(ctx)
@@ -109,30 +110,29 @@ class Run:
         return ctx.output
 
     async def decide(self, step: Step, choices: list[str], earlier: list[dict[str, Any]]) -> str:
-        call_id = str(uuid.uuid4())
-        name = self._start(step, call_id)
-        start = {"trait": {"name": name}, "model": self.model, "context": {"steps": earlier}}
-        ctx = self._call(call_id, start, stream=False)
-        try:
-            message = str(self.input.get("text", ""))
-            with recording(self.debug, self.send_debug, name, None):
-                choice = await decide(ctx, step.question, choices, message, earlier)
-        finally:
-            self._close(ctx)
+        with self._model_step(step, earlier) as ctx:
+            choice = await decide(ctx, step.question, choices, self._message(), earlier)
         self.send({"type": "step.completed", "step_id": step.id, "output": choice})
         return choice
 
     async def questions(self, step: Step, earlier: list[dict[str, Any]]) -> str:
+        with self._model_step(step, earlier) as ctx:
+            return await write_questions(ctx, step.prompt, self._message(), earlier)
+
+    @contextmanager
+    def _model_step(self, step: Step, earlier: list[dict[str, Any]]) -> Iterator[CallContext]:
         call_id = str(uuid.uuid4())
         name = self._start(step, call_id)
         start = {"trait": {"name": name}, "model": self.model, "context": {"steps": earlier}}
         ctx = self._call(call_id, start, stream=False)
         try:
-            message = str(self.input.get("text", ""))
-            with recording(self.debug, self.send_debug, name, None):
-                return await write_questions(ctx, step.prompt, message, earlier)
+            with recording(self.send_debug, name, None):
+                yield ctx
         finally:
             self._close(ctx)
+
+    def _message(self) -> str:
+        return str(self.input.get("text", ""))
 
     def started(self, step: Step) -> None:
         self._start(step, None)
@@ -194,7 +194,7 @@ class Run:
         start = {"trait": {"name": "Summary"}, "model": self.model, "context": {"steps": earlier}}
         ctx = self._call(call_id, start, stream=True)
         try:
-            with recording(self.debug, self.send_debug, "Summary", None):
+            with recording(self.send_debug, "Summary", None):
                 await summarize(ctx, str(self.input.get("text", "")), earlier)
         finally:
             self._close(ctx)
@@ -215,8 +215,12 @@ class Runs:
             return
         run = Run(self._link, self._requests, self._adapters, frame)
         if (missing := run.missing_adapter()) is not None:
-            self._end(run, "error", code="unknown_adapter",
-                      message=f"There is no adapter called {missing!r}.")
+            self._end(
+                run,
+                "error",
+                code="unknown_adapter",
+                message=f"There is no adapter called {missing!r}.",
+            )
             return
         task = asyncio.create_task(self._run(run))
         self._runs[run_id] = (task, run)
@@ -224,14 +228,17 @@ class Runs:
     async def _run(self, run: Run) -> None:
         try:
             await run.execute()
-        except (asyncio.CancelledError, RunCancelled):
+        except asyncio.CancelledError, RunCancelled:
             outcome: dict[str, str] = {"kind": "cancelled"}
         except TraitError as error:
             outcome = {"kind": "error", "code": error.code, "message": str(error)}
         except Exception as error:
             traceback.print_exc(file=sys.stderr)
-            outcome = {"kind": "error", "code": "trait_error",
-                       "message": str(error) or type(error).__name__}
+            outcome = {
+                "kind": "error",
+                "code": "trait_error",
+                "message": str(error) or type(error).__name__,
+            }
         else:
             outcome = {"kind": "cancelled" if run.cancelled else "done"}
         # Stops Trait calls of other parallel branches that are still running.

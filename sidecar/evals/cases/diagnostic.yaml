@@ -9,7 +9,7 @@
     message: "Does yield_t_ha differ between the varieties in #field-trial.csv? I want to know whether they differ, not why."
     files: sidecar/fixtures/data/field-trial.csv
     reaches: compare-groups
-    avoids: ask,find-drivers,analyze-trends,plot
+    avoids: ask,find-drivers,analyze-trends
     numbers: |-
       Perricholi = 27.8|27.26 ± 0.1
       Canch = 32.2|31.19 ± 0.1
@@ -58,9 +58,9 @@
     mini_me: Diagnostic Analytics
     message: "How did blight_severity_pct change over planting_date in #field-trial.csv? Also draw a box plot of blight_severity_pct for each site."
     files: sidecar/fixtures/data/field-trial.csv
-    reaches: analyze-trends,plot
+    reaches: analyze-trends
     avoids: ask,compare-groups,find-drivers
-    components: chart
+    components: image
     not_cause: "yes"
     rubric: |-
       - Describes how blight_severity_pct changes with planting_date, with the NA values handled and said.

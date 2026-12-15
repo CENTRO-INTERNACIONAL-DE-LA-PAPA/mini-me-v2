@@ -41,6 +41,22 @@ interface Props {
   onClose: () => void;
 }
 
+interface VersionActionProps {
+  projectId: Uuid;
+  assetId: Uuid;
+  assetName: string;
+  currentNumber: number;
+  onBeforeRestore?: () => Promise<boolean>;
+  onUpdated: (updated: AssetVersions) => void;
+  onChanged?: () => void;
+  onRestored?: () => void;
+}
+
+interface VersionListProps extends VersionActionProps {
+  miniMes: MiniMe[];
+  userName: string | null;
+}
+
 function versionLabel(number: number): string {
   return number === 1 ? "Original" : `Version ${number}`;
 }
@@ -198,12 +214,27 @@ export function VersionsSheet({
     setError(null);
   }
 
+  const listProps: VersionListProps | null = data
+    ? {
+        projectId,
+        assetId,
+        assetName: data.asset_name,
+        currentNumber,
+        miniMes,
+        userName,
+        onBeforeRestore,
+        onUpdated: handleUpdated,
+        onChanged,
+        onRestored,
+      }
+    : null;
+
+  const meta = data
+    ? `${count(activeCount, "version")} (${formatSize(data.stored_bytes)})`
+    : undefined;
+
   return (
-    <ToolSheet
-      title={data?.asset_name ?? "Versions"}
-      meta={data ? `${count(activeCount, "version")} (${formatSize(data.stored_bytes)})` : undefined}
-      onClose={onClose}
-    >
+    <ToolSheet title={data?.asset_name ?? "Versions"} meta={meta} onClose={onClose}>
       {error && <ErrorText className="mb-3">{error}</ErrorText>}
       {data?.limit_due && (
         <VersionLimitCard
@@ -216,46 +247,24 @@ export function VersionsSheet({
           onChanged={onChanged}
         />
       )}
-      {data && (
+      {listProps && (
         <ul className="divide-y divide-border">
           {items.map((item) =>
             item.kind === "single" ? (
               <VersionRow
                 key={item.version.id}
-                projectId={projectId}
-                assetId={assetId}
-                assetName={data.asset_name}
-                currentNumber={currentNumber}
+                {...listProps}
                 version={item.version}
-                miniMes={miniMes}
-                userName={userName}
                 marked={markedVersionId === item.version.id}
-                onBeforeRestore={onBeforeRestore}
-                onUpdated={handleUpdated}
-                onChanged={onChanged}
-                onRestored={onRestored}
               />
             ) : (
               <FoldedVersionsRow
                 key={item.id}
-                projectId={projectId}
-                assetId={assetId}
-                assetName={data.asset_name}
-                currentNumber={currentNumber}
+                {...listProps}
                 versions={item.versions}
-                miniMes={miniMes}
-                userName={userName}
                 markedVersionId={markedVersionId}
-                open={
-                  expanded.has(item.id) ||
-                  (Boolean(markedVersionId) &&
-                    item.versions.some((v) => v.id === markedVersionId))
-                }
+                open={expanded.has(item.id) || item.versions.some((v) => v.id === markedVersionId)}
                 onToggle={() => toggleGroup(item.id)}
-                onBeforeRestore={onBeforeRestore}
-                onUpdated={handleUpdated}
-                onChanged={onChanged}
-                onRestored={onRestored}
               />
             ),
           )}
@@ -330,40 +339,30 @@ function VersionLimitCard({
   );
 }
 
+function VersionMeta({ reason, createdAt }: { reason: string; createdAt: number }) {
+  return (
+    <span className="flex items-baseline justify-between gap-2">
+      <span className="truncate">{reason}</span>
+      <span className="shrink-0 tabular-nums">{formatRelative(createdAt)}</span>
+    </span>
+  );
+}
+
 function FoldedVersionsRow({
-  projectId,
-  assetId,
-  assetName,
-  currentNumber,
   versions,
-  miniMes,
-  userName,
   markedVersionId,
   open,
   onToggle,
-  onBeforeRestore,
-  onUpdated,
-  onChanged,
-  onRestored,
-}: {
-  projectId: Uuid;
-  assetId: Uuid;
-  assetName: string;
-  currentNumber: number;
+  ...shared
+}: VersionListProps & {
   versions: AssetVersion[];
-  miniMes: MiniMe[];
-  userName: string | null;
   markedVersionId?: Uuid | null;
   open: boolean;
   onToggle: () => void;
-  onBeforeRestore?: () => Promise<boolean>;
-  onUpdated: (updated: AssetVersions) => void;
-  onChanged?: () => void;
-  onRestored?: () => void;
 }) {
   const newest = versions[0];
   const title = `${count(versions.length, "version")}${newest.deleted ? " (Deleted)" : ""}`;
-  const reason = groupReasonText(versions, miniMes);
+  const reason = groupReasonText(versions, shared.miniMes);
 
   return (
     <li className="min-w-0">
@@ -372,18 +371,13 @@ function FoldedVersionsRow({
           leading={
             <VersionLeading
               author={newest.author}
-              miniMes={miniMes}
-              userName={userName}
+              miniMes={shared.miniMes}
+              userName={shared.userName}
               muted={newest.deleted}
             />
           }
           name={newest.deleted ? <span className="text-muted-foreground">{title}</span> : title}
-          meta={
-            <span className="flex items-baseline justify-between gap-2">
-              <span className="truncate">{reason}</span>
-              <span className="shrink-0 tabular-nums">{formatRelative(newest.created_at)}</span>
-            </span>
-          }
+          meta={<VersionMeta reason={reason} createdAt={newest.created_at} />}
           trailing={
             <span className="flex size-7 shrink-0 items-center justify-center">
               <ChevronDownIcon
@@ -403,18 +397,9 @@ function FoldedVersionsRow({
           {versions.map((version) => (
             <VersionRow
               key={version.id}
-              projectId={projectId}
-              assetId={assetId}
-              assetName={assetName}
-              currentNumber={currentNumber}
+              {...shared}
               version={version}
-              miniMes={miniMes}
-              userName={userName}
               marked={markedVersionId === version.id}
-              onBeforeRestore={onBeforeRestore}
-              onUpdated={onUpdated}
-              onChanged={onChanged}
-              onRestored={onRestored}
             />
           ))}
         </ul>
@@ -461,31 +446,14 @@ function VersionLeading({
 }
 
 function VersionRow({
-  projectId,
-  assetId,
-  assetName,
-  currentNumber,
   version,
   miniMes,
   userName,
   marked,
-  onBeforeRestore,
-  onUpdated,
-  onChanged,
-  onRestored,
-}: {
-  projectId: Uuid;
-  assetId: Uuid;
-  assetName: string;
-  currentNumber: number;
+  ...actions
+}: VersionListProps & {
   version: AssetVersion;
-  miniMes: MiniMe[];
-  userName: string | null;
   marked: boolean;
-  onBeforeRestore?: () => Promise<boolean>;
-  onUpdated: (updated: AssetVersions) => void;
-  onChanged?: () => void;
-  onRestored?: () => void;
 }) {
   const base = version.name ?? versionLabel(version.number);
   const title = version.deleted
@@ -507,27 +475,12 @@ function VersionRow({
           />
         }
         name={version.deleted ? <span className="text-muted-foreground">{title}</span> : title}
-        meta={
-          <span className="flex items-baseline justify-between gap-2">
-            <span className="truncate">{reason}</span>
-            <span className="shrink-0 tabular-nums">{formatRelative(version.created_at)}</span>
-          </span>
-        }
+        meta={<VersionMeta reason={reason} createdAt={version.created_at} />}
         trailing={
           version.deleted ? (
             <span className="size-7 shrink-0" aria-hidden />
           ) : (
-            <VersionMenu
-              projectId={projectId}
-              assetId={assetId}
-              assetName={assetName}
-              currentNumber={currentNumber}
-              version={version}
-              onBeforeRestore={onBeforeRestore}
-              onUpdated={onUpdated}
-              onChanged={onChanged}
-              onRestored={onRestored}
-            />
+            <VersionMenu {...actions} version={version} />
           )
         }
       />
@@ -547,17 +500,7 @@ function VersionMenu({
   onUpdated,
   onChanged,
   onRestored,
-}: {
-  projectId: Uuid;
-  assetId: Uuid;
-  assetName: string;
-  currentNumber: number;
-  version: AssetVersion;
-  onBeforeRestore?: () => Promise<boolean>;
-  onUpdated: (updated: AssetVersions) => void;
-  onChanged?: () => void;
-  onRestored?: () => void;
-}) {
+}: VersionActionProps & { version: AssetVersion }) {
   const [open, setOpen] = useState(false);
   const [view, setView] = useState<MenuView>("menu");
   const [typed, setTyped] = useState("");
