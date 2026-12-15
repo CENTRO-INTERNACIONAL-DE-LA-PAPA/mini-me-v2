@@ -9,7 +9,7 @@ pub struct Feature {
     pub description: &'static str,
 }
 
-/// The feature flags this release carries; docs/feature-flags.md explains adding one.
+/// The feature flags this release carries; the feature-flags skill explains adding one.
 pub const FEATURES: &[Feature] = &[
     Feature {
         id: "data-personas",
