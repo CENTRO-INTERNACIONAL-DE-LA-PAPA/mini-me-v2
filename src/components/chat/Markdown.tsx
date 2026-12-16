@@ -7,13 +7,15 @@ import {
   TableRow,
 } from "@/components/ui/table";
 import { createElement, memo, useMemo, type ComponentType, type ReactNode } from "react";
-import ReactMarkdown, { defaultUrlTransform, type Components } from "react-markdown";
+import ReactMarkdown, { defaultUrlTransform, type Components, type Options } from "react-markdown";
 import remarkBreaks from "remark-breaks";
 import remarkGfm from "remark-gfm";
 import { cn } from "@/lib/utils";
 import { markdownSource } from "../../protocol/references";
 import type { MiniMe, TextComponent } from "../../protocol/types";
 import { openLink, webUrl } from "../interactive/links";
+import { extractMath } from "./math/extract";
+import { rehypeMath } from "./math/rehype";
 import { TextComponentChip } from "./TextComponentChip";
 
 export const CODE_BLOCK =
@@ -61,8 +63,11 @@ const REMARK_PLUGINS = [remarkGfm, htmlAsText, remarkBreaks];
 const openable = (href: string | undefined) =>
   href && /^mailto:/i.test(href) ? href : webUrl(href);
 
+type RehypePlugins = NonNullable<Options["rehypePlugins"]>;
+
 const NO_TEXT_COMPONENTS: TextComponent[] = [];
 const NO_MINI_MES: MiniMe[] = [];
+const NO_REHYPE_PLUGINS: RehypePlugins = [];
 
 /** Keeps `ref:` links, which stand for Text Components; other URLs get the default check. */
 const urlTransform = (url: string) => (url.startsWith("ref:") ? url : defaultUrlTransform(url));
@@ -126,7 +131,7 @@ const ELEMENTS: Components = {
 };
 
 /** A Mini-Me's text as Markdown: raw HTML shows as text, images as links, links open in the
- * browser, and Text Components stay chips. */
+ * browser, LaTeX math renders offline, and Text Components stay chips. */
 export const Markdown = memo(
   function Markdown({
     content,
@@ -135,9 +140,13 @@ export const Markdown = memo(
     onOpenAsset,
     size = "body",
   }: Props) {
-    const source = useMemo(
-      () => markdownSource(content, textComponents),
+    const { source, formulas } = useMemo(
+      () => extractMath(markdownSource(content, textComponents)),
       [content, textComponents],
+    );
+    const rehypePlugins = useMemo<RehypePlugins>(
+      () => (formulas.length > 0 ? [[rehypeMath, formulas]] : NO_REHYPE_PLUGINS),
+      [formulas],
     );
     const components = useMemo<Components>(
       () => ({
@@ -165,6 +174,7 @@ export const Markdown = memo(
       <div className={cn("wrap-anywhere", size === "body" ? "text-body" : "text-ui")}>
         <ReactMarkdown
           remarkPlugins={REMARK_PLUGINS}
+          rehypePlugins={rehypePlugins}
           urlTransform={urlTransform}
           components={components}
         >
