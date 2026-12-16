@@ -49,7 +49,7 @@ export function draftFromDoc(doc: JSONContent): {
 /** Markdown in which each Text Component reads `[label](ref:N)`, `N` its index in `components`,
  * for chips; a component whose range doesn't hold its label stays plain text. */
 export function markdownSource(content: string, components: TextComponent[]): string {
-  const escape = (label: string) => label.replace(/[\\[\]]/g, "\\$&");
+  const escape = (label: string) => label.replace(/[\\[\]$]/g, "\\$&");
   return components
     .map((component, index) => ({ component, index }))
     .filter(({ component }) => content.slice(component.start, component.end) === component.label)

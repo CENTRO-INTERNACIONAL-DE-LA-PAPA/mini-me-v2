@@ -264,6 +264,17 @@
   vertical-align: middle;
 }
 
+/* Keep KaTeX glyphs intact inside Markdown's wrap-anywhere and scroll wide display formulas. */
+.katex {
+  overflow-wrap: normal;
+}
+.katex-display {
+  overflow-x: auto;
+  overflow-y: hidden;
+  margin: 0.75em 0;
+  padding: 0.125em 0;
+}
+
 /* Avatar animations (src/components/avatar/motion.ts sets the classes). Every rule is inside
    this query, so under reduced motion avatars are drawn still. Small avatars only blink and play
    the working animation. */

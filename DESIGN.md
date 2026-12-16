@@ -85,7 +85,10 @@ Two families, bundled with the app and never loaded from the web.
 |---|---|
 | Titles, headings, names | Plantin, falling back to **Source Serif 4** (bundled, since Plantin needs a licence), then Georgia |
 | Everything else | **Schibsted Grotesk** |
+| Mathematical formulas | **KaTeX** math families (bundled offline; exception below) |
 | Wordmark | Always the wordmark artwork; never retype it |
+
+KaTeX's bundled math font families are an explicit exception to the two-family limit, restricted to rendered mathematical formulas in replies and Step outputs. Like the UI fonts, they are bundled offline with the app and never loaded from a CDN.
 
 Schibsted Grotesk is declared in `index.css` with its ascent at 91% and descent at 32.5%, so text sits centred in its line box and an icon beside it lines up. Keep these when the font is updated.
 
