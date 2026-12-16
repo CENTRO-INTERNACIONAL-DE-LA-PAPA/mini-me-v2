@@ -8,7 +8,7 @@
 ## 2. Math parsing and KaTeX rendering
 
 - [x] 2.1 Escape `$` inside generated reference labels in `markdownSource` (`src/protocol/references.ts`) and create `src/components/chat/math/` (`markdownScan.ts`, `extract.ts`, `rehype.ts`) implementing `extractMath` (`$…$` with Pandoc flanking rules, `$$…$$`, `\(…\)`, `\[…\]`, skipping code blocks/spans and escaped delimiters) and `rehypeMath` (rendering via `katex.renderToString` with `throwOnError: true, trust: false` and `hast-util-from-html-isomorphic`, falling back to the exact original source text on error). Verify with `npm run build` and `npm run lint:ui`.
-- [ ] 2.2 Integrate `extractMath` and `rehypeMath` into `src/components/chat/Markdown.tsx` so Mini-Me replies and opened Trait Step outputs render LaTeX math with zero overhead when no math is present. Verify with `npm run build`, `npm run lint:ui`, and in the running app (inline/display math, invalid LaTeX fallback, `"$5 and $10"` prices, wide display math horizontal scroll, offline font rendering, user messages staying plain text).
+- [x] 2.2 Integrate `extractMath` and `rehypeMath` into `src/components/chat/Markdown.tsx` so Mini-Me replies and opened Trait Step outputs render LaTeX math with zero overhead when no math is present. Verify with `npm run build`, `npm run lint:ui`, and in the running app (inline/display math, invalid LaTeX fallback, `"$5 and $10"` prices, wide display math horizontal scroll, offline font rendering, user messages staying plain text).
 
 ## 3. Tests
 
