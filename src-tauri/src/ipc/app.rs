@@ -1,6 +1,7 @@
 use serde_json::Value;
 use tauri::ipc::Channel;
 use tauri::{AppHandle, Manager, State};
+use tauri_plugin_dialog::DialogExt;
 use tauri_plugin_opener::OpenerExt;
 use uuid::Uuid;
 
@@ -8,7 +9,7 @@ use crate::app::updates::UpdateStatus;
 use crate::error::{AppError, AppResult};
 use crate::sidecar::{LOG_FILE, SidecarStatus};
 
-use super::AppState;
+use super::{AppState, blocking};
 
 #[tauri::command(rename_all = "snake_case")]
 pub async fn subscribe_sidecar_status(
@@ -77,6 +78,19 @@ pub async fn open_sidecar_log(app: AppHandle) -> AppResult<()> {
     app.opener()
         .open_path(path.to_string_lossy(), None::<&str>)
         .map_err(|e| AppError::new("open_failed", e.to_string()))
+}
+
+#[tauri::command(rename_all = "snake_case")]
+pub async fn save_file_as(app: AppHandle, name: String, bytes: Vec<u8>) -> AppResult<()> {
+    let picked = blocking("storage", move || {
+        app.dialog().file().set_file_name(name).blocking_save_file()
+    })
+    .await?;
+    let Some(file) = picked else { return Ok(()) };
+    let path = file
+        .into_path()
+        .map_err(|e| AppError::invalid_input(e.to_string()))?;
+    Ok(std::fs::write(path, bytes)?)
 }
 
 /// `third-party.json` written by `scripts/third-party.mjs`; `None` in dev builds.

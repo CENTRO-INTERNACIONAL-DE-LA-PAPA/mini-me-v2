@@ -4,6 +4,7 @@ import { useState } from "react";
 import type { MiniMeAvatar } from "../../protocol/types";
 import { Avatar } from "./Avatar";
 import { ColorPicker } from "./ColorPicker";
+import { DownloadAvatarMenu } from "./DownloadAvatarMenu";
 import { randomFamily, type HueColor } from "./palette";
 import { randomAvatar } from "./parts";
 import { PartTabs } from "./PartGrid";
@@ -53,6 +54,7 @@ export function AvatarDebugView({ onClose }: Props) {
           <Button variant="secondary" onClick={randomize}>
             Randomize
           </Button>
+          <DownloadAvatarMenu {...shown} fileName={`avatar-${Object.values(avatar).join("-")}`} />
         </aside>
         <PartTabs avatar={avatar} color={color} onChange={setAvatar} />
       </div>

@@ -89,6 +89,7 @@ pub fn run() {
             ipc::app::get_debug_records,
             ipc::app::clear_debug_records,
             ipc::app::open_sidecar_log,
+            ipc::app::save_file_as,
             ipc::app::get_third_party,
             ipc::conversations::rename_conversation,
             ipc::conversations::name_conversation,

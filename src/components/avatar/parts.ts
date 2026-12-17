@@ -1,5 +1,6 @@
 import type { MiniMeAvatar } from "../../protocol/types";
 import { LAYER_DEFINITIONS } from "./layers";
+import type { AvatarColor } from "./palette";
 
 export interface AvatarPart {
   id: string;
@@ -86,5 +87,18 @@ export function avatarMarkup(avatar: MiniMeAvatar): string {
     '<span class="avatar-react absolute inset-0"><span class="avatar-breathe absolute inset-0">' +
     layers +
     "</span></span>"
+  );
+}
+
+export function avatarSvg(avatar: MiniMeAvatar, color: AvatarColor | null, size: number): string {
+  const layers = LAYERS.map((layer) => partMarkup(layer, avatar[layer.name]) ?? "")
+    .join("")
+    .replace(/var\(--avatar-(solid|ink), (#\w+)\)/g, (_, name: keyof AvatarColor, fallback) =>
+      color ? color[name] : fallback,
+    );
+  return (
+    `<svg xmlns="http://www.w3.org/2000/svg" width="${size}" height="${size}" viewBox="0 0 280 280">` +
+    layers +
+    "</svg>"
   );
 }
