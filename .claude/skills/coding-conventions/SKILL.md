@@ -18,6 +18,11 @@ description: Mini-Me's rules for code and comments in TypeScript, Rust and Pytho
   only code that does the same thing, not code that looks alike.
 - A function doing several things in turn is split into named steps.
 - Positional data goes into named structs or types, not long tuples.
+- Two values of the same type are never passed as an unnamed pair; name them, or pass the struct
+  that holds them, so swapping them can't go unnoticed.
+- A parameter is optional only if some caller omits it.
+- Each limit or default has one owner; other code reads it from there instead of repeating the
+  value.
 - Delete code nothing calls, exports nothing imports, code only a test uses.
 - Never use the middle dot as a separator, anywhere.
 
