@@ -56,7 +56,7 @@ interface Props {
 /** The Project's files: every Asset, who added it, and the Conversations that use it. */
 export function FilesView({ project, onOpenConversation, onOpenDocument, onChanged }: Props) {
   const [entries, setEntries] = useState<FileEntry[]>([]);
-  const [versionLimit, setVersionLimit] = useState(15);
+  const [versionLimit, setVersionLimit] = useState<number | null>(null);
   const [tab, setTab] = useState<Tab>("all");
   const [query, setQuery] = useState("");
   const [versionsAssetId, setVersionsAssetId] = useState<Uuid | null>(null);
@@ -70,10 +70,10 @@ export function FilesView({ project, onOpenConversation, onOpenDocument, onChang
     try {
       const [listed, settings] = await Promise.all([
         api.listProjectFiles(project.id),
-        api.getFilesSettings().catch(() => null),
+        api.getFilesSettings(),
       ]);
       setEntries(listed);
-      if (settings) setVersionLimit(settings.version_limit);
+      setVersionLimit(settings.version_limit);
       setVersionsAssetId((open) => (open && listed.some((f) => f.id === open) ? open : null));
     } catch (e) {
       setError(errorMessage(e));
@@ -137,7 +137,8 @@ export function FilesView({ project, onOpenConversation, onOpenDocument, onChang
             title="Files"
             description={`${count(entries.length, "file")} (${formatSize(total)})`}
             notice={
-              dueFiles.length > 0 && (
+              dueFiles.length > 0 &&
+              versionLimit !== null && (
                 <span className="inline-flex items-baseline gap-3">
                   <span>
                     {count(dueFiles.length, "file")} {dueFiles.length === 1 ? "has" : "have"}{" "}

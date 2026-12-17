@@ -18,7 +18,7 @@ import { useState, type FormEvent } from "react";
 import { api, errorMessage } from "../../api";
 import { useLoad } from "../../hooks/useLoad";
 
-import type { CodeApproval, QuartoStatus } from "../../protocol/types";
+import type { CodeApproval, FilesSettings, QuartoStatus } from "../../protocol/types";
 
 import { recheckQuarto, showQuarto, useQuarto } from "../../hooks/useQuarto";
 import { refreshUserProfile, useUserProfile } from "../../hooks/useUserProfile";
@@ -268,19 +268,14 @@ function CodeApprovalRow() {
   );
 }
 
-const MIN_VERSION_LIMIT = 5;
 const MAX_VERSION_LIMIT = 0xffffffff;
 const VERSION_LIMIT_DESCRIPTION =
   "Mini-Me asks before deleting older versions. The Original is always kept.";
 
 function VersionLimitRow() {
-  const {
-    value: limit,
-    setValue: setLimit,
-    error,
-  } = useLoad(() => api.getFilesSettings().then((files) => files.version_limit), []);
+  const { value: files, setValue: setFiles, error } = useLoad(api.getFilesSettings, []);
 
-  if (limit === undefined) {
+  if (files === undefined) {
     return error ? (
       <SettingRow
         label="Versions before Mini-Me asks"
@@ -292,10 +287,17 @@ function VersionLimitRow() {
     ) : null;
   }
   // Keyed by the saved limit so the field resets to it after each save.
-  return <VersionLimitForm key={limit} saved={limit} onSaved={setLimit} />;
+  return <VersionLimitForm key={files.version_limit} files={files} onSaved={setFiles} />;
 }
 
-function VersionLimitForm({ saved, onSaved }: { saved: number; onSaved: (limit: number) => void }) {
+function VersionLimitForm({
+  files,
+  onSaved,
+}: {
+  files: FilesSettings;
+  onSaved: (files: FilesSettings) => void;
+}) {
+  const { version_limit: saved, min_version_limit: min } = files;
   const [typed, setTyped] = useState(String(saved));
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -303,10 +305,7 @@ function VersionLimitForm({ saved, onSaved }: { saved: number; onSaved: (limit: 
   const trimmed = typed.trim();
   const value = Number(trimmed);
   const valid =
-    trimmed !== "" &&
-    Number.isInteger(value) &&
-    value >= MIN_VERSION_LIMIT &&
-    value <= MAX_VERSION_LIMIT;
+    trimmed !== "" && Number.isInteger(value) && value >= min && value <= MAX_VERSION_LIMIT;
 
   async function save(event: FormEvent) {
     event.preventDefault();
@@ -314,8 +313,7 @@ function VersionLimitForm({ saved, onSaved }: { saved: number; onSaved: (limit: 
     setSaving(true);
     setError(null);
     try {
-      const updated = await api.setVersionLimit(value);
-      onSaved(updated.version_limit);
+      onSaved(await api.setVersionLimit(value));
     } catch (e) {
       setError(errorMessage(e));
     } finally {
@@ -329,12 +327,12 @@ function VersionLimitForm({ saved, onSaved }: { saved: number; onSaved: (limit: 
         label="Versions before Mini-Me asks"
         htmlFor="version-limit"
         description={VERSION_LIMIT_DESCRIPTION}
-        error={!valid ? `Enter a whole number of at least ${MIN_VERSION_LIMIT}.` : error}
+        error={!valid ? `Enter a whole number of at least ${min}.` : error}
       >
         <Input
           id="version-limit"
           type="number"
-          min={MIN_VERSION_LIMIT}
+          min={min}
           step={1}
           className="w-24 tabular-nums"
           value={typed}

@@ -1,6 +1,7 @@
+use serde::Serialize;
 use tauri::State;
 
-use crate::accounts::settings::{CodeApproval, FilesSettings, HomeSettings};
+use crate::accounts::settings::{CodeApproval, FilesSettings, HomeSettings, MIN_VERSION_LIMIT};
 use crate::app::features::{self, FEATURES, FeatureFlag};
 use crate::error::{AppError, AppResult};
 use crate::sync::locked;
@@ -115,19 +116,33 @@ pub async fn set_code_approval(
     Ok(())
 }
 
-#[tauri::command(rename_all = "snake_case")]
-pub async fn get_files_settings(state: State<'_, AppState>) -> AppResult<FilesSettings> {
-    Ok(FilesSettings {
-        version_limit: state.settings().files.version_limit(),
-    })
+#[derive(Debug, Clone, Serialize)]
+pub struct FilesSettingsView {
+    version_limit: u32,
+    min_version_limit: u32,
+}
+
+impl From<FilesSettings> for FilesSettingsView {
+    fn from(files: FilesSettings) -> Self {
+        Self {
+            version_limit: files.version_limit(),
+            min_version_limit: MIN_VERSION_LIMIT,
+        }
+    }
 }
 
 #[tauri::command(rename_all = "snake_case")]
-pub async fn set_version_limit(state: State<'_, AppState>, limit: u32) -> AppResult<FilesSettings> {
+pub async fn get_files_settings(state: State<'_, AppState>) -> AppResult<FilesSettingsView> {
+    Ok(state.settings().files.into())
+}
+
+#[tauri::command(rename_all = "snake_case")]
+pub async fn set_version_limit(
+    state: State<'_, AppState>,
+    limit: u32,
+) -> AppResult<FilesSettingsView> {
     let mut settings = locked(&state.settings);
     settings.files.set_version_limit(limit)?;
     settings.save(&state.config_dir)?;
-    Ok(FilesSettings {
-        version_limit: settings.files.version_limit(),
-    })
+    Ok(settings.files.into())
 }

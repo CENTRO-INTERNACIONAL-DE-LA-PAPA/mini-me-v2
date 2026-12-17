@@ -13,7 +13,7 @@ use crate::projects::store::Project;
 
 use super::{
     StoredContent, VersionReason, content_path, existing_blob, has_versions, hash_file, keep_file,
-    load_version_target, modified_ns, parse_author, record, visible_asset_name,
+    load_version_target, modified_ns, parse_author, record_file, visible_asset,
 };
 
 const OPEN_DIR: &str = "assets/.versions/open";
@@ -70,8 +70,7 @@ pub fn check(project: &Project, asset_id: Uuid) -> AppResult<Option<i64>> {
     check_asset(project, asset_id, true)
 }
 
-/// Like `check`, but always hashes a present visible file so a same-tick external edit is kept
-/// before overwriting it.
+/// Like `check`, but always hashes, so an edit that left size and modified time alike is kept.
 pub fn check_before_write(project: &Project, asset_id: Uuid) -> AppResult<Option<i64>> {
     check_asset(project, asset_id, false)
 }
@@ -113,13 +112,8 @@ fn check_asset(
     let stored = hash_and_keep_if_missing(project, &path)?;
     let state = project.lock();
     let tx = state.conn.unchecked_transaction()?;
-    // Store the pre-hash mtime so an edit made during hashing is caught on the next check.
-    tx.execute(
-        "UPDATE assets SET size_bytes = ?1, checked_modified_at = ?2 WHERE id = ?3",
-        params![stored.size_bytes, disk_mtime, asset_id.to_string()],
-    )?;
-    if has_versions(&tx, asset_id)? {
-        record(&tx, asset_id, &stored, None, VersionReason::ChangedOutside)?;
+    let (author, reason) = if has_versions(&tx, asset_id)? {
+        (None, VersionReason::ChangedOutside)
     } else {
         let added_by = parse_author(asset.added_by_kind, asset.added_by_id);
         let reason = if asset.source == "generated" {
@@ -127,8 +121,10 @@ fn check_asset(
         } else {
             VersionReason::Added
         };
-        record(&tx, asset_id, &stored, added_by.as_ref(), reason)?;
-    }
+        (added_by, reason)
+    };
+    // The modified time from before hashing, so an edit made meanwhile is caught on the next check.
+    record_file(&tx, asset_id, &stored, disk_mtime, author.as_ref(), reason)?;
     tx.commit()?;
     Ok(Some(stored.size_bytes))
 }
@@ -192,12 +188,11 @@ fn remove_readonly_file(path: &Path) -> io::Result<()> {
     std::fs::remove_file(path)
 }
 
-/// Writes a read-only copy of `version_id` under `assets/.versions/open/` without altering the
-/// Asset or its history.
+/// Writes a read-only copy of `version_id` under `assets/.versions/open/`.
 pub fn open_copy(project: &Project, asset_id: Uuid, version_id: Uuid) -> AppResult<PathBuf> {
     let (asset_name, target) = {
         let state = project.lock();
-        let asset_name = visible_asset_name(&state.conn, asset_id)?;
+        let asset_name = visible_asset(&state.conn, asset_id)?.name;
         let target = load_version_target(&state.conn, asset_id, version_id)?;
         (asset_name, target)
     };

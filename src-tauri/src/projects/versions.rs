@@ -307,14 +307,41 @@ pub fn remove_unused_files(project: &Project, hashes: &[Hash]) -> AppResult<()> 
     Ok(())
 }
 
-/// Appends the next version unless `stored` matches the Asset's latest; returns its number.
+/// Stores the size and modified time of the Asset's file, so a later check can tell it changed.
+pub fn keep_checked(
+    conn: &Connection,
+    asset_id: Uuid,
+    size_bytes: i64,
+    modified_at: Option<i64>,
+) -> AppResult<()> {
+    conn.execute(
+        "UPDATE assets SET size_bytes = ?1, checked_modified_at = ?2 WHERE id = ?3",
+        params![size_bytes, modified_at, asset_id.to_string()],
+    )?;
+    Ok(())
+}
+
+/// `keep_checked` and `record` for a file that now holds `stored`.
+pub fn record_file(
+    conn: &Connection,
+    asset_id: Uuid,
+    stored: &StoredContent,
+    modified_at: Option<i64>,
+    author: Option<&Author>,
+    reason: VersionReason,
+) -> AppResult<()> {
+    keep_checked(conn, asset_id, stored.size_bytes, modified_at)?;
+    record(conn, asset_id, stored, author, reason)
+}
+
+/// Appends the next version unless `stored` matches the Asset's latest.
 pub fn record(
     conn: &Connection,
     asset_id: Uuid,
     stored: &StoredContent,
     author: Option<&Author>,
     reason: VersionReason,
-) -> AppResult<Option<i64>> {
+) -> AppResult<()> {
     let asset = asset_id.to_string();
     let latest: Option<(i64, String)> = conn
         .query_row(
@@ -325,7 +352,7 @@ pub fn record(
         )
         .optional()?;
     let number = match latest {
-        Some((_, hash)) if hash == stored.hash.as_str() => return Ok(None),
+        Some((_, hash)) if hash == stored.hash.as_str() => return Ok(()),
         Some((number, _)) => number + 1,
         None => 1,
     };
@@ -347,7 +374,7 @@ pub fn record(
             reason.restored_from(),
         ],
     )?;
-    Ok(Some(number))
+    Ok(())
 }
 
 fn parse_author(kind: Option<String>, id: Option<String>) -> Option<Author> {
@@ -357,24 +384,28 @@ fn parse_author(kind: Option<String>, id: Option<String>) -> Option<Author> {
     })
 }
 
-fn visible_asset_name(conn: &Connection, asset_id: Uuid) -> AppResult<String> {
+struct VisibleAsset {
+    name: String,
+    rel_path: String,
+}
+
+fn visible_asset(conn: &Connection, asset_id: Uuid) -> AppResult<VisibleAsset> {
     conn.query_row(
-        "SELECT name FROM assets WHERE id = ?1 AND hidden = 0",
+        "SELECT name, rel_path FROM assets WHERE id = ?1 AND hidden = 0",
         params![asset_id.to_string()],
-        |row| row.get(0),
+        |row| {
+            Ok(VisibleAsset {
+                name: row.get(0)?,
+                rel_path: row.get(1)?,
+            })
+        },
     )
     .optional()?
     .ok_or_else(|| AppError::not_found("That file is not part of this Project."))
 }
 
-fn visible_rel_path(conn: &Connection, asset_id: Uuid) -> AppResult<String> {
-    conn.query_row(
-        "SELECT rel_path FROM assets WHERE id = ?1 AND hidden = 0",
-        params![asset_id.to_string()],
-        |row| row.get(0),
-    )
-    .optional()?
-    .ok_or_else(|| AppError::not_found("That file is not part of this Project."))
+fn require_visible(conn: &Connection, asset_id: Uuid) -> AppResult<()> {
+    visible_asset(conn, asset_id).map(|_| ())
 }
 
 struct VersionTarget {
@@ -469,42 +500,22 @@ mod tests {
                 params![asset_id.to_string(), stored.size_bytes],
             )
             .unwrap();
-        assert_eq!(
-            record(
-                &state.conn,
-                asset_id,
-                &stored,
-                Some(&author),
-                VersionReason::Added,
-            )
-            .unwrap(),
-            Some(1)
-        );
-        assert_eq!(
-            record(
-                &state.conn,
-                asset_id,
-                &stored,
-                Some(&author),
-                VersionReason::Replaced,
-            )
-            .unwrap(),
-            None
-        );
-
         drop(state);
+        let recorded = |content: &StoredContent, reason: VersionReason| -> i64 {
+            let state = project.lock();
+            record(&state.conn, asset_id, content, Some(&author), reason).unwrap();
+            state
+                .conn
+                .query_row(
+                    "SELECT MAX(number) FROM asset_versions WHERE asset_id = ?1",
+                    params![asset_id.to_string()],
+                    |row| row.get(0),
+                )
+                .unwrap()
+        };
+        assert_eq!(recorded(&stored, VersionReason::Added), 1);
+        assert_eq!(recorded(&stored, VersionReason::Replaced), 1);
         let updated = keep(&project, b"next content".as_slice()).unwrap();
-        let state = project.lock();
-        assert_eq!(
-            record(
-                &state.conn,
-                asset_id,
-                &updated,
-                Some(&author),
-                VersionReason::Replaced,
-            )
-            .unwrap(),
-            Some(2)
-        );
+        assert_eq!(recorded(&updated, VersionReason::Replaced), 2);
     }
 }

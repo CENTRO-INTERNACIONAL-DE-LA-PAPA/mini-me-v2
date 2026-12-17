@@ -76,12 +76,14 @@ export function useAutosave(
     return save(true);
   }, [save]);
 
+  /** Resolves false when the document should stay open, because its save failed. */
   const saveOnClose = useCallback(async () => {
     if (closed.current) return false;
     closed.current = true;
-    if (dirty.current || pending.current !== null) await save(true);
-    return true;
-  }, [save]);
+    const saved = await saveIfDirty();
+    if (!saved) closed.current = false;
+    return saved;
+  }, [saveIfDirty]);
 
   const flush = useCallback(() => {
     // `saveRef` reads editor state synchronously before its first await, so running before

@@ -27,9 +27,8 @@ pub struct FileEntry {
     pub added_by: Option<Author>,
     /// Conversations whose messages attach or reference the Asset, in order of first appearance.
     pub used_in: Vec<ConversationRef>,
-    /// Undeleted versions recorded for the Asset.
+    /// Undeleted ones only.
     pub version_count: i64,
-    /// Highest version number recorded for the Asset, for the `Vn` badge.
     pub current_version: i64,
     /// True when undeleted versions reached the configured limit since the last Keep-all answer.
     pub version_limit_due: bool,

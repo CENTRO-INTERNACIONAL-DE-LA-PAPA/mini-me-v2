@@ -55,9 +55,7 @@ function sameStaleReads(a: StaleReadsByMessage, b: StaleReadsByMessage): boolean
   return true;
 }
 
-/** Tracks which files each reply in a Conversation read at an earlier version, refreshing on
- * `refreshKey` changes and window focus without clearing between refreshes of the same
- * Conversation. */
+/** Keeps the last result while it refreshes, so marks don't flicker. */
 export function StaleFileReadsProvider({
   projectId,
   conversationId,
@@ -106,8 +104,7 @@ export function StaleFileReadsProvider({
   return <StaleFileReadsContext.Provider value={value}>{children}</StaleFileReadsContext.Provider>;
 }
 
-/** Provides one reply's stale file reads through context so chips and components inside memoised
- * Markdown pick them up directly. */
+/** A context, so chips inside memoised Markdown see their reply's reads. */
 export function ReplyFileReadsProvider({
   messageId,
   children,
@@ -122,13 +119,12 @@ export function ReplyFileReadsProvider({
   return <ReplyFileReadsContext.Provider value={value}>{children}</ReplyFileReadsContext.Provider>;
 }
 
-/** The stale file reads recorded against `messageId`, keyed by Asset ID. */
+/** Keyed by Asset ID. */
 export function useReplyStaleReads(messageId: Uuid): StaleReadMap {
   return useContext(StaleFileReadsContext)?.byMessage.get(messageId) ?? EMPTY_READS;
 }
 
-/** The stale read for `assetId` within the enclosing reply, and a callback opening its Versions
- * sheet with that version marked, or null when current or outside a reply. */
+/** Null when the enclosing reply read the current version, and outside a reply. */
 export function useStaleFileRead(
   assetId: Uuid | null | undefined,
 ): { read: StaleFileRead; openVersions: () => void } | null {

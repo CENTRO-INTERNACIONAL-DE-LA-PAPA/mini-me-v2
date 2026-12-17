@@ -213,8 +213,7 @@ pub fn save(project: &Project, id: Uuid, text: &str, anchors: &Anchors) -> AppRe
     write(project, id, text, None, anchors, None)
 }
 
-/// Replaces the document's text as `save` does and records a version authored by `author` if the
-/// content changed.
+/// Like `save`, recording a version by `author` if the content changed.
 pub fn save_version(
     project: &Project,
     id: Uuid,
@@ -232,8 +231,7 @@ pub fn save_version(
     )
 }
 
-/// Records the document's present file as a version authored by `author` if its content differs
-/// from the latest version.
+/// Records the document's present file as a version by `author` if its content changed.
 pub fn record_version(project: &Project, id: Uuid, author: &Author) -> AppResult<()> {
     let path = document_path(project, id)?;
     let bytes = std::fs::read(&path)?;
@@ -250,11 +248,7 @@ fn record_saved(
     author: &Author,
 ) -> AppResult<()> {
     let tx = state.conn.unchecked_transaction()?;
-    tx.execute(
-        "UPDATE assets SET size_bytes = ?1, checked_modified_at = ?2 WHERE id = ?3",
-        params![stored.size_bytes, mtime, id.to_string()],
-    )?;
-    versions::record(&tx, id, stored, Some(author), VersionReason::Saved)?;
+    versions::record_file(&tx, id, stored, mtime, Some(author), VersionReason::Saved)?;
     tx.commit()?;
     Ok(())
 }
@@ -283,18 +277,13 @@ fn write(
     write_atomic(&path, text.as_bytes())?;
     let mtime = versions::file_mtime(&path);
     let tx = state.conn.unchecked_transaction()?;
-    tx.execute(
-        "UPDATE assets SET size_bytes = ?1, checked_modified_at = ?2, \
-         added_by_kind = COALESCE(?3, added_by_kind), \
-         added_by_id = COALESCE(?4, added_by_id) WHERE id = ?5",
-        params![
-            text.len() as i64,
-            mtime,
-            added_by.map(|a| a.kind.as_str()),
-            added_by.map(|a| a.id.as_str()),
-            id.to_string()
-        ],
-    )?;
+    versions::keep_checked(&tx, id, text.len() as i64, mtime)?;
+    if let Some(author) = added_by {
+        tx.execute(
+            "UPDATE assets SET added_by_kind = ?1, added_by_id = ?2 WHERE id = ?3",
+            params![author.kind.as_str(), author.id, id.to_string()],
+        )?;
+    }
     comments::move_anchors(&tx, id, text, &anchors.threads)?;
     suggestions::move_anchors(&tx, id, text, &anchors.suggestions)?;
     if let (Some((author, reason)), Some(stored)) = (version, stored.as_ref()) {

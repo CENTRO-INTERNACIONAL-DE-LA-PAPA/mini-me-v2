@@ -58,8 +58,7 @@ function sameRun(a: AssetVersion, b: AssetVersion): boolean {
   return a.reason === b.reason && a.deleted === b.deleted && sameAuthor(a.author, b.author);
 }
 
-/** Folds runs of two or more neighbouring unnamed versions sharing reason, author and deleted
- * state; Original, current and named versions stay single rows. */
+/** Folds neighbouring unnamed versions alike in reason, author and deleted state. */
 export function groupVersions(versions: AssetVersion[]): VersionItem[] {
   const items: VersionItem[] = [];
   let run: AssetVersion[] = [];

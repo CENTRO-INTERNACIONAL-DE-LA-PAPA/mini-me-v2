@@ -5,7 +5,6 @@ use std::collections::{HashMap, HashSet};
 use rusqlite::{Connection, OptionalExtension, params};
 use uuid::Uuid;
 
-use crate::accounts::settings::MIN_VERSION_LIMIT;
 use crate::error::{AppError, AppResult};
 use crate::projects::store::{Project, ProjectState, parse_id};
 use crate::protocol::{Author, now_ms};
@@ -13,15 +12,15 @@ use crate::protocol::{Author, now_ms};
 use super::check::{check, check_before_write};
 use super::{
     AssetVersion, AssetVersions, Hash, StoredContent, VersionReason, VersionSummary, VersionTarget,
-    content_path, existing_blob, file_mtime, load_version_target, parse_author, record,
-    remove_unused_files, unreferenced_hashes, visible_asset_name, visible_rel_path,
+    content_path, existing_blob, file_mtime, load_version_target, parse_author, record_file,
+    remove_unused_files, require_visible, unreferenced_hashes, visible_asset,
 };
 
 const KEEP_LATEST_VERSIONS: usize = 3;
 const MAX_VERSION_NAME_CHARS: usize = 60;
 
 fn is_limit_due(active_count: i64, asked_at: Option<i64>, version_limit: u32) -> bool {
-    let limit = i64::from(version_limit.max(MIN_VERSION_LIMIT));
+    let limit = i64::from(version_limit);
     match asked_at {
         None => active_count >= limit,
         Some(asked) => active_count >= asked.saturating_add(limit),
@@ -96,7 +95,7 @@ fn stored_blob_size(project: &Project, raw_hash: &str) -> Option<i64> {
 }
 
 pub fn list(project: &Project, asset_id: Uuid, version_limit: u32) -> AppResult<AssetVersions> {
-    let asset_name = visible_asset_name(&project.lock().conn, asset_id)?;
+    let asset_name = visible_asset(&project.lock().conn, asset_id)?.name;
     check(project, asset_id)?;
     let (rows, asked_at) = {
         let state = project.lock();
@@ -206,7 +205,7 @@ pub fn restore(
     author: &Author,
     version_limit: u32,
 ) -> AppResult<AssetVersions> {
-    let rel_path = visible_rel_path(&project.lock().conn, asset_id)?;
+    let rel_path = visible_asset(&project.lock().conn, asset_id)?.rel_path;
     check_before_write(project, asset_id)?;
     let (target, latest) = load_version_with_latest(&project.lock().conn, asset_id, version_id)?;
     if target.deleted_at.is_some() {
@@ -233,14 +232,11 @@ pub fn restore(
     {
         let state = project.lock();
         let tx = state.conn.unchecked_transaction()?;
-        tx.execute(
-            "UPDATE assets SET size_bytes = ?1, checked_modified_at = ?2 WHERE id = ?3",
-            params![stored.size_bytes, mtime, asset_id.to_string()],
-        )?;
-        record(
+        record_file(
             &tx,
             asset_id,
             &stored,
+            mtime,
             Some(author),
             VersionReason::Restored {
                 from: target.number,
@@ -274,8 +270,7 @@ fn load_undeleted_versions(conn: &Connection, asset_id: Uuid) -> AppResult<Vec<U
     Ok(rows.collect::<Result<_, _>>()?)
 }
 
-/// Marks `version_id` deleted while keeping its history row, removing stored content only if no
-/// other undeleted version uses its hash.
+/// Keeps the version's row, and its stored content while another undeleted version uses it.
 pub fn delete_version(
     project: &Project,
     asset_id: Uuid,
@@ -285,7 +280,7 @@ pub fn delete_version(
     let orphaned = {
         let state = project.lock();
         let tx = state.conn.unchecked_transaction()?;
-        visible_rel_path(&tx, asset_id)?;
+        require_visible(&tx, asset_id)?;
         let (target, latest) = load_version_with_latest(&tx, asset_id, version_id)?;
         if target.number == 1 {
             return Err(AppError::invalid_input("The Original cannot be deleted."));
@@ -300,7 +295,7 @@ pub fn delete_version(
                 "UPDATE asset_versions SET deleted_at = ?1 WHERE id = ?2 AND deleted_at IS NULL",
                 params![now_ms(), version_id.to_string()],
             )?;
-            let limit = i64::from(version_limit.max(MIN_VERSION_LIMIT));
+            let limit = i64::from(version_limit);
             if undeleted_count(&tx, asset_id)? < limit {
                 tx.execute(
                     "UPDATE assets SET versions_asked_at = NULL WHERE id = ?1",
@@ -318,8 +313,7 @@ pub fn delete_version(
     list(project, asset_id, version_limit)
 }
 
-/// Deletes stored content of every version except the Original, the latest 3 undeleted and named
-/// versions.
+/// Deletes every version except the Original, the named ones and the latest undeleted ones.
 pub fn delete_older(
     project: &Project,
     asset_id: Uuid,
@@ -328,7 +322,7 @@ pub fn delete_older(
     let orphaned = {
         let state = project.lock();
         let tx = state.conn.unchecked_transaction()?;
-        visible_rel_path(&tx, asset_id)?;
+        require_visible(&tx, asset_id)?;
         let undeleted = load_undeleted_versions(&tx, asset_id)?;
         let deleted_at = now_ms();
         let mut removed_hashes = Vec::new();
@@ -349,7 +343,7 @@ pub fn delete_older(
             removed_hashes.push(version.hash);
         }
         let remaining = undeleted_count(&tx, asset_id)?;
-        let limit = i64::from(version_limit.max(MIN_VERSION_LIMIT));
+        let limit = i64::from(version_limit);
         let next_asked_at = (remaining >= limit).then_some(remaining);
         tx.execute(
             "UPDATE assets SET versions_asked_at = ?1 WHERE id = ?2",
@@ -363,13 +357,12 @@ pub fn delete_older(
     list(project, asset_id, version_limit)
 }
 
-/// Records the current undeleted version count so the limit question returns only after another
-/// `version_limit` versions.
+/// Puts the limit question off until `version_limit` more versions exist.
 pub fn keep_all(project: &Project, asset_id: Uuid, version_limit: u32) -> AppResult<AssetVersions> {
     {
         let state = project.lock();
         let tx = state.conn.unchecked_transaction()?;
-        visible_rel_path(&tx, asset_id)?;
+        require_visible(&tx, asset_id)?;
         let count = undeleted_count(&tx, asset_id)?;
         tx.execute(
             "UPDATE assets SET versions_asked_at = ?1 WHERE id = ?2",
@@ -398,7 +391,7 @@ fn parse_version_name(typed: &str) -> AppResult<Option<&str>> {
     Ok(Some(trimmed))
 }
 
-/// Sets or clears a version's name (empty removes it) without changing its number or content.
+/// An empty `typed` removes the name.
 pub fn name(
     project: &Project,
     asset_id: Uuid,
@@ -409,7 +402,7 @@ pub fn name(
     let parsed = parse_version_name(typed)?;
     let target = {
         let state = project.lock();
-        visible_rel_path(&state.conn, asset_id)?;
+        require_visible(&state.conn, asset_id)?;
         load_version_target(&state.conn, asset_id, version_id)?
     };
     if target.deleted_at.is_some() {

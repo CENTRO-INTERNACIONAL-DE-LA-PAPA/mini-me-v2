@@ -88,15 +88,10 @@ pub enum CodeApproval {
     Automatic,
 }
 
-fn default_version_limit() -> u32 {
-    DEFAULT_VERSION_LIMIT
-}
-
-/// Settings for Project files and their version history.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
 pub struct FilesSettings {
-    /// Undeleted versions a file reaches before Mini-Me asks what to keep; at least 5.
-    #[serde(default = "default_version_limit")]
+    /// Undeleted versions a file reaches before Mini-Me asks what to keep.
     pub version_limit: u32,
 }
 

@@ -1,5 +1,5 @@
 import { api } from "../../api";
-import { ItemMenu, type MenuAction } from "../shell/ItemMenu";
+import { ItemMenu } from "../shell/ItemMenu";
 
 /** A file's name split at its last dot, so a rename can keep the extension. */
 function splitName(name: string): { stem: string; suffix: string } {
@@ -22,23 +22,22 @@ export function FileMenu({
   projectId: string;
   file: { id: string; name: string; version_count?: number };
   onOpen: () => void;
-  onVersions?: () => void;
+  onVersions: () => void;
   onChanged: () => void;
   className?: string;
 }) {
   const { stem, suffix } = splitName(file.name);
   const then = (work: Promise<unknown>) => work.then(onChanged);
-  const actions: MenuAction[] = [
-    { label: "Open", onSelect: onOpen },
-    { label: "Show in folder", onSelect: () => api.revealAsset(projectId, file.id) },
-    { label: "Duplicate", onSelect: () => then(api.duplicateAsset(projectId, file.id)) },
-  ];
-  if (onVersions) actions.push({ label: "Versions", onSelect: onVersions });
   return (
     <ItemMenu
       name={file.name}
       className={className}
-      actions={actions}
+      actions={[
+        { label: "Open", onSelect: onOpen },
+        { label: "Show in folder", onSelect: () => api.revealAsset(projectId, file.id) },
+        { label: "Duplicate", onSelect: () => then(api.duplicateAsset(projectId, file.id)) },
+        { label: "Versions", onSelect: onVersions },
+      ]}
       rename={{
         current: stem,
         suffix,

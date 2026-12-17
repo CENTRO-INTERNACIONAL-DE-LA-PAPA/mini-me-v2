@@ -195,10 +195,10 @@ pub async fn save_document(
     asset_id: Uuid,
     text: String,
     anchors: documents::Anchors,
-    record_version: Option<bool>,
+    record_version: bool,
 ) -> AppResult<()> {
     let project = state.project(project_id)?;
-    if record_version.unwrap_or(false) {
+    if record_version {
         let user = state.user();
         return blocking("storage", move || {
             documents::save_version(&project, asset_id, &text, &anchors, &user)

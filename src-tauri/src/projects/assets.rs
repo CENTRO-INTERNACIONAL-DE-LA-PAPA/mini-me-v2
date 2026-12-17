@@ -191,12 +191,8 @@ fn refill(
     let mtime = versions::file_mtime(&destination);
     let state = project.lock();
     let tx = state.conn.unchecked_transaction()?;
-    tx.execute(
-        "UPDATE assets SET size_bytes = ?1, checked_modified_at = ?2 WHERE id = ?3",
-        params![stored.size_bytes, mtime, asset.id.to_string()],
-    )?;
     let reason = refill_reason(source, versions::has_versions(&tx, asset.id)?);
-    versions::record(&tx, asset.id, &stored, Some(author), reason)?;
+    versions::record_file(&tx, asset.id, &stored, mtime, Some(author), reason)?;
     tx.commit()?;
     Ok(AssetRef {
         size_bytes: stored.size_bytes,
@@ -360,42 +356,40 @@ pub fn relink(project: &Project, id: Uuid, picked: &Path, user: &Author) -> AppR
     };
     let rel_path = rel_path(&name, hidden);
     let destination = project.paths.resolve(&rel_path)?;
-    let result = (|| -> AppResult<AssetRef> {
-        let stored = versions::keep_file(project, &destination)?;
-        let mtime = versions::file_mtime(&destination);
-        let media_type = media_type_of(&name);
-        let state = project.lock();
-        let tx = state.conn.unchecked_transaction()?;
-        tx.execute(
-            "UPDATE assets SET name = ?1, rel_path = ?2, media_type = ?3, size_bytes = ?4, \
-             checked_modified_at = ?5 WHERE id = ?6",
-            params![
-                name,
-                rel_path,
-                media_type,
-                stored.size_bytes,
-                mtime,
-                id.to_string()
-            ],
-        )?;
-        let reason = if versions::has_versions(&tx, id)? {
-            VersionReason::Replaced
-        } else {
-            VersionReason::Added
-        };
-        versions::record(&tx, id, &stored, Some(user), reason)?;
-        tx.commit()?;
-        Ok(AssetRef {
-            id: asset.id,
-            name,
-            media_type,
-            size_bytes: stored.size_bytes,
-        })
-    })();
+    let result = point_to(project, asset.id, name, &rel_path, user);
     if result.is_err() && !adopted {
         let _ = std::fs::remove_file(&destination);
     }
     result
+}
+
+/// Makes the file at `rel_path` the Asset's, recording its content as a version.
+fn point_to(
+    project: &Project,
+    id: Uuid,
+    name: String,
+    rel_path: &str,
+    user: &Author,
+) -> AppResult<AssetRef> {
+    let path = project.paths.resolve(rel_path)?;
+    let stored = versions::keep_file(project, &path)?;
+    let mtime = versions::file_mtime(&path);
+    let media_type = media_type_of(&name);
+    let state = project.lock();
+    let tx = state.conn.unchecked_transaction()?;
+    tx.execute(
+        "UPDATE assets SET name = ?1, rel_path = ?2, media_type = ?3 WHERE id = ?4",
+        params![name, rel_path, media_type, id.to_string()],
+    )?;
+    let reason = refill_reason(AssetSource::Upload, versions::has_versions(&tx, id)?);
+    versions::record_file(&tx, id, &stored, mtime, Some(user), reason)?;
+    tx.commit()?;
+    Ok(AssetRef {
+        id,
+        name,
+        media_type,
+        size_bytes: stored.size_bytes,
+    })
 }
 
 fn used_by_another(project: &Project, id: Uuid, picked: &Path) -> AppResult<bool> {

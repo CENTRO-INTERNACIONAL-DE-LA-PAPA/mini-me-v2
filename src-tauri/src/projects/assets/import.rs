@@ -182,30 +182,35 @@ fn copy_in(project: &Project, incoming: &Incoming) -> AppResult<AssetRef> {
         std::fs::create_dir_all(parent)?;
     }
     std::fs::copy(&incoming.source, &destination)?;
-    let result = (|| -> AppResult<AssetRef> {
-        let stored = versions::keep_file(project, &destination)?;
-        let mtime = versions::file_mtime(&destination);
-        let media_type = media_type_of(&name);
-        let asset = AssetRef {
-            id: new_id(),
-            name,
-            media_type,
-            size_bytes: stored.size_bytes,
-        };
-        let source = (incoming.kind, &incoming.author);
-        register(
-            project,
-            asset,
-            source,
-            &rel_path,
-            incoming.origin.as_ref(),
-            false,
-            (&stored, mtime),
-        )
-    })();
-    result.inspect_err(|_| {
+    register_copy(project, incoming, name, &rel_path).inspect_err(|_| {
         let _ = std::fs::remove_file(&destination);
     })
+}
+
+fn register_copy(
+    project: &Project,
+    incoming: &Incoming,
+    name: String,
+    rel_path: &str,
+) -> AppResult<AssetRef> {
+    let path = project.paths.resolve(rel_path)?;
+    let stored = versions::keep_file(project, &path)?;
+    let mtime = versions::file_mtime(&path);
+    let asset = AssetRef {
+        id: new_id(),
+        media_type: media_type_of(&name),
+        name,
+        size_bytes: stored.size_bytes,
+    };
+    register(
+        project,
+        asset,
+        (incoming.kind, &incoming.author),
+        rel_path,
+        incoming.origin.as_ref(),
+        false,
+        (&stored, mtime),
+    )
 }
 
 /// Skips folders. Every path must be one of `dropped`, the paths the OS reported for the latest

@@ -250,9 +250,8 @@ export interface FileEntry extends AssetRef {
   added_by: Author | null;
   /** The Conversations that attach or reference the Asset, in the order it first appeared. */
   used_in: ConversationRef[];
-  /** Undeleted versions recorded for the Asset. */
+  /** Undeleted ones only. */
   version_count: number;
-  /** Highest version number recorded for the Asset, for the `Vn` badge. */
   current_version: number;
   version_limit_due: boolean;
 }
@@ -579,6 +578,7 @@ export interface HomeSettings {
 
 export interface FilesSettings {
   version_limit: number;
+  min_version_limit: number;
 }
 
 type Trouble = "unconfigured" | "insecure" | "keychain" | "offline" | "unwritable" | "unanswerable";

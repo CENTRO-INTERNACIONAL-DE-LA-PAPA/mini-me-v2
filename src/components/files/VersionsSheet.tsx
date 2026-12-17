@@ -11,6 +11,7 @@ import { count, formatRelative, formatSize } from "../../lib/format";
 import { initials } from "../../lib/names";
 import type { AssetVersion, AssetVersions, Author, MiniMe, Uuid } from "../../protocol/types";
 import { MiniMeAvatar } from "../minime/MiniMeAvatar";
+import { ConfirmButton } from "../shell/Confirm";
 import { ErrorText } from "../shell/ErrorText";
 import { ListRow } from "../shell/ListRow";
 import { ToolSheet } from "../shell/Sheet";
@@ -33,7 +34,6 @@ interface VersionListProps extends VersionActionProps {
   userName: string | null;
 }
 
-/** A tool sheet listing an Asset's versions, newest first, with Open, Restore, Name and Delete. */
 export function VersionsSheet({
   projectId,
   assetId,
@@ -205,13 +205,13 @@ function VersionLimitCard({
         >
           Keep all
         </Button>
-        <Button
-          size="sm"
-          disabled={busy}
-          onClick={() => void answer(() => api.deleteOlderAssetVersions(projectId, assetId))}
+        <ConfirmButton
+          trigger={<Button variant="destructive" size="sm" disabled={busy} />}
+          question="Delete older versions? Their content is removed from the Project. This can't be undone."
+          onConfirm={() => void answer(() => api.deleteOlderAssetVersions(projectId, assetId))}
         >
           Delete older versions
-        </Button>
+        </ConfirmButton>
       </div>
     </Card>
   );

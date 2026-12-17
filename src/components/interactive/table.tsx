@@ -7,18 +7,16 @@ import {
   TableRow,
 } from "@/components/ui/table";
 import { ComponentCard } from "./ComponentCard";
-import { Button } from "@/components/ui/button";
 import { ArrowDown, ArrowUp } from "lucide-react";
 import { useMemo, useState } from "react";
 import { cn } from "@/lib/utils";
 import { api, errorMessage } from "../../api";
 import { announceFilesChanged } from "../../hooks/useFilesChanged";
-import { useProjectFile } from "../chat/existingFiles";
-import { useStaleFileRead } from "../chat/staleFileReads";
 import { ItemMenu, type MenuAction } from "../shell/ItemMenu";
 import type { RendererProps, Renderers } from "./types";
 import { FeatureButton } from "./featuring";
 import { useHeaderNotice } from "./HeaderNotice";
+import { EarlierVersionLink, EarlierVersionNote, SourceLink, useSourceFile } from "./sourceFile";
 import { ComponentLogicBand, ComponentLogicToggle } from "./logic";
 
 type Cell = string | number | boolean | null;
@@ -98,12 +96,7 @@ function TableView({
   projectId,
 }: Pick<RendererProps, "preview" | "sourceAssetId" | "componentId" | "projectId">) {
   const { columns, rows, title, total_rows, source } = preview as TableData;
-  const existing = useProjectFile(sourceAssetId ?? null);
-  const staleRead = useStaleFileRead(sourceAssetId);
-  const stale = existing.exists ? staleRead : null;
-  const sourceName = existing.exists
-    ? (existing.file?.name ?? source ?? stale?.read.asset_name)
-    : source;
+  const { name: sourceName, openVersions } = useSourceFile(sourceAssetId, source);
   /** What the last action did, or why it failed, shown in the header for a moment. */
   const notice = useHeaderNotice();
   const [logicOpen, setLogicOpen] = useState(false);
@@ -151,22 +144,10 @@ function TableView({
         {sourceName && (
           <>
             ; the full table is in{" "}
-            {stale ? (
-              <Button
-                variant="link"
-                onClick={stale.openVersions}
-                className="text-meta font-medium text-ink-2"
-              >
-                {sourceName} (Earlier version)
-              </Button>
+            {openVersions ? (
+              <EarlierVersionLink name={sourceName} onOpen={openVersions} />
             ) : projectId && sourceAssetId ? (
-              <Button
-                variant="link"
-                onClick={openSource}
-                className="text-meta font-medium text-ink-2"
-              >
-                {sourceName}
-              </Button>
+              <SourceLink name={sourceName} onOpen={openSource} />
             ) : (
               <span className="font-medium text-ink-2">{sourceName}</span>
             )}
@@ -174,17 +155,8 @@ function TableView({
         )}
         .
       </p>
-    ) : stale ? (
-      <p>
-        From{" "}
-        <Button
-          variant="link"
-          onClick={stale.openVersions}
-          className="text-meta font-medium text-ink-2"
-        >
-          {sourceName} (Earlier version)
-        </Button>
-      </p>
+    ) : openVersions ? (
+      <EarlierVersionNote name={sourceName} onOpen={openVersions} />
     ) : undefined;
 
   return (

@@ -80,16 +80,7 @@ pub fn accept(project: &Project, id: Uuid, user: &Author) -> AppResult<Accepted>
         .pop()
         .ok_or_else(|| AppError::not_found("No such waiting suggestion."))?;
     let asset_id = suggestion.asset_id;
-    let place = (suggestion.start, suggestion.end, suggestion.quote.as_str());
-    let authors = (user, &suggestion.author);
-    let text = apply(
-        project,
-        asset_id,
-        place,
-        &suggestion.base,
-        &suggestion.text,
-        authors,
-    )?;
+    let text = apply(project, &suggestion, user)?;
     project.lock().conn.execute(
         "UPDATE suggestions SET state = 'accepted' WHERE id = ?1",
         params![id.to_string()],
@@ -101,28 +92,27 @@ pub fn accept(project: &Project, id: Uuid, user: &Author) -> AppResult<Accepted>
     })
 }
 
-/// Merges the change from `base` to `text` into the passage at `start..end`, as the user has edited
-/// it since, and saves the document with every thread and suggestion anchor shifted; returns the
-/// new text. Changes nothing on `suggestion_detached` (the passage no longer reads `quote`) or
-/// `suggestion_conflict` (the user changed the same words).
-fn apply(
-    project: &Project,
-    asset_id: Uuid,
-    (start, end, quote): (u32, u32, &str),
-    base: &str,
-    text: &str,
-    (user, author): (&Author, &Author),
-) -> AppResult<String> {
+/// Merges the suggestion's change into its passage, as the user has edited it since, and saves the
+/// document with every thread and suggestion anchor shifted; returns the new text. Changes nothing
+/// on `suggestion_detached` (the passage no longer reads `quote`) or `suggestion_conflict` (the
+/// user changed the same words).
+fn apply(project: &Project, suggestion: &Suggestion, user: &Author) -> AppResult<String> {
+    let Suggestion {
+        asset_id,
+        start,
+        end,
+        ..
+    } = *suggestion;
     let document = documents::read(project, asset_id)?;
     let ours = passage(&document, start, end)
-        .filter(|p| p == quote)
+        .filter(|p| *p == suggestion.quote)
         .ok_or_else(|| {
             AppError::new(
                 "suggestion_detached",
                 "This passage can't be found in the document.",
             )
         })?;
-    let merged = merge(base, &ours, text).ok_or_else(|| {
+    let merged = merge(&suggestion.base, &ours, &suggestion.text).ok_or_else(|| {
         AppError::new(
             "suggestion_conflict",
             "You've changed the same words since this was suggested. Discard it, or ask for a new \
@@ -166,7 +156,7 @@ fn apply(
             .collect(),
     };
     documents::record_version(project, asset_id, user)?;
-    documents::save_version(project, asset_id, &new_text, &anchors, author)?;
+    documents::save_version(project, asset_id, &new_text, &anchors, &suggestion.author)?;
     Ok(new_text)
 }
 
