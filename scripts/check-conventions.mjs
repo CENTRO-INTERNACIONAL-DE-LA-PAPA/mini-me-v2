@@ -70,6 +70,8 @@ function problemsIn(file) {
 const problems = checkedFiles().flatMap(problemsIn);
 for (const problem of problems) console.log(problem);
 if (problems.length > 0) {
-  console.log(`\n${problems.length} convention problem(s); see CLAUDE.md.`);
+  console.log(
+    `\n${problems.length} convention problem(s); see .claude/skills/coding-conventions/SKILL.md.`,
+  );
   process.exit(1);
 }
