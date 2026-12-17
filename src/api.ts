@@ -295,6 +295,11 @@ export const api = {
   clearDebugRecords: (project_id: Uuid) => invoke<void>("clear_debug_records", { project_id }),
   /** Opens the sidecar log in the system's default app for it. */
   openSidecarLog: () => invoke<void>("open_sidecar_log"),
+  saveFileAs: async (name: string, file: Blob) =>
+    invoke<void>("save_file_as", {
+      name,
+      bytes: Array.from(new Uint8Array(await file.arrayBuffer())),
+    }),
   /** The third-party software this build ships; null in a build without it, such as dev. */
   getThirdParty: () => invoke<ThirdParty | null>("get_third_party"),
   /** Whether to open What's new now; true once after the app updated, never in Mini-Me Canary. */

@@ -4,6 +4,7 @@ import { useImageUrl } from "../../hooks/useImageUrl";
 import { ErrorText } from "../shell/ErrorText";
 import { ItemMenu, type MenuAction } from "../shell/ItemMenu";
 import { api, errorMessage } from "../../api";
+import { pngOf } from "../../lib/canvas";
 import type { RendererProps, Renderers } from "./types";
 import { FeatureButton } from "./featuring";
 import { useHeaderNotice } from "./HeaderNotice";
@@ -11,22 +12,6 @@ import { useHeaderNotice } from "./HeaderNotice";
 interface ImageData {
   name?: string;
   media_type?: string;
-}
-
-async function pngOf(url: string): Promise<Blob> {
-  const image = new Image();
-  image.src = url;
-  await image.decode();
-  const canvas = document.createElement("canvas");
-  canvas.width = image.naturalWidth || image.width;
-  canvas.height = image.naturalHeight || image.height;
-  canvas.getContext("2d")?.drawImage(image, 0, 0);
-  return new Promise((resolve, reject) =>
-    canvas.toBlob(
-      (blob) => (blob ? resolve(blob) : reject(new Error("I couldn't copy this image."))),
-      "image/png",
-    ),
-  );
 }
 
 function ImageView({ preview, sourceAssetId, componentId, projectId }: RendererProps) {

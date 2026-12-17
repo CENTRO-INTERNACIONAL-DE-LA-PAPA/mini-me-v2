@@ -15,6 +15,7 @@ import { MINI_ME_GROUPS } from "../../protocol/references";
 import type { MiniMeDefinition, MiniMeGroup, WorkflowStep } from "../../protocol/types";
 import { Avatar } from "../avatar/Avatar";
 import { ColorPicker } from "../avatar/ColorPicker";
+import { DownloadAvatarMenu } from "../avatar/DownloadAvatarMenu";
 import { COLOR_FAMILIES, hueOf, miniMeColors, randomFamily } from "../avatar/palette";
 import { PartTabs } from "../avatar/PartGrid";
 import { randomAvatar } from "../avatar/parts";
@@ -149,32 +150,39 @@ export function MiniMeEditor({
             </TabsList>
           }
           actions={
-            draft.built_in ? (
-              <Button
-                variant="secondary"
-                onClick={() => onOpen({ kind: "mini-me", from: draft.id })}
-              >
-                Duplicate
-              </Button>
-            ) : (
-              <>
-                {id && !library.unreadable && (
-                  <ConfirmButton
-                    trigger={<Button variant="secondary" />}
-                    question={`Delete ${draft.name}? This can't be undone.`}
-                    onConfirm={remove}
-                  >
-                    Delete
-                  </ConfirmButton>
-                )}
-                <SaveButton
-                  saved="Saved Mini-Me"
-                  savedAt={savedAt}
-                  disabled={readOnly}
-                  onSave={save}
-                />
-              </>
-            )
+            <>
+              <DownloadAvatarMenu
+                avatar={draft.avatar}
+                color={draft.colors}
+                fileName={draft.name || "New Mini-Me"}
+              />
+              {draft.built_in ? (
+                <Button
+                  variant="secondary"
+                  onClick={() => onOpen({ kind: "mini-me", from: draft.id })}
+                >
+                  Duplicate
+                </Button>
+              ) : (
+                <>
+                  {id && !library.unreadable && (
+                    <ConfirmButton
+                      trigger={<Button variant="secondary" />}
+                      question={`Delete ${draft.name}? This can't be undone.`}
+                      onConfirm={remove}
+                    >
+                      Delete
+                    </ConfirmButton>
+                  )}
+                  <SaveButton
+                    saved="Saved Mini-Me"
+                    savedAt={savedAt}
+                    disabled={readOnly}
+                    onSave={save}
+                  />
+                </>
+              )}
+            </>
           }
           problems={problems}
           onBack={onBack}
