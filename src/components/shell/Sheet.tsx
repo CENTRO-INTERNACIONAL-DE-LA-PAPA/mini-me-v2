@@ -45,7 +45,9 @@ export function ToolSheet({
     >
       <header className="flex items-start gap-4 px-6 pt-6 pb-4">
         <div className="min-w-0 flex-1">
-          <h2 className="font-serif text-tool-title font-medium text-foreground">{title}</h2>
+          <h2 className="truncate font-serif text-tool-title font-medium text-foreground">
+            {title}
+          </h2>
           {meta && <p className="mt-1 text-meta text-muted-foreground">{meta}</p>}
         </div>
         <CloseButton label="Close" onClick={onClose} />
@@ -154,6 +156,7 @@ export function SheetPage({
   title,
   titleAction,
   description,
+  notice,
   actions,
   className,
   children,
@@ -162,6 +165,8 @@ export function SheetPage({
   /** Shown right after the title, such as its "…" menu. */
   titleAction?: ReactNode;
   description?: ReactNode;
+  /** Shown on the same line after `description`, such as a count with an action link. */
+  notice?: ReactNode;
   actions?: ReactNode;
   className?: string;
   children: ReactNode;
@@ -172,6 +177,7 @@ export function SheetPage({
         title={title}
         titleAction={titleAction}
         description={description}
+        notice={notice}
         actions={actions}
       />
       {children}
@@ -184,12 +190,14 @@ export function PageTitle({
   title,
   titleAction,
   description,
+  notice,
   actions,
   className,
 }: {
   title: ReactNode;
   titleAction?: ReactNode;
   description?: ReactNode;
+  notice?: ReactNode;
   actions?: ReactNode;
   className?: string;
 }) {
@@ -200,8 +208,15 @@ export function PageTitle({
         {titleAction}
         {actions && <HeaderActions>{actions}</HeaderActions>}
       </div>
-      {description && (
-        <p className="max-w-[560px] text-ui text-pretty text-muted-foreground">{description}</p>
+      {notice ? (
+        <div className="flex flex-wrap items-baseline gap-x-6 gap-y-1 text-ui text-muted-foreground">
+          {description && <p className="max-w-[560px] text-pretty">{description}</p>}
+          {notice}
+        </div>
+      ) : (
+        description && (
+          <p className="max-w-[560px] text-ui text-pretty text-muted-foreground">{description}</p>
+        )
       )}
     </div>
   );

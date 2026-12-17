@@ -7,7 +7,6 @@ import {
   TableRow,
 } from "@/components/ui/table";
 import { ComponentCard } from "./ComponentCard";
-import { Button } from "@/components/ui/button";
 import { ArrowDown, ArrowUp } from "lucide-react";
 import { useMemo, useState } from "react";
 import { cn } from "@/lib/utils";
@@ -17,6 +16,7 @@ import { ItemMenu, type MenuAction } from "../shell/ItemMenu";
 import type { RendererProps, Renderers } from "./types";
 import { FeatureButton } from "./featuring";
 import { useHeaderNotice } from "./HeaderNotice";
+import { EarlierVersionLink, EarlierVersionNote, SourceLink, useSourceFile } from "./sourceFile";
 import { ComponentLogicBand, ComponentLogicToggle } from "./logic";
 
 type Cell = string | number | boolean | null;
@@ -96,6 +96,7 @@ function TableView({
   projectId,
 }: Pick<RendererProps, "preview" | "sourceAssetId" | "componentId" | "projectId">) {
   const { columns, rows, title, total_rows, source } = preview as TableData;
+  const { name: sourceName, openVersions } = useSourceFile(sourceAssetId, source);
   /** What the last action did, or why it failed, shown in the header for a moment. */
   const notice = useHeaderNotice();
   const [logicOpen, setLogicOpen] = useState(false);
@@ -136,6 +137,28 @@ function TableView({
     }
   }
 
+  const footer =
+    total_rows !== undefined && total_rows > rows.length ? (
+      <p>
+        Showing {numberFormat.format(rows.length)} of {numberFormat.format(total_rows)} rows
+        {sourceName && (
+          <>
+            ; the full table is in{" "}
+            {openVersions ? (
+              <EarlierVersionLink name={sourceName} onOpen={openVersions} />
+            ) : projectId && sourceAssetId ? (
+              <SourceLink name={sourceName} onOpen={openSource} />
+            ) : (
+              <span className="font-medium text-ink-2">{sourceName}</span>
+            )}
+          </>
+        )}
+        .
+      </p>
+    ) : openVersions ? (
+      <EarlierVersionNote name={sourceName} onOpen={openVersions} />
+    ) : undefined;
+
   return (
     <ComponentCard
       render={<section />}
@@ -153,31 +176,7 @@ function TableView({
           <ItemMenu name={title ?? "this table"} actions={actions} />
         </>
       }
-      footer={
-        total_rows !== undefined &&
-        total_rows > rows.length && (
-          <p>
-            Showing {numberFormat.format(rows.length)} of {numberFormat.format(total_rows)} rows
-            {source && (
-              <>
-                ; the full table is in{" "}
-                {projectId && sourceAssetId ? (
-                  <Button
-                    variant="link"
-                    onClick={openSource}
-                    className="text-meta font-medium text-ink-2"
-                  >
-                    {source}
-                  </Button>
-                ) : (
-                  <span className="font-medium text-ink-2">{source}</span>
-                )}
-              </>
-            )}
-            .
-          </p>
-        )
-      }
+      footer={footer}
     >
       {logicOpen && <ComponentLogicBand componentId={componentId} />}
       {/* Wide tables scroll sideways inside the card instead of widening the reply. */}

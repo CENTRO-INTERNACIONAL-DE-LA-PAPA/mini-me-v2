@@ -11,6 +11,7 @@ use crate::documents::comments;
 use crate::error::{AppError, AppResult};
 use crate::projects::assets::import::{Added, Incoming, TakenChoice};
 use crate::projects::assets::{self, AssetOrigin};
+use crate::projects::versions;
 use crate::protocol::{AssetRef, new_id};
 use crate::sync::locked;
 
@@ -262,7 +263,129 @@ pub async fn list_project_files(
     state: State<'_, AppState>,
     project_id: Uuid,
 ) -> AppResult<Vec<assets::files::FileEntry>> {
-    assets::files::project_files(&*state.project(project_id)?)
+    let project = state.project(project_id)?;
+    let limit = state.settings().files.version_limit();
+    blocking("storage", move || {
+        assets::files::project_files(&project, limit)
+    })
+    .await?
+}
+
+#[tauri::command(rename_all = "snake_case")]
+pub async fn asset_versions(
+    state: State<'_, AppState>,
+    project_id: Uuid,
+    asset_id: Uuid,
+) -> AppResult<versions::AssetVersions> {
+    let project = state.project(project_id)?;
+    let limit = state.settings().files.version_limit();
+    blocking("storage", move || versions::list(&project, asset_id, limit)).await?
+}
+
+#[tauri::command(rename_all = "snake_case")]
+pub async fn restore_asset_version(
+    state: State<'_, AppState>,
+    project_id: Uuid,
+    asset_id: Uuid,
+    version_id: Uuid,
+) -> AppResult<versions::AssetVersions> {
+    let project = state.project(project_id)?;
+    let user = state.user();
+    let limit = state.settings().files.version_limit();
+    blocking("storage", move || {
+        versions::restore(&project, asset_id, version_id, &user, limit)
+    })
+    .await?
+}
+
+#[tauri::command(rename_all = "snake_case")]
+pub async fn open_asset_version(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    project_id: Uuid,
+    asset_id: Uuid,
+    version_id: Uuid,
+) -> AppResult<()> {
+    let project = state.project(project_id)?;
+    let path = blocking("storage", move || {
+        versions::open_copy(&project, asset_id, version_id)
+    })
+    .await??;
+    app.opener()
+        .open_path(path.to_string_lossy(), None::<&str>)
+        .map_err(|e| AppError::new("open_failed", e.to_string()))
+}
+
+#[tauri::command(rename_all = "snake_case")]
+pub async fn delete_asset_version(
+    state: State<'_, AppState>,
+    project_id: Uuid,
+    asset_id: Uuid,
+    version_id: Uuid,
+) -> AppResult<versions::AssetVersions> {
+    let project = state.project(project_id)?;
+    let limit = state.settings().files.version_limit();
+    blocking("storage", move || {
+        versions::delete_version(&project, asset_id, version_id, limit)
+    })
+    .await?
+}
+
+#[tauri::command(rename_all = "snake_case")]
+pub async fn delete_older_asset_versions(
+    state: State<'_, AppState>,
+    project_id: Uuid,
+    asset_id: Uuid,
+) -> AppResult<versions::AssetVersions> {
+    let project = state.project(project_id)?;
+    let limit = state.settings().files.version_limit();
+    blocking("storage", move || {
+        versions::delete_older(&project, asset_id, limit)
+    })
+    .await?
+}
+
+#[tauri::command(rename_all = "snake_case")]
+pub async fn keep_asset_versions(
+    state: State<'_, AppState>,
+    project_id: Uuid,
+    asset_id: Uuid,
+) -> AppResult<versions::AssetVersions> {
+    let project = state.project(project_id)?;
+    let limit = state.settings().files.version_limit();
+    blocking("storage", move || {
+        versions::keep_all(&project, asset_id, limit)
+    })
+    .await?
+}
+
+#[tauri::command(rename_all = "snake_case")]
+pub async fn conversation_file_versions(
+    state: State<'_, AppState>,
+    project_id: Uuid,
+    conversation_id: Uuid,
+) -> AppResult<Vec<versions::StaleFileRead>> {
+    let project = state.project(project_id)?;
+    blocking("storage", move || {
+        versions::stale_reads(&project, conversation_id)
+    })
+    .await?
+}
+
+#[tauri::command(rename_all = "snake_case")]
+pub async fn name_asset_version(
+    state: State<'_, AppState>,
+    project_id: Uuid,
+    asset_id: Uuid,
+    version_id: Uuid,
+    name: String,
+) -> AppResult<versions::AssetVersions> {
+    let project = state.project(project_id)?;
+    let limit = state.settings().files.version_limit();
+    blocking("storage", move || {
+        versions::name(&project, asset_id, version_id, &name, limit)
+    })
+    .await?
 }
 
 /// Keeps the extension.
@@ -296,7 +419,7 @@ pub async fn relink_asset(
     let path = file
         .into_path()
         .map_err(|e| AppError::invalid_input(e.to_string()))?;
-    assets::relink(&project, asset_id, &path).map(Some)
+    assets::relink(&project, asset_id, &path, &state.user()).map(Some)
 }
 
 /// Adds a copy of the file `asset_id` named "<name> copy".
@@ -320,7 +443,21 @@ pub async fn delete_asset(
         state.stop_replies(&project, thread.conversation_id)?;
         comments::delete(&project, thread.conversation_id)?;
     }
-    assets::delete(&project, asset_id)
+    blocking("storage", move || assets::delete(&project, asset_id)).await?
+}
+
+async fn checked_asset_path(
+    state: &AppState,
+    project_id: Uuid,
+    asset_id: Uuid,
+) -> AppResult<PathBuf> {
+    let project = state.project(project_id)?;
+    blocking("storage", move || -> AppResult<PathBuf> {
+        let path = assets::file_path(&project, asset_id)?;
+        versions::check(&project, asset_id)?;
+        Ok(path)
+    })
+    .await?
 }
 
 /// In the system's file manager.
@@ -331,7 +468,7 @@ pub async fn reveal_asset(
     project_id: Uuid,
     asset_id: Uuid,
 ) -> AppResult<()> {
-    let path = assets::file_path(&*state.project(project_id)?, asset_id)?;
+    let path = checked_asset_path(&state, project_id, asset_id).await?;
     app.opener()
         .reveal_item_in_dir(path)
         .map_err(|e| AppError::new("open_failed", e.to_string()))
@@ -344,7 +481,7 @@ pub async fn open_asset(
     project_id: Uuid,
     asset_id: Uuid,
 ) -> AppResult<()> {
-    let path = assets::file_path(&*state.project(project_id)?, asset_id)?;
+    let path = checked_asset_path(&state, project_id, asset_id).await?;
     app.opener()
         .open_path(path.to_string_lossy(), None::<&str>)
         .map_err(|e| AppError::new("open_failed", e.to_string()))

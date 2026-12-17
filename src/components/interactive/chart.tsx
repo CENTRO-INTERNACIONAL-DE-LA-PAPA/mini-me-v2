@@ -7,6 +7,7 @@ import { FeatureButton } from "./featuring";
 import { ComponentLogicBand, ComponentLogicToggle } from "./logic";
 import { api } from "../../api";
 import { useHeaderNotice } from "./HeaderNotice";
+import { EarlierVersionNote, useSourceFile } from "./sourceFile";
 import { announceFilesChanged } from "../../hooks/useFilesChanged";
 import { ItemMenu, type MenuAction } from "../shell/ItemMenu";
 import {
@@ -29,14 +30,16 @@ const PALETTE = SERIES_TOKENS.map((name) => `var(${name})`);
 /** A chart card: title, figure, sample note, and a legend that hides and shows values. */
 function ChartView({
   preview,
+  sourceAssetId,
   color,
   componentId,
   projectId,
-}: Pick<RendererProps, "preview" | "color" | "componentId" | "projectId">) {
+}: Pick<RendererProps, "preview" | "sourceAssetId" | "color" | "componentId" | "projectId">) {
   const chart = useMemo(() => parseChart(preview), [preview]);
   const legend = useMemo(() => legendOf(chart), [chart]);
   const [state, dispatch] = useReducer(chartReducer(legend), initialState);
   const sample = sampleOf(chart);
+  const source = useSourceFile(sourceAssetId);
   const first = chart.description.colour ?? color ?? "var(--primary)";
   const notice = useHeaderNotice();
   const [logicOpen, setLogicOpen] = useState(false);
@@ -75,11 +78,18 @@ function ChartView({
         </>
       }
       footer={
-        sample && (
-          <p>
-            Sample of {numberFormat.format(sample.shown)} of {numberFormat.format(sample.total)}{" "}
-            points
-          </p>
+        (sample || source.openVersions) && (
+          <div className="flex flex-wrap items-baseline gap-x-4 gap-y-1">
+            {sample && (
+              <p>
+                Sample of {numberFormat.format(sample.shown)} of {numberFormat.format(sample.total)}{" "}
+                points
+              </p>
+            )}
+            {source.openVersions && (
+              <EarlierVersionNote name={source.name} onOpen={source.openVersions} />
+            )}
+          </div>
         )
       }
     >
@@ -122,7 +132,13 @@ function ChartView({
 }
 
 export const renderers: Renderers = {
-  2: ({ preview, color, componentId, projectId }) => (
-    <ChartView preview={preview} color={color} componentId={componentId} projectId={projectId} />
+  2: ({ preview, sourceAssetId, color, componentId, projectId }) => (
+    <ChartView
+      preview={preview}
+      sourceAssetId={sourceAssetId}
+      color={color}
+      componentId={componentId}
+      projectId={projectId}
+    />
   ),
 };

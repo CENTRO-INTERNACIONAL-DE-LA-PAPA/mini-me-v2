@@ -13,6 +13,7 @@ import { ReferenceChip } from "./ReferenceChip";
 import { useProjectFile } from "./existingFiles";
 import { fileMaker } from "./fileDetail";
 import { MissingFileChip } from "./MissingFileChip";
+import { useStaleFileRead } from "./staleFileReads";
 
 function useShownFile(id: string | null, name: string, sizeBytes: number | undefined) {
   const current = useProjectFile(id);
@@ -43,19 +44,21 @@ export function FileChip({
   onOpen?: () => void;
 }) {
   const shown = useShownFile(id, name, sizeBytes);
+  const stale = useStaleFileRead(id);
   if (shown.missing) return <MissingFileChip relink={shown.relink}>{name}</MissingFileChip>;
+  const label = stale
+    ? `${shown.name} (Earlier version)`
+    : sizeBytes === undefined || shown.size === undefined
+      ? shown.name
+      : `${shown.name} (${formatSize(shown.size)})`;
   return (
     <ReferenceChip
       icon={shown.icon}
       miniMe={shown.maker}
-      title={onOpen ? shown.openTitle : shown.maker?.name}
-      onOpen={onOpen}
+      title={stale ? "View earlier version" : onOpen ? shown.openTitle : shown.maker?.name}
+      onOpen={stale ? stale.openVersions : onOpen}
     >
-      <span className="min-w-0 truncate">
-        {sizeBytes === undefined || shown.size === undefined
-          ? shown.name
-          : `${shown.name} (${formatSize(shown.size)})`}
-      </span>
+      <span className="min-w-0 truncate">{label}</span>
     </ReferenceChip>
   );
 }
@@ -72,15 +75,17 @@ export function FileCard({
   onOpen: () => void;
 }) {
   const shown = useShownFile(id, name, sizeBytes);
+  const stale = useStaleFileRead(id);
   if (shown.missing) return <MissingFileChip relink={shown.relink}>{name}</MissingFileChip>;
   return (
-    <Hint label={shown.openTitle}>
+    <Hint label={stale ? "View earlier version" : shown.openTitle}>
       <FileCardView
         icon={shown.icon}
         maker={shown.maker}
         name={shown.name}
+        note={stale ? "(Earlier version)" : undefined}
         sizeBytes={shown.size}
-        render={<button type="button" onClick={onOpen} />}
+        render={<button type="button" onClick={stale ? stale.openVersions : onOpen} />}
         className="cursor-pointer text-left transition-colors duration-150 ease-out hover:bg-press-hover focus-visible:outline-2 focus-visible:outline-ring"
       />
     </Hint>
@@ -92,6 +97,7 @@ export function FileCardView({
   leading,
   maker,
   name,
+  note,
   sizeBytes,
   render,
   className,
@@ -101,6 +107,7 @@ export function FileCardView({
   leading?: ReactNode;
   maker?: MiniMe;
   name: string;
+  note?: string;
   sizeBytes?: number;
   render?: ReactElement;
   className?: string;
@@ -116,7 +123,9 @@ export function FileCardView({
     >
       {leading ?? <FileMark miniMe={maker} icon={icon} className="size-4.5" />}
       <span className="grid min-w-0 flex-1">
-        <span className="truncate font-medium text-foreground">{name}</span>
+        <span className="truncate font-medium text-foreground">
+          {note ? `${name} ${note}` : name}
+        </span>
         <span className="text-meta text-muted-foreground">
           <MetaParts
             parts={[sizeBytes === undefined ? undefined : formatSize(sizeBytes), extension]}

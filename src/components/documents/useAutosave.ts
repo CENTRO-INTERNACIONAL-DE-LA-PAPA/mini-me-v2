@@ -15,37 +15,93 @@ export function useAutosave(
 ) {
   const [editedAt, setEditedAt] = useState<number | null>(null);
   const pending = useRef<number | null>(null);
+  // Edited since the last load or versioned save, so closing records a version even after a
+  // typing save.
+  const dirty = useRef(false);
+  const closed = useRef(false);
 
-  /** Saves the source; resolves false when the save failed, which the view then reports. */
-  const save = useCallback(async () => {
-    if (pending.current !== null) {
-      window.clearTimeout(pending.current);
-      pending.current = null;
-    }
-    const editor = view.current;
-    if (!editor || !editor.state.facet(EditorView.editable)) return true;
-    try {
+  /** Saves the source, recording a version when `recordVersion` is true; resolves false when the
+   * save failed, which the view then reports. */
+  const save = useCallback(
+    async (recordVersion = false) => {
+      if (pending.current !== null) {
+        window.clearTimeout(pending.current);
+        pending.current = null;
+      }
+      const editor = view.current;
+      if (!editor || !editor.state.facet(EditorView.editable)) return true;
       const text = editor.state.doc.toString();
-      await api.saveDocument(projectId, assetId, text, savedAnchors(editor.state));
-      setEditedAt(Date.now());
-      setError(null);
-      return true;
-    } catch (e) {
-      setError(`Not saved: ${errorMessage(e)}`);
-      return false;
-    }
-  }, [view, projectId, assetId, setError]);
+      const anchors = savedAnchors(editor.state);
+      try {
+        await api.saveDocument(projectId, assetId, text, anchors, recordVersion);
+        if (recordVersion && (!view.current || view.current.state.doc.toString() === text)) {
+          dirty.current = false;
+        }
+        setEditedAt(Date.now());
+        setError(null);
+        return true;
+      } catch (e) {
+        setError(`Not saved: ${errorMessage(e)}`);
+        return false;
+      }
+    },
+    [view, projectId, assetId, setError],
+  );
   const saveRef = useRef(save);
   saveRef.current = save;
 
   const schedule = useCallback(() => {
+    dirty.current = true;
     if (pending.current !== null) window.clearTimeout(pending.current);
     pending.current = window.setTimeout(() => void saveRef.current(), SAVE_DELAY_MS);
   }, []);
 
-  const flush = useCallback(() => {
-    if (pending.current !== null) void saveRef.current();
+  const reset = useCallback(() => {
+    if (pending.current !== null) {
+      window.clearTimeout(pending.current);
+      pending.current = null;
+    }
+    dirty.current = false;
   }, []);
 
-  return { editedAt, setEditedAt, save, schedule, flush };
+  const markVersioned = useCallback(
+    (savedText: string) => {
+      if (view.current?.state.doc.toString() === savedText) dirty.current = false;
+    },
+    [view],
+  );
+
+  const saveIfDirty = useCallback(async () => {
+    if (!dirty.current && pending.current === null) return true;
+    return save(true);
+  }, [save]);
+
+  /** Resolves false when the document should stay open, because its save failed. */
+  const saveOnClose = useCallback(async () => {
+    if (closed.current) return false;
+    closed.current = true;
+    const saved = await saveIfDirty();
+    if (!saved) closed.current = false;
+    return saved;
+  }, [saveIfDirty]);
+
+  const flush = useCallback(() => {
+    // `saveRef` reads editor state synchronously before its first await, so running before
+    // `editor.destroy()` is safe.
+    if (!closed.current && (pending.current !== null || dirty.current)) {
+      void saveRef.current(true);
+    }
+  }, []);
+
+  return {
+    editedAt,
+    setEditedAt,
+    save,
+    schedule,
+    flush,
+    reset,
+    markVersioned,
+    saveIfDirty,
+    saveOnClose,
+  };
 }

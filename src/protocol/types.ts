@@ -250,6 +250,44 @@ export interface FileEntry extends AssetRef {
   added_by: Author | null;
   /** The Conversations that attach or reference the Asset, in the order it first appeared. */
   used_in: ConversationRef[];
+  /** Undeleted ones only. */
+  version_count: number;
+  current_version: number;
+  version_limit_due: boolean;
+}
+
+type VersionReason = "added" | "saved" | "replaced" | "changed_outside" | "restored";
+
+export interface AssetVersion {
+  id: Uuid;
+  number: number;
+  size_bytes: number;
+  created_at: number;
+  author: Author | null;
+  reason: VersionReason;
+  restored_from: number | null;
+  name: string | null;
+  /** True when deleted or when its stored content is missing from `assets/.versions/`. */
+  deleted: boolean;
+  current: boolean;
+}
+
+export interface AssetVersions {
+  asset_id: Uuid;
+  asset_name: string;
+  /** Distinct undeleted stored content on disk, in bytes. */
+  stored_bytes: number;
+  limit_due: boolean;
+  /** Newest first. */
+  versions: AssetVersion[];
+}
+
+export interface StaleFileRead {
+  message_id: Uuid;
+  asset_id: Uuid;
+  asset_name: string;
+  version_id: Uuid;
+  version_number: number;
 }
 
 /** A search of CIP Dataverse's datasets: keywords, optional years of publication, and how
@@ -536,6 +574,11 @@ export type CodeApproval = "ask" | "automatic";
 export interface HomeSettings {
   /** Whether the Mini-Mes appear on Home on their own. */
   show_mini_mes: boolean;
+}
+
+export interface FilesSettings {
+  version_limit: number;
+  min_version_limit: number;
 }
 
 type Trouble = "unconfigured" | "insecure" | "keychain" | "offline" | "unwritable" | "unanswerable";

@@ -6,11 +6,13 @@ use uuid::Uuid;
 
 use crate::error::{AppError, AppResult};
 use crate::projects::store::{Project, ProjectState};
+use crate::projects::versions;
 use crate::protocol::{AssetRef, Author, new_id};
 
 use super::names::{check_name, free_name};
 use super::{
-    AssetOrigin, AssetSource, is_present, media_type_of, named, refill, register, rel_path, store,
+    AssetOrigin, AssetSource, Content, is_present, media_type_of, named, refill, register,
+    rel_path, store,
 };
 
 /// Copies a file the user picked into the Project; the original is only read.
@@ -125,7 +127,13 @@ fn refill_from(
     existing: (AssetRef, String),
     incoming: &Incoming,
 ) -> AppResult<AssetRef> {
-    refill(project, existing, |to| std::fs::copy(&incoming.source, to))
+    refill(
+        project,
+        existing,
+        Content::File(&incoming.source),
+        incoming.kind,
+        &incoming.author,
+    )
 }
 
 /// Assets downloaded from CIP's Dataverse, keyed by their file ID there.
@@ -173,26 +181,36 @@ fn copy_in(project: &Project, incoming: &Incoming) -> AppResult<AssetRef> {
     if let Some(parent) = destination.parent() {
         std::fs::create_dir_all(parent)?;
     }
-    let size_bytes = std::fs::copy(&incoming.source, &destination)? as i64;
-    let media_type = media_type_of(&name);
+    std::fs::copy(&incoming.source, &destination)?;
+    register_copy(project, incoming, name, &rel_path).inspect_err(|_| {
+        let _ = std::fs::remove_file(&destination);
+    })
+}
+
+fn register_copy(
+    project: &Project,
+    incoming: &Incoming,
+    name: String,
+    rel_path: &str,
+) -> AppResult<AssetRef> {
+    let path = project.paths.resolve(rel_path)?;
+    let stored = versions::keep_file(project, &path)?;
+    let mtime = versions::file_mtime(&path);
     let asset = AssetRef {
         id: new_id(),
+        media_type: media_type_of(&name),
         name,
-        media_type,
-        size_bytes,
+        size_bytes: stored.size_bytes,
     };
-    let source = (incoming.kind, &incoming.author);
     register(
         project,
         asset,
-        source,
-        &rel_path,
+        (incoming.kind, &incoming.author),
+        rel_path,
         incoming.origin.as_ref(),
         false,
+        (&stored, mtime),
     )
-    .inspect_err(|_| {
-        let _ = std::fs::remove_file(&destination);
-    })
 }
 
 /// Skips folders. Every path must be one of `dropped`, the paths the OS reported for the latest
@@ -232,4 +250,148 @@ pub fn import_bytes(
         (AssetSource::Upload, user),
         false,
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use rusqlite::params;
+
+    use super::super::{file_path, replace_or_write_generated};
+    use super::*;
+    use crate::projects::test_support::{temp_project, user};
+
+    #[test]
+    fn replace_keeps_prior_content_including_outside_edits() {
+        #[derive(Debug, PartialEq)]
+        struct Recorded {
+            number: i64,
+            reason: String,
+            author_kind: Option<String>,
+            bytes: Vec<u8>,
+        }
+        struct Row {
+            number: i64,
+            hash: String,
+            reason: String,
+            author_kind: Option<String>,
+        }
+
+        let (dir, project) = temp_project();
+        let history = |asset_id: Uuid| -> Vec<Recorded> {
+            let rows: Vec<Row> = {
+                let state = project.lock();
+                let mut stmt = state
+                    .conn
+                    .prepare(
+                        "SELECT number, hash, reason, author_kind FROM asset_versions \
+                         WHERE asset_id = ?1 ORDER BY number",
+                    )
+                    .unwrap();
+                let mapped = stmt
+                    .query_map(params![asset_id.to_string()], |row| {
+                        Ok(Row {
+                            number: row.get(0)?,
+                            hash: row.get(1)?,
+                            reason: row.get(2)?,
+                            author_kind: row.get(3)?,
+                        })
+                    })
+                    .unwrap();
+                mapped.collect::<Result<_, _>>().unwrap()
+            };
+            rows.into_iter()
+                .map(|row| {
+                    let hash = versions::Hash::parse(&row.hash).unwrap();
+                    let bytes =
+                        std::fs::read(versions::content_path(&project, &hash).unwrap()).unwrap();
+                    Recorded {
+                        number: row.number,
+                        reason: row.reason,
+                        author_kind: row.author_kind,
+                        bytes,
+                    }
+                })
+                .collect()
+        };
+        let expected =
+            |number: i64, reason: &str, author_kind: Option<&str>, bytes: &[u8]| Recorded {
+                number,
+                reason: reason.into(),
+                author_kind: author_kind.map(str::to_string),
+                bytes: bytes.to_vec(),
+            };
+
+        let incoming = dir.path().join("field-trial.csv");
+        std::fs::write(&incoming, b"original").unwrap();
+        let Added::Stored(asset) = import(&project, &incoming, &user()).unwrap() else {
+            panic!("expected new asset");
+        };
+
+        let replace_with = |bytes: &[u8]| {
+            std::fs::write(&incoming, bytes).unwrap();
+            let Added::Taken(taken) = import(&project, &incoming, &user()).unwrap() else {
+                panic!("expected taken name");
+            };
+            resolve_taken(&project, taken, TakenChoice::Replace)
+                .unwrap()
+                .unwrap()
+        };
+
+        replace_with(b"replaced-1");
+        let path = file_path(&project, asset.id).unwrap();
+        assert_eq!(std::fs::read(&path).unwrap(), b"replaced-1");
+        assert_eq!(
+            history(asset.id),
+            vec![
+                expected(1, "added", Some("user"), b"original"),
+                expected(2, "replaced", Some("user"), b"replaced-1"),
+            ]
+        );
+
+        replace_with(b"replaced-1");
+        assert_eq!(history(asset.id).len(), 2);
+
+        // Same byte length as `b"replaced-1"` (10 bytes), written outside Mini-Me without a check.
+        std::fs::write(&path, b"excel-edit").unwrap();
+        replace_with(b"replaced-2");
+        assert_eq!(std::fs::read(&path).unwrap(), b"replaced-2");
+        assert_eq!(
+            history(asset.id),
+            vec![
+                expected(1, "added", Some("user"), b"original"),
+                expected(2, "replaced", Some("user"), b"replaced-1"),
+                expected(3, "changed_outside", None, b"excel-edit"),
+                expected(4, "replaced", Some("user"), b"replaced-2"),
+            ]
+        );
+
+        let pdf = replace_or_write_generated(
+            &project,
+            "report.pdf",
+            "application/pdf",
+            b"%PDF-1",
+            &user(),
+        )
+        .unwrap();
+        let pdf_again = replace_or_write_generated(
+            &project,
+            "report.pdf",
+            "application/pdf",
+            b"%PDF-2",
+            &user(),
+        )
+        .unwrap();
+        assert_eq!(pdf_again.id, pdf.id);
+        assert_eq!(
+            std::fs::read(file_path(&project, pdf.id).unwrap()).unwrap(),
+            b"%PDF-2"
+        );
+        assert_eq!(
+            history(pdf.id),
+            vec![
+                expected(1, "saved", Some("user"), b"%PDF-1"),
+                expected(2, "saved", Some("user"), b"%PDF-2"),
+            ]
+        );
+    }
 }

@@ -15,12 +15,14 @@ export function FileMenu({
   projectId,
   file,
   onOpen,
+  onVersions,
   onChanged,
   className,
 }: {
   projectId: string;
-  file: { id: string; name: string };
+  file: { id: string; name: string; version_count?: number };
   onOpen: () => void;
+  onVersions: () => void;
   onChanged: () => void;
   className?: string;
 }) {
@@ -34,6 +36,7 @@ export function FileMenu({
         { label: "Open", onSelect: onOpen },
         { label: "Show in folder", onSelect: () => api.revealAsset(projectId, file.id) },
         { label: "Duplicate", onSelect: () => then(api.duplicateAsset(projectId, file.id)) },
+        { label: "Versions", onSelect: onVersions },
       ]}
       rename={{
         current: stem,
@@ -42,6 +45,10 @@ export function FileMenu({
       }}
       remove={{
         question: `Delete ${file.name}? It is removed from the Project's folder. This can't be undone.`,
+        warning:
+          file.version_count && file.version_count > 1
+            ? `All ${file.version_count} versions will be deleted too.`
+            : undefined,
         onDelete: () => then(api.deleteAsset(projectId, file.id)),
       }}
     />

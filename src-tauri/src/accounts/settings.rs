@@ -16,6 +16,8 @@ use crate::protocol::{Origin, new_id, now_ms};
 use crate::sidecar::link::{ApiFormat, CallModel};
 
 const FILE_NAME: &str = "settings.json";
+pub const DEFAULT_VERSION_LIMIT: u32 = 15;
+pub const MIN_VERSION_LIMIT: u32 = 5;
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Settings {
@@ -50,6 +52,8 @@ pub struct Settings {
     pub feature_flags: Vec<StoredFlag>,
     #[serde(default)]
     pub code_approval: CodeApproval,
+    #[serde(default)]
+    pub files: FilesSettings,
     #[serde(default = "sharing_by_default")]
     pub share_usage_data: bool,
     /// When sharing was last turned on, in Unix ms; anything queued earlier is never sent.
@@ -82,6 +86,37 @@ pub enum CodeApproval {
     #[default]
     Ask,
     Automatic,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct FilesSettings {
+    /// Undeleted versions a file reaches before Mini-Me asks what to keep.
+    pub version_limit: u32,
+}
+
+impl Default for FilesSettings {
+    fn default() -> Self {
+        Self {
+            version_limit: DEFAULT_VERSION_LIMIT,
+        }
+    }
+}
+
+impl FilesSettings {
+    pub fn version_limit(&self) -> u32 {
+        self.version_limit.max(MIN_VERSION_LIMIT)
+    }
+
+    pub fn set_version_limit(&mut self, limit: u32) -> AppResult<()> {
+        if limit < MIN_VERSION_LIMIT {
+            return Err(AppError::invalid_input(format!(
+                "The version limit must be at least {MIN_VERSION_LIMIT}."
+            )));
+        }
+        self.version_limit = limit;
+        Ok(())
+    }
 }
 
 /// How Home looks.
@@ -221,6 +256,7 @@ impl Settings {
             onboarding_done: false,
             feature_flags: Vec::new(),
             code_approval: CodeApproval::Ask,
+            files: FilesSettings::default(),
             share_usage_data: true,
             sharing_since: None,
             telemetry_installation_id: None,

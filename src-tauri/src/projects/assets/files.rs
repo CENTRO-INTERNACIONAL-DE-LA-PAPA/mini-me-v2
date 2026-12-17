@@ -6,9 +6,10 @@ use uuid::Uuid;
 use crate::error::AppResult;
 use crate::projects::db;
 use crate::projects::store::{Project, ProjectState, parse_id, unreadable};
+use crate::projects::versions;
 use crate::protocol::{AssetRef, Author, TextComponent, TextComponentKind};
 
-use super::{AssetOrigin, AssetSource, author, keep_size};
+use super::{AssetOrigin, AssetSource, author};
 
 /// An Asset as the Project's Files screen lists it.
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -26,6 +27,11 @@ pub struct FileEntry {
     pub added_by: Option<Author>,
     /// Conversations whose messages attach or reference the Asset, in order of first appearance.
     pub used_in: Vec<ConversationRef>,
+    /// Undeleted ones only.
+    pub version_count: i64,
+    pub current_version: i64,
+    /// True when undeleted versions reached the configured limit since the last Keep-all answer.
+    pub version_limit_due: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -36,10 +42,19 @@ pub struct ConversationRef {
 
 /// Every Asset of the Project the user can see, newest first, with who added it and where it is
 /// used.
-pub fn project_files(project: &Project) -> AppResult<Vec<FileEntry>> {
+pub fn project_files(project: &Project, version_limit: u32) -> AppResult<Vec<FileEntry>> {
+    let rows = visible_asset_rows(&project.lock())?;
+    let mut entries = file_entries(project, rows)?;
     let state = project.lock();
-    let mut entries = file_entries(project, &state)?;
     add_used_in(&state, &mut entries)?;
+    let summaries = versions::summaries(&state, version_limit)?;
+    for entry in &mut entries {
+        if let Some(summary) = summaries.get(&entry.asset.id) {
+            entry.version_count = summary.count;
+            entry.current_version = summary.current_number;
+            entry.version_limit_due = summary.limit_due;
+        }
+    }
     Ok(entries)
 }
 
@@ -55,8 +70,7 @@ struct AssetRow {
     origin: Option<String>,
 }
 
-/// Every Asset the user can see whose file exists, newest first, with `used_in` left empty.
-fn file_entries(project: &Project, state: &ProjectState) -> AppResult<Vec<FileEntry>> {
+fn visible_asset_rows(state: &ProjectState) -> AppResult<Vec<AssetRow>> {
     let mut stmt = state.conn.prepare(
         "SELECT id, name, media_type, source, created_at, rel_path, \
          added_by_kind, added_by_id, origin FROM assets WHERE hidden = 0 \
@@ -75,24 +89,28 @@ fn file_entries(project: &Project, state: &ProjectState) -> AppResult<Vec<FileEn
             origin: row.get(8)?,
         })
     })?;
+    Ok(rows.collect::<Result<_, _>>()?)
+}
+
+/// Every Asset the user can see whose file exists, newest first, with `used_in` left empty.
+fn file_entries(project: &Project, rows: Vec<AssetRow>) -> AppResult<Vec<FileEntry>> {
     let mut entries = Vec::new();
     for row in rows {
-        let row = row?;
         let id = parse_id(&row.id, "ID")?;
-        let metadata = project
+        let size_bytes = match versions::check(project, id) {
+            Ok(Some(size_bytes)) => size_bytes,
+            Ok(None) => continue,
+            Err(error) if error.code == "not_found" => continue,
+            Err(error) => return Err(error),
+        };
+        let modified_at = project
             .paths
             .resolve(&row.rel_path)
             .ok()
-            .and_then(|path| std::fs::metadata(path).ok());
-        let modified_at = metadata
-            .as_ref()
+            .and_then(|path| std::fs::metadata(path).ok())
             .and_then(|m| m.modified().ok())
             .and_then(|time| time.duration_since(std::time::UNIX_EPOCH).ok())
             .map(|since| since.as_millis() as i64);
-        let Some(metadata) = metadata else {
-            continue;
-        };
-        let size_bytes = keep_size(state, id, metadata.len() as i64)?;
         entries.push(FileEntry {
             asset: AssetRef {
                 id,
@@ -106,6 +124,9 @@ fn file_entries(project: &Project, state: &ProjectState) -> AppResult<Vec<FileEn
             modified_at,
             added_by: author(row.added_by_kind, row.added_by_id),
             used_in: Vec::new(),
+            version_count: 0,
+            current_version: 0,
+            version_limit_due: false,
         });
     }
     Ok(entries)

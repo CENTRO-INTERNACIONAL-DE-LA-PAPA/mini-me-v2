@@ -73,9 +73,17 @@ Mini-Mes read CSV, TSV and Excel (`.xlsx`) tables; PDFs and images are not read 
 document (`.qmd`) opens in Mini-Me's document view rather than another app.
 
 Each file has a **…** menu, in Files and in the Overview's outputs, to **Open** it, **Show in
-folder**, **Duplicate** it ("<name> copy"), **Rename** it (the extension stays) or **Delete** it,
-which asks first and removes it from the Project's folder. Messages that mentioned a deleted file
-show "(Deleted)" after its name.
+folder**, **Duplicate** it ("<name> copy"), view its **Versions**, **Rename** it (the extension
+stays) or **Delete** it, which asks first and removes it and its versions from the Project's folder.
+Messages that mentioned a deleted file show "(Deleted)" after its name.
+
+Every file keeps its **Original** and earlier versions whenever it is replaced, edited outside
+Mini-Me, exported again as PDF, or closed after editing in the document view. Click a file's
+version badge in Files, pick **Versions** from its **…** menu, or click **Versions** in an open
+document to open a read-only copy of an earlier version, name it, restore it (adding a new version)
+or delete older versions; the Original is always kept, and you can change when Mini-Me asks to
+clean up older versions in **Settings → General → Files**. Replies and tables or charts that read
+a file before it changed show "(Earlier version)" and open its Versions sheet at that version.
 
 ## Conversations and Projects
 
@@ -179,7 +187,8 @@ for new papers or theories, not about earlier results.
 
 Profiler, Validator, Curator, Linker and Plotter work on your tables on your computer.
 pandas and pointblank compute every number, check and chart; the AI model only chooses what
-to run. Cleaned and joined tables are saved as new files; the original is never changed.
+to run. Cleaned and joined tables are saved as new files, and every file keeps its Original and
+earlier versions in Versions.
 Without a `#`, they use the file your message seems to mean, also when it points to a table or
 chart made from that file ("@Plotter make that chart a bar chart"), and the reply names the
 file it used.

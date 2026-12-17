@@ -5,7 +5,7 @@ import { memo, useCallback, useMemo, useState } from "react";
 import { errorMessage } from "../../api";
 import type { MessageView, Reaction } from "../../protocol/eventStore";
 import { segments } from "../../protocol/references";
-import type { LogicEntry, MessageStep, MiniMe } from "../../protocol/types";
+import type { Component, LogicEntry, MessageStep, MiniMe, Uuid } from "../../protocol/types";
 import { formatClock } from "../../lib/format";
 import { approvalState } from "../interactive/approval";
 import { ComponentCard } from "../interactive/ComponentCard";
@@ -16,7 +16,8 @@ import { Markdown } from "./Markdown";
 import { MiniMeAvatar } from "../minime/MiniMeAvatar";
 import { MiniMePill } from "../minime/MiniMePill";
 import { MiniMeSurface } from "../minime/MiniMeSurface";
-import { FileCard } from "./FileChip";
+import { FileCard, FileChip } from "./FileChip";
+import { ReplyFileReadsProvider, useReplyStaleReads } from "./staleFileReads";
 import { TextComponentChip } from "./TextComponentChip";
 import { useDeveloperMode } from "../../hooks/useDeveloperMode";
 import { useShowDebug } from "../../hooks/useShowDebug";
@@ -66,6 +67,27 @@ function author(message: MessageView, miniMes: MiniMe[]): { name: string; miniMe
   }
 }
 
+/** Asset IDs already represented by a chip, card or component source inside this reply. */
+function shownReadIds(message: MessageView, components: Component[]): Set<Uuid> {
+  const ids = new Set<Uuid>();
+  for (const asset of message.attachments) ids.add(asset.id);
+  for (const component of message.text_components) {
+    if (component.kind === "asset") ids.add(component.id);
+  }
+  for (const component of components) {
+    if ((component.kind === "table" || component.kind === "chart") && component.source_asset_id) {
+      ids.add(component.source_asset_id);
+    }
+    if (component.kind === "code-output") {
+      const saved = (component.preview as { saved?: { asset_id?: string }[] } | null)?.saved ?? [];
+      for (const file of saved) {
+        if (file.asset_id) ids.add(file.asset_id);
+      }
+    }
+  }
+  return ids;
+}
+
 // Memoised: the Conversation's state keeps each unchanged message the same object, so only
 // the messages an event changed render again.
 export const MessageItem = memo(function MessageItem({
@@ -79,6 +101,7 @@ export const MessageItem = memo(function MessageItem({
   const miniMes = useMiniMes();
   const developer = useDeveloperMode();
   const showDebug = useShowDebug();
+  const replyReads = useReplyStaleReads(message.id);
   const { name, miniMe: authorMiniMe } = author(message, miniMes);
 
   const miniMe = (id: string) => miniMes.find((m) => m.id === id);
@@ -199,105 +222,116 @@ export const MessageItem = memo(function MessageItem({
   }
 
   const debugged = !compact && developer && showDebug;
+  const shownIds = shownReadIds(message, shown);
+  const extraStaleReads = [...replyReads.values()].filter((read) => !shownIds.has(read.asset_id));
 
   return (
     <div className="flex flex-col gap-2">
       <ReplyLogicContext.Provider value={replyLogic}>
-        <MiniMeSurface
-          miniMe={authorMiniMe}
-          render={<article />}
-          data-message-id={message.id}
-          className={cn(
-            "relative flex flex-col text-foreground",
-            compact ? "gap-3 p-3" : "gap-3 p-4",
-          )}
-        >
-          <header className="flex items-center gap-3 text-meta">
-            <MiniMeAvatar
-              miniMe={authorMiniMe}
-              size={compact ? 20 : 40}
-              working={message.status === "streaming"}
-            />
-            <strong className="font-serif text-name font-medium text-foreground">{name}</strong>
-            <span className="text-mm-ink">
-              <MetaParts parts={[time, message.status !== "failed" && status]} />
-            </span>
-            {message.status === "failed" && <span className="text-destructive">{status}</span>}
-          </header>
-          {showsProgress(message.steps) && (
-            <WorkflowProgress
-              steps={message.steps}
-              components={message.components}
-              replyStatus={message.status}
-              color={authorMiniMe?.colors.solid}
-              onShowSteps={onToggleSteps && (() => onToggleSteps(message.id))}
-              stepsShown={stepsShown}
-              selected={selectedStep ? selected : null}
-              onSelect={setSelected}
-            />
-          )}
-          {selectedStep ? (
-            selectedApproval ? (
-              <WrittenAnswer approval={selectedApproval} />
-            ) : (
-              <>
-                {selectedStep.output && (
-                  <Markdown content={selectedStep.output} miniMes={miniMes} onOpenAsset={open} />
-                )}
-                {selectedComponents.length > 0 && (
-                  <div className="flex min-w-0 flex-col gap-3">
-                    <StepComponents
-                      components={selectedComponents}
-                      projectId={projectId}
-                      messageId={message.id}
-                      replyStatus={message.status}
-                      color={authorMiniMe?.colors.solid}
-                    />
-                  </div>
-                )}
-              </>
-            )
-          ) : /* A reply with no text yet, or none at all, leaves no empty block to space around. */
-          message.author.kind === "mini_me" ? (
-            message.content.trim() !== "" && (
-              <Markdown
-                content={message.content}
-                textComponents={message.text_components}
-                miniMes={miniMes}
-                onOpenAsset={open}
+        <ReplyFileReadsProvider messageId={message.id}>
+          <MiniMeSurface
+            miniMe={authorMiniMe}
+            render={<article />}
+            data-message-id={message.id}
+            className={cn(
+              "relative flex flex-col text-foreground",
+              compact ? "gap-3 p-3" : "gap-3 p-4",
+            )}
+          >
+            <header className="flex items-center gap-3 text-meta">
+              <MiniMeAvatar
+                miniMe={authorMiniMe}
+                size={compact ? 20 : 40}
+                working={message.status === "streaming"}
               />
-            )
-          ) : (
-            text
-          )}
-          {!selectedStep && shown.length > 0 && (
-            <div className="flex min-w-0 flex-col gap-3">
-              <StepComponents
-                components={shown}
-                projectId={projectId}
-                messageId={message.id}
+              <strong className="font-serif text-name font-medium text-foreground">{name}</strong>
+              <span className="text-mm-ink">
+                <MetaParts parts={[time, message.status !== "failed" && status]} />
+              </span>
+              {message.status === "failed" && <span className="text-destructive">{status}</span>}
+            </header>
+            {showsProgress(message.steps) && (
+              <WorkflowProgress
+                steps={message.steps}
+                components={message.components}
                 replyStatus={message.status}
                 color={authorMiniMe?.colors.solid}
+                onShowSteps={onToggleSteps && (() => onToggleSteps(message.id))}
+                stepsShown={stepsShown}
+                selected={selectedStep ? selected : null}
+                onSelect={setSelected}
               />
-            </div>
-          )}
-          {message.status === "streaming" && message.progress && (
-            <p role="status" className="text-meta text-muted-foreground">
-              {message.progress.label}
-              {message.progress.fraction !== null &&
-                ` (${Math.round(message.progress.fraction * 100)}%)`}
-            </p>
-          )}
-          {attachments}
-          <ReplyLogicSection
-            entries={visibleLogic}
-            steps={selectedStep ? undefined : message.steps}
-            miniMe={authorMiniMe}
-            miniMeName={name}
-          />
-          <ReactionPills reactions={message.reactions} miniMe={miniMe} />
-          {notes}
-        </MiniMeSurface>
+            )}
+            {selectedStep ? (
+              selectedApproval ? (
+                <WrittenAnswer approval={selectedApproval} />
+              ) : (
+                <>
+                  {selectedStep.output && (
+                    <Markdown content={selectedStep.output} miniMes={miniMes} onOpenAsset={open} />
+                  )}
+                  {selectedComponents.length > 0 && (
+                    <div className="flex min-w-0 flex-col gap-3">
+                      <StepComponents
+                        components={selectedComponents}
+                        projectId={projectId}
+                        messageId={message.id}
+                        replyStatus={message.status}
+                        color={authorMiniMe?.colors.solid}
+                      />
+                    </div>
+                  )}
+                </>
+              )
+            ) : /* A reply with no text yet, or none at all, leaves no empty block to space around. */
+            message.author.kind === "mini_me" ? (
+              message.content.trim() !== "" && (
+                <Markdown
+                  content={message.content}
+                  textComponents={message.text_components}
+                  miniMes={miniMes}
+                  onOpenAsset={open}
+                />
+              )
+            ) : (
+              text
+            )}
+            {!selectedStep && shown.length > 0 && (
+              <div className="flex min-w-0 flex-col gap-3">
+                <StepComponents
+                  components={shown}
+                  projectId={projectId}
+                  messageId={message.id}
+                  replyStatus={message.status}
+                  color={authorMiniMe?.colors.solid}
+                />
+              </div>
+            )}
+            {message.status === "streaming" && message.progress && (
+              <p role="status" className="text-meta text-muted-foreground">
+                {message.progress.label}
+                {message.progress.fraction !== null &&
+                  ` (${Math.round(message.progress.fraction * 100)}%)`}
+              </p>
+            )}
+            {!selectedStep && extraStaleReads.length > 0 && (
+              <div className="flex flex-wrap gap-2">
+                {extraStaleReads.map((read) => (
+                  <FileChip key={read.asset_id} id={read.asset_id} name={read.asset_name} />
+                ))}
+              </div>
+            )}
+            {attachments}
+            <ReplyLogicSection
+              entries={visibleLogic}
+              steps={selectedStep ? undefined : message.steps}
+              miniMe={authorMiniMe}
+              miniMeName={name}
+            />
+            <ReactionPills reactions={message.reactions} miniMe={miniMe} />
+            {notes}
+          </MiniMeSurface>
+        </ReplyFileReadsProvider>
       </ReplyLogicContext.Provider>
       {/* Outside the reply's colours, where it reads as a developer note, not part of the reply. */}
       {debugged && <ReplyDebugBlock projectId={projectId} messageId={message.id} />}

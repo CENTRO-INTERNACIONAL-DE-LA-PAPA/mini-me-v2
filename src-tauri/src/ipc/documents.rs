@@ -128,7 +128,7 @@ pub async fn draft_document(
         })
     })
     .await?;
-    documents::save_draft(&project, asset_id, &header, &body)?;
+    documents::save_draft(&project, asset_id, &header, &body, &state.user())?;
     ending.map_or(Ok(()), Err)
 }
 
@@ -167,6 +167,7 @@ pub async fn export_document_pdf(
     let project = state.project(project_id)?;
     let name = assets::find(&project.lock(), asset_id)?.name;
     let source = documents::read(&project, asset_id)?;
+    documents::record_version(&project, asset_id, &state.user())?;
     documents::keep_references(&project, &source, &state.user())?;
     let rendered = Arc::clone(&project);
     let known = Arc::clone(&state.quarto);
@@ -183,7 +184,8 @@ pub async fn read_document(
     project_id: Uuid,
     asset_id: Uuid,
 ) -> AppResult<documents::OpenedDocument> {
-    documents::open(&*state.project(project_id)?, asset_id)
+    let project = state.project(project_id)?;
+    blocking("storage", move || documents::open(&project, asset_id)).await?
 }
 
 #[tauri::command(rename_all = "snake_case")]
@@ -193,8 +195,17 @@ pub async fn save_document(
     asset_id: Uuid,
     text: String,
     anchors: documents::Anchors,
+    record_version: bool,
 ) -> AppResult<()> {
-    documents::save(&*state.project(project_id)?, asset_id, &text, &anchors)
+    let project = state.project(project_id)?;
+    if record_version {
+        let user = state.user();
+        return blocking("storage", move || {
+            documents::save_version(&project, asset_id, &text, &anchors, &user)
+        })
+        .await?;
+    }
+    documents::save(&project, asset_id, &text, &anchors)
 }
 
 /// On `start..end`, which reads `quote`; comments go through `send_message` on its Conversation.
@@ -256,7 +267,7 @@ pub async fn accept_suggestion(
     project_id: Uuid,
     suggestion_id: Uuid,
 ) -> AppResult<suggestions::Accepted> {
-    suggestions::accept(&*state.project(project_id)?, suggestion_id)
+    suggestions::accept(&*state.project(project_id)?, suggestion_id, &state.user())
 }
 
 #[tauri::command(rename_all = "snake_case")]

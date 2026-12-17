@@ -1,5 +1,6 @@
 import { Hint } from "../shell/Hint";
 import { Avatar, AvatarFallback } from "@/components/ui/avatar";
+import { Badge } from "@/components/ui/badge";
 import { Empty, EmptyDescription } from "@/components/ui/empty";
 import { Button } from "@/components/ui/button";
 import {
@@ -17,17 +18,18 @@ import { useTakenNames } from "./TakenNames";
 import { DOTS_HOVER } from "../shell/ItemMenu";
 import { useOpenFile } from "../documents/openDocument";
 import { FileMenu } from "./FileMenu";
+import { VersionsSheet } from "./VersionsSheet";
 import { api, errorMessage } from "../../api";
 import { useUserProfile } from "../../hooks/useUserProfile";
 import { initials } from "../../lib/names";
-import type { FileEntry, ProjectSummary } from "../../protocol/types";
+import type { FileEntry, ProjectSummary, Uuid } from "../../protocol/types";
 import { fileIcon, fileKind, isDocument } from "./files";
 import { count, formatRelative, formatSize } from "../../lib/format";
 import { FileMark } from "./FileMark";
 import { surfaceStyle } from "../minime/miniMeColors";
 import { MiniMeAvatar } from "../minime/MiniMeAvatar";
 import { openLink, webUrl } from "../interactive/links";
-import { SheetPage } from "../shell/Sheet";
+import { MainSheet, SheetPage } from "../shell/Sheet";
 import { useMiniMes } from "../../hooks/useMiniMes";
 import { ErrorText } from "../shell/ErrorText";
 import { SearchInput } from "../shell/SearchInput";
@@ -54,8 +56,10 @@ interface Props {
 /** The Project's files: every Asset, who added it, and the Conversations that use it. */
 export function FilesView({ project, onOpenConversation, onOpenDocument, onChanged }: Props) {
   const [entries, setEntries] = useState<FileEntry[]>([]);
+  const [versionLimit, setVersionLimit] = useState<number | null>(null);
   const [tab, setTab] = useState<Tab>("all");
   const [query, setQuery] = useState("");
+  const [versionsAssetId, setVersionsAssetId] = useState<Uuid | null>(null);
   const [error, setError] = useState<string | null>(null);
   const open = useOpenFile(project.id, {
     openDocument: onOpenDocument,
@@ -64,14 +68,23 @@ export function FilesView({ project, onOpenConversation, onOpenDocument, onChang
 
   const refresh = useCallback(async () => {
     try {
-      setEntries(await api.listProjectFiles(project.id));
+      const [listed, settings] = await Promise.all([
+        api.listProjectFiles(project.id),
+        api.getFilesSettings(),
+      ]);
+      setEntries(listed);
+      setVersionLimit(settings.version_limit);
+      setVersionsAssetId((open) => (open && listed.some((f) => f.id === open) ? open : null));
     } catch (e) {
       setError(errorMessage(e));
     }
   }, [project.id]);
 
   useEffect(() => {
-    refresh();
+    void refresh();
+    const onFocus = () => void refresh();
+    window.addEventListener("focus", onFocus);
+    return () => window.removeEventListener("focus", onFocus);
   }, [refresh]);
 
   const uploadButton = useRef<HTMLButtonElement>(null);
@@ -109,79 +122,111 @@ export function FilesView({ project, onOpenConversation, onOpenDocument, onChang
       (!needle || entry.name.toLowerCase().includes(needle)),
   );
   const total = entries.reduce((sum, entry) => sum + entry.size_bytes, 0);
+  const dueFiles = entries.filter((entry) => entry.version_limit_due);
+
+  const handleFilesChanged = () => {
+    void refresh();
+    onChanged();
+  };
 
   return (
-    <SheetPage
-      title="Files"
-      description={`${count(entries.length, "file")} (${formatSize(total)})`}
-      actions={
-        <>
-          <Button ref={uploadButton} onClick={upload}>
-            <UploadIcon />
-            Upload
-          </Button>
-          {takenNames.question}
-        </>
-      }
-    >
-      <div className="flex flex-wrap items-center justify-between gap-4">
-        <Tabs value={tab} onValueChange={(value) => setTab(value as Tab)}>
-          <TabsList aria-label="Show">
-            {TABS.map((t) => (
-              <TabsTrigger key={t.id} value={t.id}>
-                {t.name}
-              </TabsTrigger>
-            ))}
-          </TabsList>
-        </Tabs>
-        <SearchInput label="Search files" value={query} onChange={setQuery} />
-      </div>
+    <>
+      <MainSheet>
+        <div className="flex min-h-0 flex-1 flex-col overflow-y-auto">
+          <SheetPage
+            title="Files"
+            description={`${count(entries.length, "file")} (${formatSize(total)})`}
+            notice={
+              dueFiles.length > 0 &&
+              versionLimit !== null && (
+                <span className="inline-flex items-baseline gap-3">
+                  <span>
+                    {count(dueFiles.length, "file")} {dueFiles.length === 1 ? "has" : "have"}{" "}
+                    reached {count(versionLimit, "version")}
+                  </span>
+                  <Button variant="link" onClick={() => setVersionsAssetId(dueFiles[0].id)}>
+                    Review
+                  </Button>
+                </span>
+              )
+            }
+            actions={
+              <>
+                <Button ref={uploadButton} onClick={upload}>
+                  <UploadIcon />
+                  Upload
+                </Button>
+                {takenNames.question}
+              </>
+            }
+          >
+            <div className="flex flex-wrap items-center justify-between gap-4">
+              <Tabs value={tab} onValueChange={(value) => setTab(value as Tab)}>
+                <TabsList aria-label="Show">
+                  {TABS.map((t) => (
+                    <TabsTrigger key={t.id} value={t.id}>
+                      {t.name}
+                    </TabsTrigger>
+                  ))}
+                </TabsList>
+              </Tabs>
+              <SearchInput label="Search files" value={query} onChange={setQuery} />
+            </div>
 
-      {error && <ErrorText>{error}</ErrorText>}
+            {error && <ErrorText>{error}</ErrorText>}
 
-      <div>
-        <Table>
-          <TableHeader>
-            <TableRow>
-              <TableHead>Name</TableHead>
-              <TableHead>Added by</TableHead>
-              <TableHead>Used in</TableHead>
-              <TableHead>Added</TableHead>
-              <TableHead className="text-right">Size</TableHead>
-              <TableHead className="w-10" />
-            </TableRow>
-          </TableHeader>
-          <TableBody>
-            {shown.map((entry) => (
-              <FileRow
-                key={entry.id}
-                projectId={project.id}
-                entry={entry}
-                onOpen={() => open(entry.id, isDocument(entry.name))}
-                onChanged={() => {
-                  void refresh();
-                  onChanged();
-                }}
-                onOpenConversation={onOpenConversation}
-              />
-            ))}
-            {shown.length === 0 && (
-              <TableRow>
-                <TableCell colSpan={6}>
-                  <Empty>
-                    <EmptyDescription>
-                      {entries.length === 0
-                        ? "No files yet. Upload one, or attach it to a message."
-                        : "No files match."}
-                    </EmptyDescription>
-                  </Empty>
-                </TableCell>
-              </TableRow>
-            )}
-          </TableBody>
-        </Table>
-      </div>
-    </SheetPage>
+            <div>
+              <Table>
+                <TableHeader>
+                  <TableRow>
+                    <TableHead>Name</TableHead>
+                    <TableHead>Added by</TableHead>
+                    <TableHead>Used in</TableHead>
+                    <TableHead>Added</TableHead>
+                    <TableHead className="text-right">Size</TableHead>
+                    <TableHead className="w-10" />
+                  </TableRow>
+                </TableHeader>
+                <TableBody>
+                  {shown.map((entry) => (
+                    <FileRow
+                      key={entry.id}
+                      projectId={project.id}
+                      entry={entry}
+                      onOpen={() => open(entry.id, isDocument(entry.name))}
+                      onVersions={() => setVersionsAssetId(entry.id)}
+                      onChanged={handleFilesChanged}
+                      onOpenConversation={onOpenConversation}
+                    />
+                  ))}
+                  {shown.length === 0 && (
+                    <TableRow>
+                      <TableCell colSpan={6}>
+                        <Empty>
+                          <EmptyDescription>
+                            {entries.length === 0
+                              ? "No files yet. Upload one, or attach it to a message."
+                              : "No files match."}
+                          </EmptyDescription>
+                        </Empty>
+                      </TableCell>
+                    </TableRow>
+                  )}
+                </TableBody>
+              </Table>
+            </div>
+          </SheetPage>
+        </div>
+      </MainSheet>
+      {versionsAssetId && (
+        <VersionsSheet
+          projectId={project.id}
+          assetId={versionsAssetId}
+          onChanged={handleFilesChanged}
+          onClose={() => setVersionsAssetId(null)}
+        />
+      )}
+    </>
   );
 }
 
@@ -189,12 +234,14 @@ function FileRow({
   projectId,
   entry,
   onOpen,
+  onVersions,
   onChanged,
   onOpenConversation,
 }: {
   entry: FileEntry;
   projectId: string;
   onOpen: () => void;
+  onVersions: () => void;
   onChanged: () => void;
   onOpenConversation: (id: string) => void;
 }) {
@@ -210,6 +257,26 @@ function FileRow({
         <span className="flex items-center gap-2">
           <FileMark miniMe={miniMe} icon={Icon} />
           <span className="truncate font-medium">{entry.name}</span>
+          {entry.version_count > 1 && (
+            <Hint label={count(entry.version_count, "version")}>
+              <Badge
+                variant="outline"
+                className="shrink-0 cursor-pointer tabular-nums"
+                aria-label={`${count(entry.version_count, "version")} of ${entry.name}`}
+                render={
+                  <button
+                    type="button"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      onVersions();
+                    }}
+                  />
+                }
+              >
+                V{entry.current_version}
+              </Badge>
+            </Hint>
+          )}
         </span>
       </TableCell>
       <TableCell>
@@ -278,6 +345,7 @@ function FileRow({
           file={entry}
           className={DOTS_HOVER}
           onOpen={onOpen}
+          onVersions={onVersions}
           onChanged={onChanged}
         />
       </TableCell>

@@ -14,17 +14,19 @@ import type {
   Overview,
   OverviewOutput,
   ProjectSummary,
+  Uuid,
 } from "../../protocol/types";
 import { TextComponentChip } from "../chat/TextComponentChip";
 import { InteractiveComponent } from "../interactive/InteractiveComponent";
 import { FileMark } from "../files/FileMark";
 import { FileMenu } from "../files/FileMenu";
+import { VersionsSheet } from "../files/VersionsSheet";
 import { DOTS_HOVER } from "../shell/ItemMenu";
 import { useOpenFile } from "../documents/openDocument";
 import { isDocument, outputIcon } from "../files/files";
 import { MiniMePill } from "../minime/MiniMePill";
 import { ProjectMenu } from "../shell/ItemMenu";
-import { SheetPage, SheetSection } from "../shell/Sheet";
+import { MainSheet, SheetPage, SheetSection } from "../shell/Sheet";
 import { findNamed, headerLine, relativeInSentence, shownOutputs, summaryParts } from "./overview";
 import { useMiniMes } from "../../hooks/useMiniMes";
 import { ErrorText } from "../shell/ErrorText";
@@ -55,12 +57,15 @@ export function OverviewView({
   const [writing, setWriting] = useState(false);
   const open = useOpenFile(project.id, { openDocument: onOpenDocument });
   const [all, setAll] = useState(false);
+  const [versionsAssetId, setVersionsAssetId] = useState<Uuid | null>(null);
   const [error, setError] = useState<string | null>(null);
 
   const refresh = useCallback(async () => {
     try {
       setOverview(await api.getOverview(project.id));
-      setFiles(await api.listProjectFiles(project.id));
+      const listed = await api.listProjectFiles(project.id);
+      setFiles(listed);
+      setVersionsAssetId((open) => (open && listed.some((f) => f.id === open) ? open : null));
     } catch (e) {
       setError(errorMessage(e));
     }
@@ -92,150 +97,210 @@ export function OverviewView({
   }
 
   if (!overview) {
-    return error ? <ErrorText className="px-8 pt-6">{error}</ErrorText> : null;
+    return (
+      <MainSheet>{error ? <ErrorText className="px-8 pt-6">{error}</ErrorText> : null}</MainSheet>
+    );
   }
 
   const miniMeOf = (id: string) => miniMes.find((m) => m.id === id);
   const featured = overview.featured;
   const featuredBy = featured ? miniMeOf(featured.author.id) : undefined;
-  const shown = shownOutputs(overview.outputs, all);
+  const featuredName = featuredBy?.name ?? "Mini-Me";
   const openFile = (id: string, name: string) => open(id, isDocument(name));
+  const handleFilesChanged = () => {
+    void refresh();
+    onChanged();
+  };
 
   return (
-    <SheetPage
-      title={project.name}
-      titleAction={
-        <ProjectMenu name={project.name} onRename={onRenameProject} onDelete={onDeleteProject} />
-      }
-      description={headerLine(overview)}
-    >
-      <div className="grid grid-cols-[minmax(0,1.5fr)_minmax(0,1fr)] items-start gap-4 max-lg:grid-cols-1">
-        <div className="flex flex-col gap-4">
-          <Card aria-label="Summary" className="gap-3">
-            <h2 className="text-ui font-medium text-foreground">Where things stand</h2>
-            {overview.summary ? (
-              <p className="text-body whitespace-pre-line text-document-ink">
-                {summaryParts(overview.summary).map((part, index) => {
-                  const file = part.named ? findNamed(part.text, files) : undefined;
-                  return (
-                    <SummaryPart
-                      key={index}
-                      text={part.text}
-                      file={file}
-                      miniMes={miniMes}
-                      onOpenFile={openFile}
-                    />
-                  );
-                })}
-              </p>
-            ) : (
-              <p className="text-body text-muted-foreground">
-                No summary yet. Mini-Me can write one from this Project's Conversations.
-              </p>
-            )}
-            <div className="mt-1 flex items-center gap-2">
-              <Hint
-                label="Sends the text of this Project's messages, not its files, to the AI model chosen in Settings."
-                disabled
-              >
-                <Button
-                  variant="secondary"
-                  size="sm"
-                  disabled={writing || overview.conversations === 0}
-                  onClick={updateSummary}
-                >
-                  <RefreshCwIcon className={cn(writing && "animate-spin")} />
-                  {writing ? "Writing summary…" : "Update summary"}
-                </Button>
-              </Hint>
-              {overview.summary_at !== null && !writing && (
-                <span className="text-meta text-muted-foreground">
-                  Written {relativeInSentence(overview.summary_at)}
-                </span>
-              )}
-            </div>
-            {error && <ErrorText>{error}</ErrorText>}
-          </Card>
-
-          {featured && (
-            <SheetSection
-              title="Featured"
-              actions={
-                <span className="flex items-center gap-2">
-                  <MiniMePill miniMe={featuredBy}>{featuredBy?.name ?? "Mini-Me"}</MiniMePill>
-                  <Hint label="Remove from Overview">
-                    <Button
-                      variant="secondary"
-                      size="icon"
-                      aria-label="Remove from Overview"
-                      onClick={unfeature}
-                    >
-                      <XIcon />
-                    </Button>
-                  </Hint>
-                </span>
-              }
-            >
-              <InteractiveComponent
-                component={featured.component}
-                projectId={project.id}
-                messageId={featured.message_id}
-                replyStatus="complete"
-                color={featuredBy?.colors.solid}
+    <>
+      <MainSheet>
+        <div className="flex min-h-0 flex-1 flex-col overflow-y-auto">
+          <SheetPage
+            title={project.name}
+            titleAction={
+              <ProjectMenu
+                name={project.name}
+                onRename={onRenameProject}
+                onDelete={onDeleteProject}
               />
-            </SheetSection>
-          )}
-        </div>
-
-        <SheetSection title="Latest outputs">
-          {shown.length === 0 ? (
-            <Empty>
-              <EmptyDescription>
-                Tables, charts, papers and files that Mini-Mes make in this Project will appear
-                here.
-              </EmptyDescription>
-            </Empty>
-          ) : (
-            <ul className="grid gap-0.5">
-              {shown.map((output) => (
-                <li key={`${output.kind}-${output.id}`} className="group/output relative">
-                  <OutputRow
-                    output={output}
-                    miniMe={miniMeOf(output.author.id)}
-                    onOpen={() => onOpenConversation(output.conversation_id, output.message_id)}
-                  />
-                  {output.kind === "file" && (
-                    <FileMenu
-                      projectId={project.id}
-                      file={{ id: output.id, name: output.title }}
-                      className={cn(
-                        "absolute top-1/2 right-1.5 -translate-y-1/2 opacity-0 group-focus-within/output:opacity-100 group-hover/output:opacity-100 aria-expanded:opacity-100",
-                        DOTS_HOVER,
-                      )}
-                      onOpen={() => openFile(output.id, output.title)}
-                      onChanged={() => {
-                        void refresh();
-                        onChanged();
-                      }}
-                    />
+            }
+            description={headerLine(overview)}
+          >
+            <div className="grid grid-cols-[minmax(0,1.5fr)_minmax(0,1fr)] items-start gap-4 max-lg:grid-cols-1">
+              <div className="flex flex-col gap-4">
+                <Card aria-label="Summary" className="gap-3">
+                  <h2 className="text-ui font-medium text-foreground">Where things stand</h2>
+                  {overview.summary ? (
+                    <p className="text-body whitespace-pre-line text-document-ink">
+                      {summaryParts(overview.summary).map((part, index) => {
+                        const file = part.named ? findNamed(part.text, files) : undefined;
+                        return (
+                          <SummaryPart
+                            key={index}
+                            text={part.text}
+                            file={file}
+                            miniMes={miniMes}
+                            onOpenFile={openFile}
+                          />
+                        );
+                      })}
+                    </p>
+                  ) : (
+                    <p className="text-body text-muted-foreground">
+                      No summary yet. Mini-Me can write one from this Project's Conversations.
+                    </p>
                   )}
-                </li>
-              ))}
-            </ul>
-          )}
-          {!all && overview.outputs.length > shown.length && (
-            <Button
-              variant="secondary"
-              size="sm"
-              className="self-start"
-              onClick={() => setAll(true)}
-            >
-              Show all {overview.outputs.length}
-            </Button>
-          )}
-        </SheetSection>
-      </div>
-    </SheetPage>
+                  <div className="mt-1 flex items-center gap-2">
+                    <Hint
+                      label="Sends the text of this Project's messages, not its files, to the AI model chosen in Settings."
+                      disabled
+                    >
+                      <Button
+                        variant="secondary"
+                        size="sm"
+                        disabled={writing || overview.conversations === 0}
+                        onClick={updateSummary}
+                      >
+                        <RefreshCwIcon className={cn(writing && "animate-spin")} />
+                        {writing ? "Writing summary…" : "Update summary"}
+                      </Button>
+                    </Hint>
+                    {overview.summary_at !== null && !writing && (
+                      <span className="text-meta text-muted-foreground">
+                        Written {relativeInSentence(overview.summary_at)}
+                      </span>
+                    )}
+                  </div>
+                  {error && <ErrorText>{error}</ErrorText>}
+                </Card>
+
+                {featured && (
+                  <SheetSection
+                    title="Featured"
+                    actions={
+                      <span className="flex items-center gap-2">
+                        <MiniMePill miniMe={featuredBy}>{featuredName}</MiniMePill>
+                        <Hint label="Remove from Overview">
+                          <Button
+                            variant="secondary"
+                            size="icon"
+                            aria-label="Remove from Overview"
+                            onClick={unfeature}
+                          >
+                            <XIcon />
+                          </Button>
+                        </Hint>
+                      </span>
+                    }
+                  >
+                    <InteractiveComponent
+                      component={featured.component}
+                      projectId={project.id}
+                      messageId={featured.message_id}
+                      replyStatus="complete"
+                      color={featuredBy?.colors.solid}
+                    />
+                  </SheetSection>
+                )}
+              </div>
+
+              <OutputsSection
+                projectId={project.id}
+                outputs={overview.outputs}
+                files={files}
+                all={all}
+                miniMeOf={miniMeOf}
+                onShowAll={() => setAll(true)}
+                onOpenConversation={onOpenConversation}
+                onOpenFile={openFile}
+                onVersions={setVersionsAssetId}
+                onChanged={handleFilesChanged}
+              />
+            </div>
+          </SheetPage>
+        </div>
+      </MainSheet>
+      {versionsAssetId && (
+        <VersionsSheet
+          projectId={project.id}
+          assetId={versionsAssetId}
+          onChanged={handleFilesChanged}
+          onClose={() => setVersionsAssetId(null)}
+        />
+      )}
+    </>
+  );
+}
+
+function OutputsSection({
+  projectId,
+  outputs,
+  files,
+  all,
+  miniMeOf,
+  onShowAll,
+  onOpenConversation,
+  onOpenFile,
+  onVersions,
+  onChanged,
+}: {
+  projectId: string;
+  outputs: OverviewOutput[];
+  files: FileEntry[];
+  all: boolean;
+  miniMeOf: (id: string) => MiniMe | undefined;
+  onShowAll: () => void;
+  onOpenConversation: (conversationId: string, messageId: string) => void;
+  onOpenFile: (id: string, name: string) => void;
+  onVersions: (assetId: Uuid) => void;
+  onChanged: () => void;
+}) {
+  const shown = shownOutputs(outputs, all);
+  return (
+    <SheetSection title="Latest outputs">
+      {shown.length === 0 ? (
+        <Empty>
+          <EmptyDescription>
+            Tables, charts, papers and files that Mini-Mes make in this Project will appear here.
+          </EmptyDescription>
+        </Empty>
+      ) : (
+        <ul className="grid gap-0.5">
+          {shown.map((output) => (
+            <li key={`${output.kind}-${output.id}`} className="group/output relative">
+              <OutputRow
+                output={output}
+                miniMe={miniMeOf(output.author.id)}
+                onOpen={() => onOpenConversation(output.conversation_id, output.message_id)}
+              />
+              {output.kind === "file" && (
+                <FileMenu
+                  projectId={projectId}
+                  file={{
+                    id: output.id,
+                    name: output.title,
+                    version_count: files.find((f) => f.id === output.id)?.version_count,
+                  }}
+                  className={cn(
+                    "absolute top-1/2 right-1.5 -translate-y-1/2 opacity-0 group-focus-within/output:opacity-100 group-hover/output:opacity-100 aria-expanded:opacity-100",
+                    DOTS_HOVER,
+                  )}
+                  onOpen={() => onOpenFile(output.id, output.title)}
+                  onVersions={() => onVersions(output.id)}
+                  onChanged={onChanged}
+                />
+              )}
+            </li>
+          ))}
+        </ul>
+      )}
+      {!all && outputs.length > shown.length && (
+        <Button variant="secondary" size="sm" className="self-start" onClick={onShowAll}>
+          Show all {outputs.length}
+        </Button>
+      )}
+    </SheetSection>
   );
 }
 

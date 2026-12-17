@@ -249,7 +249,7 @@ function Main({
   onNavigate: (view: View) => void;
   onOpenReply: (projectId: Uuid, conversationId: Uuid, messageId: Uuid) => void;
 }) {
-  // Views other than a Conversation and the Mini-Me editor fill one sheet and scroll as a whole.
+  // Single-sheet views without a tool sheet share one scrolling sheet.
   const scrolling = (content: ReactNode) => (
     <MainSheet>
       <div className="flex min-h-0 flex-1 flex-col overflow-y-auto">{content}</div>
@@ -315,32 +315,29 @@ function Main({
         />,
       );
     case "overview":
-      return project
-        ? scrolling(
-            <OverviewView
-              key={project.id}
-              project={project}
-              onOpenConversation={(id, messageId) =>
-                onNavigate({ kind: "conversation", id, messageId })
-              }
-              onChanged={onConversationActivity}
-              onOpenDocument={(assetId) => onNavigate({ kind: "document", assetId, from: view })}
-              onRenameProject={(name) => onRenameProject(project, name)}
-              onDeleteProject={() => onDeleteProject(project)}
-            />,
-          )
-        : null;
+      return project ? (
+        <OverviewView
+          key={project.id}
+          project={project}
+          onOpenConversation={(id, messageId) =>
+            onNavigate({ kind: "conversation", id, messageId })
+          }
+          onChanged={onConversationActivity}
+          onOpenDocument={(assetId) => onNavigate({ kind: "document", assetId, from: view })}
+          onRenameProject={(name) => onRenameProject(project, name)}
+          onDeleteProject={() => onDeleteProject(project)}
+        />
+      ) : null;
     case "files":
-      return project
-        ? scrolling(
-            <FilesView
-              project={project}
-              onOpenConversation={(id) => onNavigate({ kind: "conversation", id })}
-              onOpenDocument={(assetId) => onNavigate({ kind: "document", assetId, from: view })}
-              onChanged={onConversationActivity}
-            />,
-          )
-        : null;
+      return project ? (
+        <FilesView
+          key={project.id}
+          project={project}
+          onOpenConversation={(id) => onNavigate({ kind: "conversation", id })}
+          onOpenDocument={(assetId) => onNavigate({ kind: "document", assetId, from: view })}
+          onChanged={onConversationActivity}
+        />
+      ) : null;
     case "conversation":
       return project ? (
         <ChatView

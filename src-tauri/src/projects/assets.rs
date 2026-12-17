@@ -15,6 +15,7 @@ use uuid::Uuid;
 
 use crate::error::{AppError, AppResult};
 use crate::projects::store::{Project, ProjectState, parse_id};
+use crate::projects::versions::{self, StoredContent, VersionReason};
 use crate::protocol::{AssetRef, Author, AuthorKind, new_id, now_ms};
 
 /// The largest file a Trait may write with `asset.write`.
@@ -124,6 +125,20 @@ fn missing_named(
     Ok(named(project, name, hidden)?.filter(|(_, rel_path)| !is_present(project, rel_path)))
 }
 
+enum Content<'a> {
+    Bytes(&'a [u8]),
+    File(&'a Path),
+}
+
+impl Content<'_> {
+    fn keep(&self, project: &Project) -> AppResult<StoredContent> {
+        match self {
+            Content::Bytes(bytes) => versions::keep(project, *bytes),
+            Content::File(path) => versions::keep_file(project, path),
+        }
+    }
+}
+
 pub fn replace_or_write_generated(
     project: &Project,
     name: &str,
@@ -133,26 +148,54 @@ pub fn replace_or_write_generated(
 ) -> AppResult<AssetRef> {
     let name = generated_name(name);
     match named(project, &name, false)? {
-        Some(existing) => refill(project, existing, |to| {
-            std::fs::write(to, bytes).map(|()| bytes.len() as u64)
-        }),
+        Some(existing) => refill(
+            project,
+            existing,
+            Content::Bytes(bytes),
+            AssetSource::Generated,
+            author,
+        ),
         None => write_generated(project, &name, media_type, bytes, author, false),
+    }
+}
+
+fn refill_reason(source: AssetSource, has_versions: bool) -> VersionReason {
+    if !has_versions {
+        return creation_reason(source);
+    }
+    match source {
+        AssetSource::Generated => VersionReason::Saved,
+        AssetSource::Upload | AssetSource::Dataverse => VersionReason::Replaced,
     }
 }
 
 fn refill(
     project: &Project,
     (asset, rel_path): (AssetRef, String),
-    write: impl FnOnce(&Path) -> std::io::Result<u64>,
+    content: Content<'_>,
+    source: AssetSource,
+    author: &Author,
 ) -> AppResult<AssetRef> {
+    versions::check_before_write(project, asset.id)?;
+    let stored = content.keep(project)?;
     let destination = project.paths.resolve(&rel_path)?;
     if let Some(parent) = destination.parent() {
         std::fs::create_dir_all(parent)?;
     }
-    let size_bytes = write(&destination)? as i64;
-    keep_size(&project.lock(), asset.id, size_bytes)?;
+    match content {
+        Content::Bytes(bytes) => std::fs::write(&destination, bytes)?,
+        Content::File(_) => {
+            std::fs::copy(versions::content_path(project, &stored.hash)?, &destination)?;
+        }
+    }
+    let mtime = versions::file_mtime(&destination);
+    let state = project.lock();
+    let tx = state.conn.unchecked_transaction()?;
+    let reason = refill_reason(source, versions::has_versions(&tx, asset.id)?);
+    versions::record_file(&tx, asset.id, &stored, mtime, Some(author), reason)?;
+    tx.commit()?;
     Ok(AssetRef {
-        size_bytes,
+        size_bytes: stored.size_bytes,
         ..asset
     })
 }
@@ -219,9 +262,7 @@ fn store(
 ) -> AppResult<AssetRef> {
     check_name(name)?;
     if let Some(missing) = missing_named(project, name, hidden)? {
-        return refill(project, missing, |to| {
-            std::fs::write(to, bytes).map(|()| bytes.len() as u64)
-        });
+        return refill(project, missing, Content::Bytes(bytes), source, author);
     }
     let name = free_name(&project.lock(), name, hidden)?;
     let rel_path = rel_path(&name, hidden);
@@ -229,7 +270,9 @@ fn store(
     if let Some(parent) = destination.parent() {
         std::fs::create_dir_all(parent)?;
     }
+    let stored = versions::keep(project, bytes)?;
     std::fs::write(&destination, bytes)?;
+    let mtime = versions::file_mtime(&destination);
     let media_type = if media_type.trim().is_empty() {
         media_type_of(&name)
     } else {
@@ -239,9 +282,18 @@ fn store(
         id: new_id(),
         name,
         media_type,
-        size_bytes: bytes.len() as i64,
+        size_bytes: stored.size_bytes,
     };
-    register(project, asset, (source, author), &rel_path, None, hidden).inspect_err(|_| {
+    register(
+        project,
+        asset,
+        (source, author),
+        &rel_path,
+        None,
+        hidden,
+        (&stored, mtime),
+    )
+    .inspect_err(|_| {
         let _ = std::fs::remove_file(&destination);
     })
 }
@@ -278,7 +330,7 @@ pub fn rename(project: &Project, id: Uuid, typed: &str) -> AppResult<AssetRef> {
     Ok(AssetRef { name, ..current })
 }
 
-pub fn relink(project: &Project, id: Uuid, picked: &Path) -> AppResult<AssetRef> {
+pub fn relink(project: &Project, id: Uuid, picked: &Path, user: &Author) -> AppResult<AssetRef> {
     let (asset, hidden) = find_with_hidden(&project.lock(), id)?;
     if file_path(project, id).is_ok_and(|path| path.is_file()) {
         return Err(AppError::invalid_input(format!(
@@ -296,23 +348,47 @@ pub fn relink(project: &Project, id: Uuid, picked: &Path) -> AppResult<AssetRef>
             "{picked_name} is already in the Project as another file."
         )));
     }
-    let name = if in_folder(project, picked, hidden)? {
+    let adopted = in_folder(project, picked, hidden)?;
+    let name = if adopted {
         adopt(project, id, picked_name, hidden)?
     } else {
         copy_for(project, id, picked, &picked_name, hidden)?
     };
     let rel_path = rel_path(&name, hidden);
-    let size_bytes = std::fs::metadata(project.paths.resolve(&rel_path)?)?.len() as i64;
+    let destination = project.paths.resolve(&rel_path)?;
+    let result = point_to(project, asset.id, name, &rel_path, user);
+    if result.is_err() && !adopted {
+        let _ = std::fs::remove_file(&destination);
+    }
+    result
+}
+
+/// Makes the file at `rel_path` the Asset's, recording its content as a version.
+fn point_to(
+    project: &Project,
+    id: Uuid,
+    name: String,
+    rel_path: &str,
+    user: &Author,
+) -> AppResult<AssetRef> {
+    let path = project.paths.resolve(rel_path)?;
+    let stored = versions::keep_file(project, &path)?;
+    let mtime = versions::file_mtime(&path);
     let media_type = media_type_of(&name);
-    project.lock().conn.execute(
-        "UPDATE assets SET name = ?1, rel_path = ?2, media_type = ?3, size_bytes = ?4 WHERE id = ?5",
-        params![name, rel_path, media_type, size_bytes, id.to_string()],
+    let state = project.lock();
+    let tx = state.conn.unchecked_transaction()?;
+    tx.execute(
+        "UPDATE assets SET name = ?1, rel_path = ?2, media_type = ?3 WHERE id = ?4",
+        params![name, rel_path, media_type, id.to_string()],
     )?;
+    let reason = refill_reason(AssetSource::Upload, versions::has_versions(&tx, id)?);
+    versions::record_file(&tx, id, &stored, mtime, Some(user), reason)?;
+    tx.commit()?;
     Ok(AssetRef {
-        id: asset.id,
+        id,
         name,
         media_type,
-        size_bytes,
+        size_bytes: stored.size_bytes,
     })
 }
 
@@ -378,30 +454,58 @@ pub fn duplicate(project: &Project, id: Uuid, user: &Author) -> AppResult<AssetR
     import_bytes(project, &name, &asset.media_type, &bytes, user)
 }
 
-/// Deletes the file, keeping its record so references show it as missing.
-pub fn delete(project: &Project, id: Uuid) -> AppResult<()> {
+fn present_file_path(project: &Project, id: Uuid) -> AppResult<Option<PathBuf>> {
     match file_path(project, id) {
-        Ok(path) => Ok(std::fs::remove_file(path)?),
-        Err(error) if error.code == "asset_missing" => Ok(()),
+        Ok(path) => Ok(Some(path)),
+        Err(error) if error.code == "asset_missing" => Ok(None),
         Err(error) => Err(error),
     }
 }
 
-/// Removes a generated Asset that could not be attached to its reply, with its file.
-pub fn remove(project: &Project, id: Uuid) -> AppResult<()> {
-    let path = match file_path(project, id) {
-        Ok(path) => Some(path),
-        Err(error) if error.code == "asset_missing" => None,
-        Err(error) => return Err(error),
+/// Deletes the file and its versions, keeping its record so references show it as missing.
+pub fn delete(project: &Project, id: Uuid) -> AppResult<()> {
+    let path = present_file_path(project, id)?;
+    if let Some(path) = path {
+        std::fs::remove_file(path)?;
+    }
+    let orphaned = {
+        let state = project.lock();
+        let tx = state.conn.unchecked_transaction()?;
+        let orphaned = versions::delete_for_asset(&tx, id)?;
+        tx.execute(
+            "UPDATE assets SET checked_modified_at = NULL, versions_asked_at = NULL WHERE id = ?1",
+            params![id.to_string()],
+        )?;
+        tx.commit()?;
+        orphaned
     };
-    project
-        .lock()
-        .conn
-        .execute("DELETE FROM assets WHERE id = ?1", params![id.to_string()])?;
+    versions::remove_unused_files(project, &orphaned)?;
+    Ok(())
+}
+
+/// Removes a generated Asset that could not be attached to its reply, with its file and versions.
+pub fn remove(project: &Project, id: Uuid) -> AppResult<()> {
+    let path = present_file_path(project, id)?;
+    let orphaned = {
+        let state = project.lock();
+        let tx = state.conn.unchecked_transaction()?;
+        let orphaned = versions::delete_for_asset(&tx, id)?;
+        tx.execute("DELETE FROM assets WHERE id = ?1", params![id.to_string()])?;
+        tx.commit()?;
+        orphaned
+    };
+    versions::remove_unused_files(project, &orphaned)?;
     if let Some(path) = path {
         std::fs::remove_file(path)?;
     }
     Ok(())
+}
+
+fn creation_reason(source: AssetSource) -> VersionReason {
+    match source {
+        AssetSource::Generated => VersionReason::Saved,
+        AssetSource::Upload | AssetSource::Dataverse => VersionReason::Added,
+    }
 }
 
 fn media_type_of(name: &str) -> String {
@@ -418,12 +522,15 @@ fn register(
     rel_path: &str,
     origin: Option<&AssetOrigin>,
     hidden: bool,
+    (stored, checked_modified_at): (&StoredContent, Option<i64>),
 ) -> AppResult<AssetRef> {
     let origin = origin.map(serde_json::to_string).transpose()?;
-    project.lock().conn.execute(
+    let state = project.lock();
+    let tx = state.conn.unchecked_transaction()?;
+    tx.execute(
         "INSERT INTO assets (id, name, media_type, size_bytes, source, rel_path, created_at, \
-         added_by_kind, added_by_id, origin, hidden) \
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)",
+         added_by_kind, added_by_id, origin, hidden, checked_modified_at) \
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)",
         params![
             asset.id.to_string(),
             asset.name,
@@ -435,9 +542,12 @@ fn register(
             author.kind.as_str(),
             author.id,
             origin,
-            hidden
+            hidden,
+            checked_modified_at
         ],
     )?;
+    versions::record(&tx, asset.id, stored, Some(author), creation_reason(source))?;
+    tx.commit()?;
     Ok(asset)
 }
 
@@ -489,15 +599,6 @@ pub fn list(project: &Project, query: Option<&str>) -> AppResult<Vec<AssetRef>> 
         assets.push(row.into_asset()?.0);
     }
     Ok(assets)
-}
-
-/// Stores `size_bytes` as the Asset's size, since its file can change outside the app; returns it.
-pub fn keep_size(state: &ProjectState, id: Uuid, size_bytes: i64) -> AppResult<i64> {
-    state.conn.execute(
-        "UPDATE assets SET size_bytes = ?1 WHERE id = ?2 AND size_bytes != ?1",
-        params![size_bytes, id.to_string()],
-    )?;
-    Ok(size_bytes)
 }
 
 /// None for a file whose author was never recorded.
