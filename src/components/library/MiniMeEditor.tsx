@@ -9,7 +9,7 @@ import { Textarea } from "@/components/ui/textarea";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { DicesIcon } from "lucide-react";
-import { useState } from "react";
+import { useMemo, useState } from "react";
 import { api } from "../../api";
 import { MINI_ME_GROUPS } from "../../protocol/references";
 import type { MiniMeDefinition, MiniMeGroup, WorkflowStep } from "../../protocol/types";
@@ -96,6 +96,13 @@ export function MiniMeEditor({
   });
   const [selected, setSelected] = useState<string | null>(null);
   const [tab, setTab] = useState(keptTab ?? "appearance");
+  const traits = useMemo(
+    () =>
+      [...(library?.traits ?? [])].sort((a, b) =>
+        a.name.localeCompare(b.name, undefined, { numeric: true, sensitivity: "base" }),
+      ),
+    [library],
+  );
 
   if (!library || !draft) {
     return problems ? (
@@ -190,7 +197,7 @@ export function MiniMeEditor({
         <TabsContent value="workflow" className={cn(EDITOR_BODY, "flex min-h-0 flex-col")}>
           <WorkflowCanvas
             steps={draft.workflow.steps}
-            traits={library.traits}
+            traits={traits}
             miniMe={draft}
             selectedId={selected}
             editable={!readOnly}
@@ -233,7 +240,7 @@ export function MiniMeEditor({
           miniMe={draft}
           steps={draft.workflow.steps}
           selectedId={selected}
-          traits={library.traits}
+          traits={traits}
           editable={!readOnly}
           onChange={setSteps}
           onSelect={setSelected}
