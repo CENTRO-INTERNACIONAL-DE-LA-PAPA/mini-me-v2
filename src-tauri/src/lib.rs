@@ -90,6 +90,7 @@ pub fn run() {
             ipc::assets::open_asset,
             ipc::assets::save_table_csv,
             ipc::assets::save_chart_svg,
+            ipc::assets::save_run_code,
             ipc::assets::rename_asset,
             ipc::assets::duplicate_asset,
             ipc::assets::delete_asset,
