@@ -105,6 +105,7 @@ pub fn run() {
             ipc::projects::rename_project,
             ipc::projects::delete_project,
             ipc::documents::create_document,
+            ipc::documents::list_document_templates,
             ipc::documents::read_document,
             ipc::documents::save_document,
             ipc::documents::create_thread,

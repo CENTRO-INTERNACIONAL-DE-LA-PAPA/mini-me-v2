@@ -1,0 +1,23 @@
+## Introduction
+
+*The problem, why it matters, and what this paper contributes.*
+
+## Related work
+
+*What others have done and how this work differs.*
+
+## Method
+
+*Data, design and analysis, in enough detail to repeat the work.*
+
+## Results
+
+*The main findings, with the tables and figures that support them.*
+
+| Treatment | Mean | SD |
+|-----------|------|----|
+| *...*     | *...* | *...* |
+
+## Conclusion
+
+*What the results show, their limits, and what comes next.*

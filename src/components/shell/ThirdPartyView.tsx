@@ -11,6 +11,7 @@ const PARTS: { part: ThirdPartyComponent["part"]; title: string }[] = [
   { part: "core", title: "Core" },
   { part: "interface", title: "Interface" },
   { part: "runtime", title: "AI runtime" },
+  { part: "templates", title: "Document templates" },
 ];
 
 const anchor = (index: number) => `third-party-${index}`;

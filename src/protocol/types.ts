@@ -17,6 +17,12 @@ export interface Author {
 
 export type MessageStatus = "streaming" | "paused" | "complete" | "failed" | "cancelled";
 
+export interface DocumentTemplate {
+  id: string;
+  name: string;
+  description: string;
+}
+
 export interface AssetRef {
   id: Uuid;
   name: string;
@@ -633,8 +639,9 @@ export interface ThirdParty {
 }
 
 export interface ThirdPartyComponent {
-  /** Which part of the app ships it: the Rust core, the interface, or the AI runtime. */
-  part: "core" | "interface" | "runtime";
+  /** Which part of the app ships it: the Rust core, the interface, the AI runtime, or the
+   * document templates. */
+  part: "core" | "interface" | "runtime" | "templates";
   name: string;
   version: string;
   license: string;

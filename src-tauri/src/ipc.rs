@@ -66,6 +66,7 @@ pub struct AppState {
     trouble: Mutex<Option<Trouble>>,
     /// The last Quarto lookup, shared with the check that gates a running Mini-Me's document tools.
     quarto: Arc<quarto::Known>,
+    templates: PathBuf,
     open_projects: Mutex<HashMap<Uuid, Arc<Project>>>,
     runs: Arc<Runs>,
     routing: Arc<Routing>,
@@ -119,6 +120,13 @@ impl AppState {
                 .resource_dir()
                 .map_err(|e| AppError::storage(e.to_string()))?;
             resources.join("runner").join("run_code.py")
+        };
+        let templates = if cfg!(debug_assertions) {
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("templates")
+        } else {
+            path.resource_dir()
+                .map_err(|e| AppError::storage(e.to_string()))?
+                .join("templates")
         };
         let log = Arc::new(SidecarLog::new(&log_dir));
         let data_root = crate::projects::ensure_data_root(
@@ -183,6 +191,7 @@ impl AppState {
             trouble: Mutex::new(None),
             settings: Mutex::new(settings),
             quarto,
+            templates,
             data_root,
             config_dir,
             open_projects: Mutex::new(HashMap::new()),

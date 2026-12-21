@@ -160,7 +160,7 @@ pub fn attach_document(
     (title, body): (&str, &str),
 ) -> AppResult<AssetRef> {
     streaming_reply(&project.lock(), message_id)?;
-    let asset = documents::create(project, title, None, body, author)?;
+    let asset = documents::create(project, title, None, body, None, author)?;
     attach_new(project, message_id, asset, false)
 }
 
