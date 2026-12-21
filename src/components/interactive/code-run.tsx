@@ -4,6 +4,9 @@ import { useState } from "react";
 import { api, errorMessage } from "../../api";
 import { CODE_BLOCK } from "../chat/Markdown";
 import { ErrorText } from "../shell/ErrorText";
+import { ItemMenu, type MenuAction } from "../shell/ItemMenu";
+import { announceFilesChanged } from "../../hooks/useFilesChanged";
+import { useHeaderNotice } from "./HeaderNotice";
 import type { RendererProps, Renderers } from "./types";
 
 interface CodeRunData {
@@ -38,6 +41,20 @@ function CodeRun({
   const [error, setError] = useState<string | null>(null);
   const state = codeRunState(data, answer, replyStatus);
   const label = state === "approved" || state === "declined" ? STATE_LABELS[state] : null;
+  const notice = useHeaderNotice();
+
+  const actions: MenuAction[] = projectId
+    ? [
+        {
+          label: "Save to Files",
+          onSelect: async () => {
+            const saved = await api.saveRunCode(projectId, data.code ?? "");
+            announceFilesChanged(projectId);
+            notice.tell(`Saved as ${saved.name}`);
+          },
+        },
+      ]
+    : [];
 
   async function respond(approved: boolean) {
     if (!projectId || !messageId || !componentId) return;
@@ -55,7 +72,13 @@ function CodeRun({
   return (
     <ComponentCard
       title="Python"
-      actions={label && <span className="text-meta text-muted-foreground">{label}</span>}
+      actions={
+        <>
+          {notice.shown}
+          {label && <span className="text-meta text-muted-foreground">{label}</span>}
+          {actions.length > 0 && <ItemMenu name="this code" actions={actions} />}
+        </>
+      }
     >
       <div className="grid gap-3 px-4 py-3">
         <pre className={CODE_BLOCK}>{data.code}</pre>

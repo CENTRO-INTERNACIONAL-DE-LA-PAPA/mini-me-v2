@@ -175,6 +175,8 @@ export const api = {
     invoke<AssetRef>("create_document", { project_id, title, template, with_body }),
   saveChartSvg: (project_id: Uuid, title: string, svg: string) =>
     invoke<AssetRef>("save_chart_svg", { project_id, title, svg }),
+  saveRunCode: (project_id: Uuid, code: string) =>
+    invoke<AssetRef>("save_run_code", { project_id, code }),
   readDocument: (project_id: Uuid, asset_id: Uuid) =>
     invoke<OpenedDocument>("read_document", { project_id, asset_id }),
   /** Saves the document's text and anchors; records a version when `record_version` is true. */
