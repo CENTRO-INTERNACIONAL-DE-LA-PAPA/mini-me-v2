@@ -11,6 +11,7 @@ use crate::documents;
 use crate::documents::comments;
 use crate::documents::quarto;
 use crate::documents::suggestions;
+use crate::documents::templates;
 use crate::error::{AppError, AppResult};
 use crate::projects::assets;
 use crate::projects::overview;
@@ -73,20 +74,36 @@ pub async fn set_quarto_path(
     blocking("quarto_failed", move || known.set_setting(chosen)).await
 }
 
-/// The user's name, if set, is the author.
+#[tauri::command(rename_all = "snake_case")]
+pub async fn list_document_templates(
+    state: State<'_, AppState>,
+) -> AppResult<Vec<templates::TemplateInfo>> {
+    templates::list(&state.templates)
+}
+
+/// The user's name, if set, is the author; a `template` gives the format, and the body `with_body`.
 #[tauri::command(rename_all = "snake_case")]
 pub async fn create_document(
     state: State<'_, AppState>,
     project_id: Uuid,
     title: String,
+    template: Option<String>,
+    with_body: bool,
 ) -> AppResult<AssetRef> {
     require_quarto(&state).await?;
     let author = state.profile.current().name;
+    let template = template
+        .map(|id| templates::read(&state.templates, &id))
+        .transpose()?;
     documents::create(
         &*state.project(project_id)?,
         &title,
         author.as_deref(),
-        "",
+        template
+            .as_ref()
+            .filter(|_| with_body)
+            .map_or("", |t| t.body.as_str()),
+        template.as_ref().map(|t| t.format.as_str()),
         &state.user(),
     )
 }
@@ -149,9 +166,11 @@ pub async fn preview_document(
     let program = require_quarto(&state).await?;
     let project = state.project(project_id)?;
     documents::keep_references(&project, &source, &state.user())?;
+    let layout = templates::layout_of(&state.templates, &source);
     let known = Arc::clone(&state.quarto);
     blocking("preview_failed", move || {
-        looked_again(&known, quarto::preview_pages(&project, &program, &source))
+        let pages = quarto::preview_pages(&project, &program, &source, layout.as_ref());
+        looked_again(&known, pages)
     })
     .await?
 }
@@ -170,9 +189,11 @@ pub async fn export_document_pdf(
     documents::record_version(&project, asset_id, &state.user())?;
     documents::keep_references(&project, &source, &state.user())?;
     let rendered = Arc::clone(&project);
+    let layout = templates::layout_of(&state.templates, &source);
     let known = Arc::clone(&state.quarto);
     let pdf = blocking("export_failed", move || {
-        looked_again(&known, quarto::export_pdf(&rendered, &program, &source))
+        let pdf = quarto::export_pdf(&rendered, &program, &source, layout.as_ref());
+        looked_again(&known, pdf)
     })
     .await??;
     documents::store_pdf(&project, asset_id, &name, &pdf, &state.user())

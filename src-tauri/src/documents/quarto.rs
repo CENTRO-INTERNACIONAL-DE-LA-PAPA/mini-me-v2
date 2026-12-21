@@ -409,6 +409,41 @@ fn front_matter(source: &str) -> Option<&str> {
     Some(&rest[..end])
 }
 
+pub struct Layout {
+    pub format: String,
+    pub extensions: PathBuf,
+}
+
+pub fn header_format(source: &str) -> Option<String> {
+    let mut lines = front_matter(source)?.lines();
+    let value = lines.find_map(|line| line.strip_prefix("format:"))?.trim();
+    let name = if value.is_empty() {
+        let next = lines.next()?;
+        if !next.starts_with([' ', '\t']) {
+            return None;
+        }
+        next.split(':').next()?.trim()
+    } else {
+        value
+    };
+    let name = name.trim_matches(['"', '\'']);
+    (!name.is_empty()).then(|| name.to_string())
+}
+
+fn copy_folder(from: &Path, to: &Path) -> AppResult<()> {
+    std::fs::create_dir_all(to)?;
+    for entry in std::fs::read_dir(from)? {
+        let entry = entry?;
+        let target = to.join(entry.file_name());
+        if entry.file_type()?.is_dir() {
+            copy_folder(&entry.path(), &target)?;
+        } else {
+            std::fs::copy(entry.path(), target)?;
+        }
+    }
+    Ok(())
+}
+
 /// Refuses a source that makes Quarto read files outside the render folder or run code despite
 /// `--no-execute`: an escaping path, file or environment shortcodes, filter or include keys.
 fn check_source(source: &str) -> AppResult<()> {
@@ -465,11 +500,15 @@ fn named_assets(source: &str, assets: Vec<AssetRef>) -> Vec<AssetRef> {
         .collect()
 }
 
-/// Writes `source` as `document.qmd` in a new render folder with the Project files it names.
-fn prepare(project: &Project, source: &str) -> AppResult<RenderFolder> {
+/// Writes `source` as `document.qmd` in a new render folder with the Project files it names and
+/// the `layout`'s extensions.
+fn prepare(project: &Project, source: &str, layout: Option<&Layout>) -> AppResult<RenderFolder> {
     check_source(source)?;
     let mut folder = RenderFolder::create(project)?;
     std::fs::write(folder.path.join("document.qmd"), source)?;
+    if let Some(layout) = layout {
+        copy_folder(&layout.extensions, &folder.path.join("_extensions"))?;
+    }
     for asset in named_assets(source, assets::list(project, None)?) {
         let from = assets::file_path(project, asset.id)?;
         std::fs::copy(from, folder.path.join(&asset.name))?;
@@ -503,14 +542,16 @@ fn output_file(folder: &RenderFolder, ext: &str) -> AppResult<PathBuf> {
     ))
 }
 
-/// Renders `document.qmd` to Typst without running code. `metadata` is one `key:value` option:
-/// `keep-typ:true` makes the PDF and keeps the Typst, `output-ext:typ` stops at the Typst.
-fn render(quarto: &Path, folder: &Path, metadata: &str) -> AppResult<()> {
+/// Renders `document.qmd` to Typst, in the `layout`'s format when given, without running code.
+/// `metadata` is one `key:value` option: `keep-typ:true` makes the PDF and keeps the Typst,
+/// `output-ext:typ` stops at the Typst.
+fn render(quarto: &Path, folder: &Path, layout: Option<&Layout>, metadata: &str) -> AppResult<()> {
+    let to = layout.map_or("typst", |l| l.format.as_str());
     let args = [
         "render",
         "document.qmd",
         "--to",
-        "typst",
+        to,
         "--no-execute",
         "-M",
         metadata,
@@ -526,16 +567,26 @@ fn render(quarto: &Path, folder: &Path, metadata: &str) -> AppResult<()> {
 }
 
 /// The document `source` rendered by `quarto` as PDF bytes.
-pub fn export_pdf(project: &Project, quarto: &Path, source: &str) -> AppResult<Vec<u8>> {
-    let folder = prepare(project, source)?;
-    render(quarto, &folder.path, "keep-typ:true")?;
+pub fn export_pdf(
+    project: &Project,
+    quarto: &Path,
+    source: &str,
+    layout: Option<&Layout>,
+) -> AppResult<Vec<u8>> {
+    let folder = prepare(project, source, layout)?;
+    render(quarto, &folder.path, layout, "keep-typ:true")?;
     Ok(std::fs::read(output_file(&folder, "pdf")?)?)
 }
 
 /// The document `source` rendered by `quarto` as SVG images, one per page.
-pub fn preview_pages(project: &Project, quarto: &Path, source: &str) -> AppResult<Vec<String>> {
-    let folder = prepare(project, source)?;
-    render(quarto, &folder.path, "output-ext:typ")?;
+pub fn preview_pages(
+    project: &Project,
+    quarto: &Path,
+    source: &str,
+    layout: Option<&Layout>,
+) -> AppResult<Vec<String>> {
+    let folder = prepare(project, source, layout)?;
+    render(quarto, &folder.path, layout, "output-ext:typ")?;
     let typ = output_file(&folder, "typ")?;
     let typ_name = typ
         .file_name()
@@ -606,6 +657,7 @@ mod tests {
         for name in [
             "_quarto.yml",
             "_metadata.yml",
+            "_extensions",
             "page-1.svg",
             "Filter.LUA",
             "document.pdf",

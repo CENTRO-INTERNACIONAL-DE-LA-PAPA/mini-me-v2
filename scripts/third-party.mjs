@@ -20,6 +20,7 @@ const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
 const RESOURCES = join(ROOT, "src-tauri", "resources");
 const SIDECAR = join(RESOURCES, "sidecar");
 const OUT = join(RESOURCES, "third-party.json");
+const TEMPLATES = join(ROOT, "src-tauri", "templates");
 
 // Packages whose metadata declares no license, or none readable as one, with what their
 // repository says.
@@ -138,14 +139,32 @@ function pythonLibFolders(python) {
     .map((name) => join(lib, name, "LICENSE.txt"));
 }
 
+function templateComponents() {
+  return readdirSync(TEMPLATES).flatMap((id) => {
+    const meta = join(TEMPLATES, id, "template.json");
+    if (!existsSync(meta)) return [];
+    return (JSON.parse(read(meta)).third_party ?? []).map((c) => ({
+      ...c,
+      part: "templates",
+      texts: c.texts.map((path) => read(join(TEMPLATES, id, path)).trim()),
+    }));
+  });
+}
+
 function pythonExecutable(python) {
   return process.platform === "win32" ? join(python, "python.exe") : join(python, "bin", "python3");
 }
 
-const file = thirdParty([...crates(), ...npmPackages(), ...pythonPackages()]);
+const file = thirdParty([
+  ...crates(),
+  ...npmPackages(),
+  ...pythonPackages(),
+  ...templateComponents(),
+]);
 writeFileSync(OUT, JSON.stringify(file));
 const count = (part) => file.components.filter((c) => c.part === part).length;
 console.log(
   `Wrote ${OUT}: ${count("core")} crates, ${count("interface")} npm packages, ` +
-    `${count("runtime")} Python packages and runtime, ${file.texts.length} distinct texts.`,
+    `${count("runtime")} Python packages and runtime, ${count("templates")} template parts, ` +
+    `${file.texts.length} distinct texts.`,
 );

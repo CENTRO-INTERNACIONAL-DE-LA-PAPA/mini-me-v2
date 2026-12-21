@@ -5,6 +5,7 @@
 pub mod comments;
 pub mod quarto;
 pub mod suggestions;
+pub mod templates;
 
 use rusqlite::params;
 use serde::{Deserialize, Serialize};
@@ -33,18 +34,23 @@ pub fn file_name(title: &str) -> String {
     assets::names::generated_name(&format!("{title}{EXTENSION}"))
 }
 
-/// A YAML header with `title`, `author` when given, and the `references` file listing Mini-Me.
-/// Values are JSON strings, which YAML reads as quoted strings, so any title is safe.
-pub fn header(title: &str, author: Option<&str>, references: &str) -> String {
+/// A YAML header with `title`, `author` when given, the `references` file listing Mini-Me, and the
+/// Quarto `format` when given. Values are JSON strings, which YAML reads as quoted strings, so any
+/// title is safe.
+pub fn header(title: &str, author: Option<&str>, references: &str, format: Option<&str>) -> String {
     let quote = |value: &str| serde_json::to_string(value).unwrap_or_else(|_| "\"\"".into());
     let mut header = format!("---\ntitle: {}\n", quote(title));
     if let Some(author) = author.map(str::trim).filter(|a| !a.is_empty()) {
         header.push_str(&format!("author: {}\n", quote(author)));
     }
     header.push_str(&format!(
-        "bibliography: {}\nciteproc: true\nnocite: |\n  @{MINI_ME_KEY}\n---\n\n",
+        "bibliography: {}\nciteproc: true\nnocite: |\n  @{MINI_ME_KEY}\n",
         quote(references)
     ));
+    if let Some(format) = format {
+        header.push_str(&format!("format:\n  {}: default\n", quote(format)));
+    }
+    header.push_str("---\n\n");
     header
 }
 
@@ -68,13 +74,14 @@ fn year_of_unix_days(days: i64) -> i64 {
     year_of_era + era * 400 + i64::from(march_month >= 10)
 }
 
-/// Stores the document `title` with `body` and its references file, both added by `by`: the
-/// user's files are `upload`s, a Mini-Me's `generated`.
+/// Stores the document `title` with `body`, in the Quarto `format` when given, and its references
+/// file, both added by `by`: the user's files are `upload`s, a Mini-Me's `generated`.
 pub fn create(
     project: &Project,
     title: &str,
     author: Option<&str>,
     body: &str,
+    format: Option<&str>,
     by: &Author,
 ) -> AppResult<AssetRef> {
     let title = title.trim();
@@ -85,7 +92,7 @@ pub fn create(
         return Err(AppError::invalid_input("A document can be at most 2 MiB."));
     }
     let references = store(project, REFERENCES, mini_me_entry().as_bytes(), by)?;
-    let mut text = header(title, author, &references.name);
+    let mut text = header(title, author, &references.name, format);
     if !body.trim().is_empty() {
         text.push_str(&format!("{}\n", body.trim()));
     }
@@ -399,7 +406,7 @@ mod tests {
     #[test]
     fn a_blank_draft_keeps_the_text() {
         let (_dir, project) = temp_project();
-        let asset = create(&project, "Trial design", None, "", &user()).unwrap();
+        let asset = create(&project, "Trial design", None, "", None, &user()).unwrap();
         let header = read(&project, asset.id).unwrap();
         save_draft(
             &project,
@@ -416,14 +423,14 @@ mod tests {
     #[test]
     fn a_failed_save_leaves_the_document_whole() {
         let (_dir, project) = temp_project();
-        let asset = create(&project, "Report", None, "", &user()).unwrap();
+        let asset = create(&project, "Report", None, "", None, &user()).unwrap();
         let path = assets::file_path(&project, asset.id).unwrap();
         // A directory where the temporary file would go makes the write fail.
         std::fs::create_dir(path.with_extension("qmd.tmp")).unwrap();
         assert!(save(&project, asset.id, "# New", &Anchors::default()).is_err());
         assert_eq!(
             read(&project, asset.id).unwrap(),
-            header("Report", None, "references.bib")
+            header("Report", None, "references.bib", None)
         );
     }
 }

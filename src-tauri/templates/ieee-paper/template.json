@@ -1,0 +1,34 @@
+{
+  "name": "IEEE paper",
+  "description": "A two-column paper in the IEEE conference style",
+  "format": "ieee-typst",
+  "third_party": [
+    {
+      "name": "Quarto Typst template: IEEE",
+      "version": "0.2.0",
+      "license": "CC0-1.0",
+      "repository": "https://github.com/quarto-ext/typst-templates",
+      "texts": [
+        "_extensions/ieee/LICENSE"
+      ]
+    },
+    {
+      "name": "charged-ieee",
+      "version": "0.1.4",
+      "license": "MIT-0",
+      "repository": "https://github.com/typst/templates",
+      "texts": [
+        "_extensions/ieee/typst/packages/preview/charged-ieee/0.1.4/LICENSE"
+      ]
+    },
+    {
+      "name": "TeX Gyre Termes",
+      "version": "2.004",
+      "license": "GUST Font License",
+      "repository": "https://www.gust.org.pl/projects/e-foundry/tex-gyre",
+      "texts": [
+        "_extensions/ieee/fonts/GUST-FONT-LICENSE.txt"
+      ]
+    }
+  ]
+}
