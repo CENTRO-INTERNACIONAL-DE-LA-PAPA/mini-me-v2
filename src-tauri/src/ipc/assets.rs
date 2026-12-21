@@ -501,6 +501,22 @@ pub async fn save_table_csv(
 }
 
 #[tauri::command(rename_all = "snake_case")]
+pub async fn save_run_code(
+    state: State<'_, AppState>,
+    project_id: Uuid,
+    code: String,
+) -> AppResult<AssetRef> {
+    let project = state.project(project_id)?;
+    assets::import::import_bytes(
+        &project,
+        "script.py",
+        "text/x-python",
+        code.as_bytes(),
+        &state.user(),
+    )
+}
+
+#[tauri::command(rename_all = "snake_case")]
 pub async fn save_chart_svg(
     state: State<'_, AppState>,
     project_id: Uuid,

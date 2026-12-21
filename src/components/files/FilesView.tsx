@@ -34,13 +34,14 @@ import { useMiniMes } from "../../hooks/useMiniMes";
 import { ErrorText } from "../shell/ErrorText";
 import { SearchInput } from "../shell/SearchInput";
 
-type Tab = "all" | "data" | "document" | "image" | "outputs";
+type Tab = "all" | "data" | "document" | "image" | "script" | "outputs";
 
 const TABS: { id: Tab; name: string }[] = [
   { id: "all", name: "All files" },
   { id: "data", name: "Data" },
   { id: "document", name: "Documents" },
   { id: "image", name: "Images" },
+  { id: "script", name: "Scripts" },
   { id: "outputs", name: "Mini-Me outputs" },
 ];
 
