@@ -14,6 +14,7 @@ import {
 } from "@/components/ui/select";
 
 import { FlaskConicalIcon } from "lucide-react";
+import { ModelPicker, useModelList } from "./ModelPicker";
 import { useState, type FormEvent } from "react";
 
 import { api, errorMessage } from "../../api";
@@ -79,6 +80,12 @@ function ModelRow({ settings, onSaved }: { settings: AiSettings; onSaved: () => 
   /** How testing the model went, shown in a popover over its button; null while closed. */
   const [tested, setTested] = useState<string | null>(null);
   const custom = { endpoint, api_format: apiFormat };
+  const { models, error: listError } = useModelList(
+    provider,
+    endpoint,
+    apiFormat,
+    settings.saved_keys.includes(provider),
+  );
   const changed =
     provider !== settings.provider ||
     model.trim() !== settings.model ||
@@ -107,7 +114,13 @@ function ModelRow({ settings, onSaved }: { settings: AiSettings; onSaved: () => 
     event.preventDefault();
     try {
       await api.setAiModel(provider, model, custom);
-      setStatus("Saved.");
+      const unlisted =
+        provider === "custom" && models?.length && !models.some((m) => m.id === model.trim());
+      setStatus(
+        unlisted
+          ? `Saved. The server doesn't list ${model.trim()}; Test model can check it.`
+          : "Saved.",
+      );
       onSaved();
     } catch (e) {
       setStatus(errorMessage(e));
@@ -125,12 +138,13 @@ function ModelRow({ settings, onSaved }: { settings: AiSettings; onSaved: () => 
             as the provider lists it.
           </>
         }
-        status={status}
+        status={status ?? (listError && `Couldn't load the models. ${listError}`)}
       >
         <Select
           value={provider}
           onValueChange={(value) => {
             setProvider(value as ProviderId);
+            setModel(value === settings.provider ? settings.model : "");
             setStatus(null);
           }}
         >
@@ -145,16 +159,16 @@ function ModelRow({ settings, onSaved }: { settings: AiSettings; onSaved: () => 
             ))}
           </SelectContent>
         </Select>
-        <Input
+        <ModelPicker
           id="model"
-          className="w-56"
+          custom={provider === "custom"}
+          models={models}
+          error={listError}
           value={model}
-          onChange={(e) => {
-            setModel(e.target.value);
+          onChange={(next) => {
+            setModel(next);
             setStatus(null);
           }}
-          placeholder="Model ID"
-          spellCheck={false}
         />
         <div className="flex items-center gap-2">
           <Button type="submit" disabled={!changed}>
