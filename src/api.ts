@@ -7,6 +7,7 @@ import type {
   AcceptedSuggestion,
   AiSettings,
   CustomEndpoint,
+  ModelInfo,
   Anchors,
   CommentThread,
   AssetRef,
@@ -311,6 +312,8 @@ export const api = {
   /** Tries one small request that needs a tool call; fails with why the model did not pass. */
   testModel: (provider: ProviderId, model: string, custom: CustomEndpoint) =>
     invoke<void>("test_model", { provider, model, ...custom }),
+  listModels: (provider: ProviderId, custom: CustomEndpoint) =>
+    invoke<ModelInfo[]>("list_models", { provider, ...custom }),
   /** Stores the key in the OS keychain; it is never sent back to the UI. */
   saveApiKey: (provider: KeyAccount, key: string) =>
     invoke<void>("save_api_key", { provider, key }),

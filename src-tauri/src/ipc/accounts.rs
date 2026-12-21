@@ -5,7 +5,8 @@ use tauri::{AppHandle, State};
 use tauri_plugin_opener::OpenerExt;
 
 use crate::accounts::ai2::Ai2Status;
-use crate::accounts::secrets::{self, KeychainSecrets};
+use crate::accounts::models::{self, ModelInfo};
+use crate::accounts::secrets::{self, KeychainSecrets, SecretSource};
 use crate::accounts::settings::{AiSettings, CustomEndpoint};
 use crate::accounts::user_profile::UserProfile;
 use crate::error::{AppError, AppResult};
@@ -52,6 +53,26 @@ pub async fn get_ai_settings(state: State<'_, AppState>) -> AppResult<AiSettings
         threshold: settings.routing.threshold,
         show_debug: settings.show_debug,
     })
+}
+
+#[tauri::command(rename_all = "snake_case")]
+pub async fn list_models(
+    provider: String,
+    endpoint: String,
+    api_format: ApiFormat,
+) -> AppResult<Vec<ModelInfo>> {
+    let ai = AiSettings::new(
+        &provider,
+        "",
+        CustomEndpoint {
+            endpoint,
+            api_format,
+        },
+    )?;
+    blocking("models_unavailable", move || {
+        models::list(&ai.provider, &ai.custom, KeychainSecrets.get(&ai.provider))
+    })
+    .await?
 }
 
 /// One small request needing a tool call, which Mini-Mes depend on; fails with why it did not pass.

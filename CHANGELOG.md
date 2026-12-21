@@ -10,6 +10,7 @@
 ## Improved
 
 - The Workflow editor lists Traits by name, A to Z, so "Trait 2" comes before "Trait 10".
+- In Settings › Models & keys, pick the AI model from the provider's list instead of typing its ID; for Custom, the server's models are suggested as you type.
 
 ## Fixed
 

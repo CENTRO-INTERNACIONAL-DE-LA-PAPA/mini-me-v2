@@ -87,6 +87,7 @@ pub fn run() {
             ipc::projects::feature_component,
             ipc::projects::update_overview_summary,
             ipc::accounts::test_model,
+            ipc::accounts::list_models,
             ipc::assets::open_asset,
             ipc::assets::save_table_csv,
             ipc::assets::save_chart_svg,

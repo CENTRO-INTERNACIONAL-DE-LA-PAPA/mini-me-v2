@@ -529,6 +529,11 @@ export type ProviderId = "openai" | "anthropic" | "google" | "openrouter" | "cus
 export type ApiFormat = "openai" | "anthropic";
 
 /** Kept while another provider is chosen. */
+export interface ModelInfo {
+  id: string;
+  name: string;
+}
+
 export interface CustomEndpoint {
   endpoint: string;
   api_format: ApiFormat;
