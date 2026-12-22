@@ -14,6 +14,7 @@ use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 use crate::error::{AppError, AppResult};
+use crate::projects::pdf_library;
 use crate::projects::store::{Project, ProjectState, parse_id};
 use crate::projects::versions::{self, StoredContent, VersionReason};
 use crate::protocol::{AssetRef, Author, AuthorKind, new_id, now_ms};
@@ -471,6 +472,7 @@ pub fn delete(project: &Project, id: Uuid) -> AppResult<()> {
     let orphaned = {
         let state = project.lock();
         let tx = state.conn.unchecked_transaction()?;
+        pdf_library::delete_for_asset(&tx, id)?;
         let orphaned = versions::delete_for_asset(&tx, id)?;
         tx.execute(
             "UPDATE assets SET checked_modified_at = NULL, versions_asked_at = NULL WHERE id = ?1",
@@ -489,6 +491,7 @@ pub fn remove(project: &Project, id: Uuid) -> AppResult<()> {
     let orphaned = {
         let state = project.lock();
         let tx = state.conn.unchecked_transaction()?;
+        pdf_library::delete_for_asset(&tx, id)?;
         let orphaned = versions::delete_for_asset(&tx, id)?;
         tx.execute("DELETE FROM assets WHERE id = ?1", params![id.to_string()])?;
         tx.commit()?;

@@ -11,7 +11,7 @@ use crate::documents::comments;
 use crate::error::{AppError, AppResult};
 use crate::projects::assets::import::{Added, Incoming, TakenChoice};
 use crate::projects::assets::{self, AssetOrigin};
-use crate::projects::versions;
+use crate::projects::{pdf_library, versions};
 use crate::protocol::{AssetRef, new_id};
 use crate::sync::locked;
 
@@ -267,6 +267,18 @@ pub async fn list_project_files(
     let limit = state.settings().files.version_limit();
     blocking("storage", move || {
         assets::files::project_files(&project, limit)
+    })
+    .await?
+}
+
+#[tauri::command(rename_all = "snake_case")]
+pub async fn list_library_documents(
+    state: State<'_, AppState>,
+    project_id: Uuid,
+) -> AppResult<Vec<pdf_library::LibraryDocument>> {
+    let project = state.project(project_id)?;
+    blocking("storage", move || {
+        pdf_library::list(&project, None).map(|(docs, _)| docs)
     })
     .await?
 }

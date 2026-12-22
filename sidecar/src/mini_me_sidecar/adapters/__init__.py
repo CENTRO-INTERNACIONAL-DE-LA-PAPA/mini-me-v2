@@ -4,6 +4,7 @@ from mini_me_sidecar.adapters.code import Code
 from mini_me_sidecar.adapters.data import DATA_TRAITS
 from mini_me_sidecar.adapters.dataverse import SearchDataverse
 from mini_me_sidecar.adapters.echo import Echo
+from mini_me_sidecar.adapters.pdf_library import IndexSources, ManageLibrary, SearchLibrary
 from mini_me_sidecar.adapters.prompt import Prompt
 
 __all__ = ["Adapter", "AdapterInfo", "load_adapters"]
@@ -18,6 +19,9 @@ def load_adapters() -> dict[str, Adapter]:
         Theorize(),
         *DATA_TRAITS,
         SearchDataverse(),
+        IndexSources(),
+        SearchLibrary(),
+        ManageLibrary(),
     ]
     by_id: dict[str, Adapter] = {}
     for adapter in adapters:

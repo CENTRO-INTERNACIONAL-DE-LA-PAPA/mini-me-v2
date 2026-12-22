@@ -21,6 +21,7 @@ import type {
   KeyAccount,
   ConversationSummary,
   DraftEvent,
+  LibraryDocument,
   LibraryView,
   FileEntry,
   FilesSettings,
@@ -139,6 +140,9 @@ export const api = {
     invoke<Overview>("update_overview_summary", { project_id }),
   /** Every Asset of the Project, newest first, with who added it and where it is used. */
   listProjectFiles: (project_id: Uuid) => invoke<FileEntry[]>("list_project_files", { project_id }),
+  /** Every PDF indexed in the Project's PDF library, newest first. */
+  listLibraryDocuments: (project_id: Uuid) =>
+    invoke<LibraryDocument[]>("list_library_documents", { project_id }),
   assetVersions: (project_id: Uuid, asset_id: Uuid) =>
     invoke<AssetVersions>("asset_versions", { project_id, asset_id }),
   openAssetVersion: (project_id: Uuid, asset_id: Uuid, version_id: Uuid) =>

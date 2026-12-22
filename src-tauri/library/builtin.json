@@ -129,11 +129,12 @@
     {
       "id": "5f0c8a2e-6d1b-4b7e-9a43-2c8e1f0d7a17",
       "name": "Index Sources",
-      "description": "Indexes sources so they can be referenced later.",
+      "description": "Extracts text from PDFs, summarizes and tags them, and adds them to the Project library.",
       "color": "oklch(0.82 0.12 115)",
       "icon": "library",
-      "adapter": "echo",
-      "instructions": null
+      "adapter": "pdf-index",
+      "instructions": null,
+      "feature_flag": "pdf-librarian"
     },
     {
       "id": "5f0c8a2e-6d1b-4b7e-9a43-2c8e1f0d7a18",
@@ -251,6 +252,26 @@
       "icon": "chart-spline",
       "adapter": "code",
       "instructions": "Follow the outcome over the time column: summarise it by period, estimate the trend and, if the message names a date of a change, compare before and after it. Save any table worth keeping as a CSV file in output/."
+    },
+    {
+      "id": "5f0c8a2e-6d1b-4b7e-9a43-2c8e1f0d7a31",
+      "name": "Search Library",
+      "description": "Searches the Project's PDF library by meaning and lists indexed documents.",
+      "color": "oklch(0.8 0.11 155)",
+      "icon": "search",
+      "adapter": "pdf-search",
+      "instructions": null,
+      "feature_flag": "pdf-librarian"
+    },
+    {
+      "id": "5f0c8a2e-6d1b-4b7e-9a43-2c8e1f0d7a32",
+      "name": "Manage Library",
+      "description": "Indexes PDFs into the Project library and answers questions from their full extracted text.",
+      "color": "oklch(0.79 0.11 200)",
+      "icon": "library",
+      "adapter": "pdf-library",
+      "instructions": null,
+      "feature_flag": "pdf-librarian"
     }
   ],
   "mini_mes": [
@@ -596,6 +617,18 @@
             ]
           }
         ]
+      }
+    },
+    {
+      "id": "5f0c8a2e-6d1b-4b7e-9a43-2c8e1f0d7b22",
+      "name": "PDF Librarian",
+      "description": "Reads your PDFs, builds a Project library and searches it by meaning",
+      "colors": { "tint": "#D8ECEF", "solid": "#3C8491", "ink": "#215560" },
+      "avatar": { "base": "tumbay", "eyes": "normal", "mouth": "smile", "accessory": "rectangle-glasses" },
+      "group": "literature",
+      "feature_flag": "pdf-librarian",
+      "workflow": {
+        "steps": [{ "id": "manage-library", "trait": "5f0c8a2e-6d1b-4b7e-9a43-2c8e1f0d7a32" }]
       }
     }
   ]
