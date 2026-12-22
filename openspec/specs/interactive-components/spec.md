@@ -21,8 +21,8 @@ Project database.
 - **WHEN** the app starts
 - **THEN** the UI renders `paper-sources` version 1, `theories` version 1, `table`
   version 1, `approval` version 1, `chart` version 2, `document` version 1, `hand-off`
-  version 1, `dataset-results` version 1, `code-run` version 1, `code-output` version 1 and
-  `image` version 1
+  version 1, `dataset-results` version 1, `code-run` version 1, `code-output` version 1,
+  `image` version 1 and `library-documents` version 1
 
 #### Scenario: Every listed kind is rendered
 - **WHEN** the app is built
@@ -414,9 +414,9 @@ the file as a reference chip that opens it. Its `text` SHALL read "Handed to <Mi
 ### Requirement: A component's data lives in its source file
 A component's `preview` SHALL be only what the UI shows, kept so the reply shows the same
 component after its source file changes. Every `table` and `chart` component, and every
-`paper-sources`, `theories` and `dataset-results` component, SHALL have a `source_asset_id`,
-except when its source file could not be saved (larger than 32 MiB); the full data SHALL be
-read from that file. Components the core creates, and `document` components, SHALL have none.
+`paper-sources`, `theories`, `dataset-results` and `library-documents` component, SHALL have a
+`source_asset_id`, except when its source file could not be saved (larger than 32 MiB); the full
+data SHALL be read from that file. Components the core creates, and `document` components, SHALL have none.
 
 #### Scenario: File edited after the reply
 - **WHEN** Curator showed 80 rows of `field-trial-cleaned.csv` and the user later adds rows to
@@ -584,3 +584,19 @@ and added by the user. The header SHALL say "Saved as <name>" or why it failed.
 #### Scenario: Saved again
 - **WHEN** the Project holds `script.py` and the user saves another run's code
 - **THEN** the new file is `script-1.py`
+
+### Requirement: Library documents component
+The preview of `library-documents` version 1 SHALL be `{ action, total_count, query?, documents }`,
+where `action` is `"index"`, `"search"`, or `"list"` and each document holds `id`, `title`,
+`summary`, `tags`, `asset_id`, `asset_name`, and optional `page_count`, `doi`, `source_url`, and
+`reason`. The UI SHALL draw up to five `ResultCard`s (with "Show all documents" for more), each
+showing title (external `http(s)` link when present), summary, tags, reason, and a file chip
+opening the PDF Asset.
+
+#### Scenario: Opening an indexed PDF from search results
+- **WHEN** *Search Library* shows a `library-documents` card for `canete_trial.pdf` and the user clicks its file chip
+- **THEN** `canete_trial.pdf` opens in the system's default viewer
+
+#### Scenario: Many library documents
+- **WHEN** a `library-documents` component holds 9 documents
+- **THEN** five cards are shown with "Show all documents (9)", and clicking it reveals all 9

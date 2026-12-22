@@ -24,10 +24,10 @@ offered every tool, and an adapter that runs fixed code uses the tools its code 
 The library holds built-in Traits, which are read-only, and user-made Traits, which the user
 creates, edits and deletes as the Library editors describe. The built-in Traits are
 *Summarize*, *Assist*, *Find Papers*, *Theorize*, *Scout*, *Refute*, *Plan*, *Wonder*,
-*Experiment*, *Search CIP Dataverse*, *Run Python*, *Model*, *Predict*, *Profile Data*,
-*Validate Data*, *Clean Data*, *Join Data*, *Plot*, *Describe Variables*, *Find Correlations*,
-*Detect Outliers*, *Find Clusters*, *Compare Groups*, *Find Drivers*, *Check Confounders* and
-*Analyze Trends*, and the placeholder Traits.
+*Experiment*, *Search CIP Dataverse*, *Run Python*, *Model*, *Predict*, *Index Sources*,
+*Search Library*, *Manage Library*, *Profile Data*, *Validate Data*, *Clean Data*, *Join Data*, *Plot*,
+*Describe Variables*, *Find Correlations*, *Detect Outliers*, *Find Clusters*, *Compare Groups*,
+*Find Drivers*, *Check Confounders* and *Analyze Trends*, and the placeholder Trait *Collect Data*.
 
 #### Scenario: Built-in Traits
 - **WHEN** the app starts
@@ -35,13 +35,15 @@ creates, edits and deletes as the Library editors describe. The built-in Traits 
   *Wonder* and *Experiment* (adapter `prompt`), *Find Papers* (adapter
   `asta-paper-finder`), *Theorize* (adapter `asta-theorizer`), *Search CIP Dataverse*
   (adapter `cip-dataverse`), *Run Python*, *Model* and *Predict* (adapter `code`),
-  *Profile Data* (adapter `data-profile`), *Validate Data* (adapter `data-validate`),
-  *Clean Data* (adapter `data-clean`), *Join Data* (adapter `data-join`), *Plot* (adapter
-  `data-plot`), *Describe Variables* (adapter `data-describe-variables`), *Find Correlations*
-  (adapter `data-correlations`), *Detect Outliers* (adapter `data-outliers`), *Find Clusters*
-  (adapter `data-clusters`), *Compare Groups* (adapter `data-compare-groups`), *Find Drivers*
-  (adapter `data-drivers`), *Check Confounders* (adapter `data-confounders`), *Analyze Trends*
-  (adapter `data-trends`), and the placeholder Traits (adapter `echo`)
+  *Index Sources* (adapter `pdf-index`, ID `5f0c8a2e-6d1b-4b7e-9a43-2c8e1f0d7a17`),
+  *Search Library* (adapter `pdf-search`), *Manage Library* (adapter `pdf-library`), *Profile Data* (adapter `data-profile`),
+  *Validate Data* (adapter `data-validate`), *Clean Data* (adapter `data-clean`),
+  *Join Data* (adapter `data-join`), *Plot* (adapter `data-plot`), *Describe Variables*
+  (adapter `data-describe-variables`), *Find Correlations* (adapter `data-correlations`),
+  *Detect Outliers* (adapter `data-outliers`), *Find Clusters* (adapter `data-clusters`),
+  *Compare Groups* (adapter `data-compare-groups`), *Find Drivers* (adapter `data-drivers`),
+  *Check Confounders* (adapter `data-confounders`), *Analyze Trends* (adapter `data-trends`),
+  and the placeholder Trait *Collect Data* (adapter `echo`)
 
 #### Scenario: Components of the built-in Traits
 - **WHEN** the app starts
@@ -126,7 +128,7 @@ parts SHALL NOT be offered, and an unknown part id SHALL draw nothing for its la
 - **THEN** no Held item is offered when picking a Mini-Me's avatar
 
 ### Requirement: Predefined Mini-Mes
-Mini-Me SHALL ship with twenty Mini-Mes:
+Mini-Me SHALL ship with twenty-one Mini-Mes:
 - **Scribe:** "Summarizes your messages and the files you reference"; one Step running
   *Summarize*.
 - **Assistant:** "Answers general questions and requests that no other Mini-Me specializes
@@ -138,6 +140,9 @@ Mini-Me SHALL ship with twenty Mini-Mes:
   running *Find Papers*.
 - **Theorist:** "Builds scientific theories from the literature with Ai2's Theorizer"; one
   Step running *Theorize*.
+- **PDF Librarian:** "Reads your PDFs, builds a Project library and searches it by meaning";
+  the Workflow described by the PDF Librarian requirement below, gated behind the
+  `pdf-librarian` feature flag.
 - **Explorer:** "Suggests a range of directions worth exploring on a topic"; one Step
   running *Scout*.
 - **Skeptic:** "Argues against a statement or claim to test how well it holds up"; one
@@ -173,15 +178,21 @@ Mini-Me SHALL ship with twenty Mini-Mes:
   validation and uses saved models to predict new rows with uncertainty intervals"; the
   Workflow described by the Predictive Analytics requirement below.
 
-No predefined Mini-Me or built-in Trait is gated behind a feature flag.
+Only **PDF Librarian**, *Index Sources*, *Search Library*, and *Manage Library* are gated behind the `pdf-librarian`
+feature flag; no other predefined Mini-Me or built-in Trait is gated behind a feature flag.
 
 Their colours follow DESIGN.md's Mini-Me colour family, and no two share a colour.
 
 #### Scenario: Mini-Mes available
-- **WHEN** the user types `@` in the composer
+- **WHEN** the `pdf-librarian` feature flag is off and the user types `@` in the composer
 - **THEN** Scribe, Assistant, Researcher, Theorist, Explorer, Skeptic, Planner, Inquirer,
   Experimenter, Profiler, Validator, Curator, Linker, Plotter, CIP's Archivist, Investigator,
-  Exploratory Data Analysis, Diagnostic Analytics, Coder and Predictive Analytics are offered
+  Exploratory Data Analysis, Diagnostic Analytics, Coder and Predictive Analytics are offered,
+  and PDF Librarian is hidden
+
+#### Scenario: PDF Librarian available when flag is on
+- **WHEN** the `pdf-librarian` feature flag is on and the user types `@` in the composer
+- **THEN** PDF Librarian is offered under Literature alongside Researcher and Theorist
 
 #### Scenario: General question
 - **WHEN** the user sends "@Assistant what is late blight?"
@@ -238,16 +249,16 @@ a neutral pill.
 - **THEN** a tooltip names Skeptic as its pill
 
 ### Requirement: Placeholder Traits
-The Trait library SHALL contain placeholder Traits for Traits that later changes will
-build: *Collect Data* and *Index Sources*.
-Documents are written with the write-a-document tool, so there is no *Document* Trait. Each
-runs on the `echo` adapter and has no instructions. No predefined Mini-Me's Workflow SHALL
-reference a placeholder Trait.
+The Trait library SHALL contain the placeholder Trait *Collect Data* for a Trait that a later
+change will build. Documents are written with the write-a-document tool, so there is no
+*Document* Trait, and *Index Sources* is now built on `pdf-index`. Each placeholder runs on the
+`echo` adapter and has no instructions. No predefined Mini-Me's Workflow SHALL reference a
+placeholder Trait.
 
 #### Scenario: Placeholders are in the library
 - **WHEN** the app starts
-- **THEN** the library contains *Collect Data* and *Index Sources*, each with adapter `echo`,
-  and no *Document*
+- **THEN** the library contains *Collect Data* with adapter `echo`, *Index Sources* with adapter
+  `pdf-index` keeping its ID `5f0c8a2e-6d1b-4b7e-9a43-2c8e1f0d7a17`, and no *Document*
 
 #### Scenario: Placeholders can't be invoked
 - **WHEN** the user types `@` in the composer, or sends a message without a mention
@@ -362,14 +373,18 @@ line typed with Shift+Enter SHALL be sent as a line break.
 
 ### Requirement: Predefined Mini-Mes have groups
 The predefined Mini-Mes SHALL have these groups: Thinking for Assistant, Scribe, Explorer,
-Skeptic, Planner, Inquirer, Experimenter and Investigator; Literature for Researcher and
-Theorist; Data for Profiler, Validator, Curator, Linker, Plotter, CIP's Archivist, Exploratory
-Data Analysis, Diagnostic Analytics, Coder and Predictive Analytics.
+Skeptic, Planner, Inquirer, Experimenter and Investigator; Literature for Researcher, Theorist
+and PDF Librarian; Data for Profiler, Validator, Curator, Linker, Plotter, CIP's Archivist,
+Exploratory Data Analysis, Diagnostic Analytics, Coder and Predictive Analytics.
 
 #### Scenario: Data Mini-Mes
 - **WHEN** the user types "@" alone
 - **THEN** Profiler, Validator, Curator, Linker, Plotter, CIP's Archivist, Exploratory Data
   Analysis, Diagnostic Analytics, Coder and Predictive Analytics are listed under Data
+
+#### Scenario: Literature Mini-Mes
+- **WHEN** the `pdf-librarian` flag is on and the user types `@` alone
+- **THEN** Researcher, Theorist and PDF Librarian are listed under Literature
 
 ### Requirement: Exploratory Data Analysis explores a table in Steps
 The Exploratory Data Analysis Mini-Me's Workflow SHALL run *Profile Data*, *Describe
@@ -470,3 +485,22 @@ SHALL return when the flag is on.
   and that flag is off
 - **THEN** the Mini-Me is not in the `@` list and not offered to routing, and turning the flag
   on lists and offers it again
+
+### Requirement: PDF Librarian indexes or searches the Project library
+The PDF Librarian Mini-Me's Workflow SHALL be a single Trait Step running *Manage Library*
+(adapter `pdf-library`), so replies stream directly and show `library-documents` components
+immediately below the reply text. *Manage Library* SHALL route each request internally to index
+PDFs, search or list the library with full-text details from extracted Markdown, or index and then
+search in one turn.
+
+#### Scenario: Indexing request
+- **WHEN** the user sends `@PDF Librarian index #canete_trial.pdf`
+- **THEN** *Manage Library* extracts and indexes `canete_trial.pdf`, replies with its title and summary, and shows the `library-documents` card directly below the reply
+
+#### Scenario: Search request
+- **WHEN** the user sends `@PDF Librarian what do my papers say about late blight resistance?`
+- **THEN** *Manage Library* searches the library, reads relevant sections of the matched extracted Markdown, streams a detailed answer in the user's language, and shows the `library-documents` card directly below the reply
+
+#### Scenario: Index and search in one request
+- **WHEN** the user sends `@PDF Librarian index #canete_trial.pdf and tell me what my library says about irrigation`
+- **THEN** *Manage Library* indexes `canete_trial.pdf` first and then searches the library and answers from the extracted text in one reply
