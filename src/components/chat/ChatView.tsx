@@ -286,12 +286,22 @@ export function ChatView({
                     projectId={projectId}
                     messages={state.messages}
                     replying={replying || choosing}
-                    onDraft={async () => {
-                      const asset = await api.createDocument(projectId, title);
+                    onDraft={async (template) => {
+                      const asset = await api.createDocument(
+                        projectId,
+                        title,
+                        template?.id ?? null,
+                        false,
+                      );
                       onOpenDocument(asset.id, "draft");
                     }}
-                    onStartBlank={async () => {
-                      const asset = await api.createDocument(projectId, "Untitled document");
+                    onStartBlank={async (template) => {
+                      const asset = await api.createDocument(
+                        projectId,
+                        template?.name ?? "Untitled document",
+                        template?.id ?? null,
+                        true,
+                      );
                       onOpenDocument(asset.id);
                     }}
                     onOpen={(assetId) => onOpenDocument(assetId)}

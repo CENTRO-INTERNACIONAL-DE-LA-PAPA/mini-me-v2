@@ -17,6 +17,12 @@ export interface Author {
 
 export type MessageStatus = "streaming" | "paused" | "complete" | "failed" | "cancelled";
 
+export interface DocumentTemplate {
+  id: string;
+  name: string;
+  description: string;
+}
+
 export interface AssetRef {
   id: Uuid;
   name: string;
@@ -541,6 +547,11 @@ export type ProviderId = "openai" | "anthropic" | "google" | "openrouter" | "cus
 export type ApiFormat = "openai" | "anthropic";
 
 /** Kept while another provider is chosen. */
+export interface ModelInfo {
+  id: string;
+  name: string;
+}
+
 export interface CustomEndpoint {
   endpoint: string;
   api_format: ApiFormat;
@@ -651,8 +662,9 @@ export interface ThirdParty {
 }
 
 export interface ThirdPartyComponent {
-  /** Which part of the app ships it: the Rust core, the interface, or the AI runtime. */
-  part: "core" | "interface" | "runtime";
+  /** Which part of the app ships it: the Rust core, the interface, the AI runtime, or the
+   * document templates. */
+  part: "core" | "interface" | "runtime" | "templates";
   name: string;
   version: string;
   license: string;

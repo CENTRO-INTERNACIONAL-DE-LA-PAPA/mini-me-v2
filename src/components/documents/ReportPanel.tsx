@@ -2,13 +2,20 @@ import { ListRow } from "../shell/ListRow";
 import { Empty, EmptyDescription } from "@/components/ui/empty";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
-import { FilePlusIcon, FileTextIcon } from "lucide-react";
-import { useEffect, useState } from "react";
+import { ButtonGroup, ButtonGroupSeparator } from "@/components/ui/button-group";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
+import { ChevronDownIcon, FilePlusIcon, FileTextIcon } from "lucide-react";
+import { useEffect, useState, type ReactElement } from "react";
 import { api, errorMessage } from "../../api";
 import { useMiniMes } from "../../hooks/useMiniMes";
 import { useQuarto } from "../../hooks/useQuarto";
 import { formatRelative } from "../../lib/format";
-import type { FileEntry, MiniMe } from "../../protocol/types";
+import type { DocumentTemplate, FileEntry, MiniMe } from "../../protocol/types";
 import type { MessageView } from "../../protocol/eventStore";
 import { FileMark } from "../files/FileMark";
 import { fileMaker } from "../chat/fileDetail";
@@ -37,8 +44,33 @@ function documentsOf(files: FileEntry[]): FileEntry[] {
     .sort((a, b) => (b.modified_at ?? b.created_at) - (a.modified_at ?? a.created_at));
 }
 
-/** The Report panel of a Conversation: drafting a document from it, starting a blank one, or
- * opening one of the Project's documents. */
+function TemplateMenu({
+  templates,
+  trigger,
+  onPick,
+}: {
+  templates: DocumentTemplate[];
+  trigger: ReactElement;
+  onPick: (template: DocumentTemplate) => void;
+}) {
+  return (
+    <DropdownMenu>
+      <DropdownMenuTrigger render={trigger}>
+        <ChevronDownIcon aria-hidden />
+      </DropdownMenuTrigger>
+      <DropdownMenuContent align="end">
+        {templates.map((template) => (
+          <DropdownMenuItem key={template.id} onClick={() => onPick(template)}>
+            {template.name}
+          </DropdownMenuItem>
+        ))}
+      </DropdownMenuContent>
+    </DropdownMenu>
+  );
+}
+
+/** The Report panel of a Conversation: drafting a document from it or starting a blank one, each
+ * optionally from a template picked in its menu, or opening one of the Project's documents. */
 export function ReportPanel({
   projectId,
   messages,
@@ -52,24 +84,30 @@ export function ReportPanel({
   messages: MessageView[];
   /** A reply is running, so the Conversation is not finished enough to draft from. */
   replying: boolean;
-  onDraft: () => Promise<void>;
-  onStartBlank: () => Promise<void>;
+  onDraft: (template: DocumentTemplate | null) => Promise<void>;
+  onStartBlank: (template: DocumentTemplate | null) => Promise<void>;
   onOpen: (assetId: string) => void;
   onClose: () => void;
 }) {
   const miniMes = useMiniMes();
   const [documents, setDocuments] = useState<FileEntry[]>([]);
+  const [templates, setTemplates] = useState<DocumentTemplate[]>([]);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const sources = draftSources(messages, miniMes);
   const quarto = useQuarto();
   const blocked = documentsBlocked(quarto);
+  const cannotDraft = busy || replying || sources.length === 0 || blocked;
 
   useEffect(() => {
     let active = true;
     api
       .listProjectFiles(projectId)
       .then((files) => active && setDocuments(documentsOf(files)))
+      .catch((e) => active && setError(errorMessage(e)));
+    api
+      .listDocumentTemplates()
+      .then((listed) => active && setTemplates(listed))
       .catch((e) => active && setError(errorMessage(e)));
     return () => {
       active = false;
@@ -107,33 +145,60 @@ export function ReportPanel({
             Scribe turns the replies so far into a report with sections, noting which Mini-Me found
             what. You can edit it as it fills in.
           </p>
-          <span>
-            <Button
-              disabled={busy || replying || sources.length === 0 || blocked}
-              onClick={() => run(onDraft)}
-            >
+          <ButtonGroup>
+            <Button disabled={cannotDraft} onClick={() => run(() => onDraft(null))}>
               Draft report
             </Button>
-          </span>
+            {templates.length > 0 && (
+              <>
+                <ButtonGroupSeparator />
+                <TemplateMenu
+                  templates={templates}
+                  trigger={
+                    <Button
+                      size="icon-lg"
+                      aria-label="Draft from a template"
+                      disabled={cannotDraft}
+                    />
+                  }
+                  onPick={(template) => run(() => onDraft(template))}
+                />
+              </>
+            )}
+          </ButtonGroup>
           {sources.length === 0 && (
             <p className="text-meta text-muted-foreground">
               A Mini-Me has to reply here before there is anything to draft from.
             </p>
           )}
         </Card>
-        <Card
-          render={
-            <button type="button" disabled={busy || blocked} onClick={() => run(onStartBlank)} />
-          }
-          size="sm"
-          className="flex-row items-center gap-3 text-left transition-colors duration-150 ease-out hover:bg-well-hover focus-visible:outline-2 focus-visible:outline-ring disabled:opacity-40"
-        >
-          <FilePlusIcon aria-hidden className="size-4 shrink-0" />
-          <span className="grid">
-            <span className="text-ui font-medium text-foreground">Start blank</span>
-            <span className="text-meta text-muted-foreground">An empty document in Files</span>
-          </span>
-        </Card>
+        <ButtonGroup>
+          <Button
+            variant="secondary"
+            disabled={busy || blocked}
+            onClick={() => run(() => onStartBlank(null))}
+          >
+            <FilePlusIcon aria-hidden />
+            Start blank
+          </Button>
+          {templates.length > 0 && (
+            <>
+              <ButtonGroupSeparator />
+              <TemplateMenu
+                templates={templates}
+                trigger={
+                  <Button
+                    variant="secondary"
+                    size="icon-lg"
+                    aria-label="Start from a template"
+                    disabled={busy || blocked}
+                  />
+                }
+                onPick={(template) => run(() => onStartBlank(template))}
+              />
+            </>
+          )}
+        </ButtonGroup>
         {blocked && quarto && (
           <p className="text-meta text-muted-foreground">
             {quartoNotice(quarto)}{" "}

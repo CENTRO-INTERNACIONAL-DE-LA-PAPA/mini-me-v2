@@ -7,12 +7,14 @@ import type {
   AcceptedSuggestion,
   AiSettings,
   CustomEndpoint,
+  ModelInfo,
   Anchors,
   CommentThread,
   AssetRef,
   AssetVersions,
   Dataset,
   DatasetFile,
+  DocumentTemplate,
   DataversePage,
   DataverseSearch,
   Downloaded,
@@ -173,10 +175,13 @@ export const api = {
   dataverseDownload: (project_id: Uuid, dataset: Dataset, files: { id: number; name: string }[]) =>
     invoke<Downloaded[]>("dataverse_download", { project_id, dataset, files }),
   /** Creates an empty `.qmd` document titled `title`, with the user's name as author. */
-  createDocument: (project_id: Uuid, title: string) =>
-    invoke<AssetRef>("create_document", { project_id, title }),
+  listDocumentTemplates: () => invoke<DocumentTemplate[]>("list_document_templates"),
+  createDocument: (project_id: Uuid, title: string, template: string | null, with_body: boolean) =>
+    invoke<AssetRef>("create_document", { project_id, title, template, with_body }),
   saveChartSvg: (project_id: Uuid, title: string, svg: string) =>
     invoke<AssetRef>("save_chart_svg", { project_id, title, svg }),
+  saveRunCode: (project_id: Uuid, code: string) =>
+    invoke<AssetRef>("save_run_code", { project_id, code }),
   readDocument: (project_id: Uuid, asset_id: Uuid) =>
     invoke<OpenedDocument>("read_document", { project_id, asset_id }),
   /** Saves the document's text and anchors; records a version when `record_version` is true. */
@@ -311,6 +316,8 @@ export const api = {
   /** Tries one small request that needs a tool call; fails with why the model did not pass. */
   testModel: (provider: ProviderId, model: string, custom: CustomEndpoint) =>
     invoke<void>("test_model", { provider, model, ...custom }),
+  listModels: (provider: ProviderId, custom: CustomEndpoint) =>
+    invoke<ModelInfo[]>("list_models", { provider, ...custom }),
   /** Stores the key in the OS keychain; it is never sent back to the UI. */
   saveApiKey: (provider: KeyAccount, key: string) =>
     invoke<void>("save_api_key", { provider, key }),
