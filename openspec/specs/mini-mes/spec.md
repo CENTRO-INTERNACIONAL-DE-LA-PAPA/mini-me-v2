@@ -24,7 +24,7 @@ offered every tool, and an adapter that runs fixed code uses the tools its code 
 The library holds built-in Traits, which are read-only, and user-made Traits, which the user
 creates, edits and deletes as the Library editors describe. The built-in Traits are
 *Summarize*, *Assist*, *Find Papers*, *Theorize*, *Scout*, *Refute*, *Plan*, *Wonder*,
-*Experiment*, *Search CIP Dataverse*, *Run Python*, *Model*, *Predict*, *Profile Data*,
+*Experiment*, *Explain*, *Search CIP Dataverse*, *Run Python*, *Model*, *Predict*, *Profile Data*,
 *Validate Data*, *Clean Data*, *Join Data*, *Plot*, *Describe Variables*, *Find Correlations*,
 *Detect Outliers*, *Find Clusters*, *Compare Groups*, *Find Drivers*, *Check Confounders* and
 *Analyze Trends*, and the placeholder Traits.
@@ -32,7 +32,7 @@ creates, edits and deletes as the Library editors describe. The built-in Traits 
 #### Scenario: Built-in Traits
 - **WHEN** the app starts
 - **THEN** the library contains *Summarize*, *Assist*, *Scout*, *Refute*, *Plan*,
-  *Wonder* and *Experiment* (adapter `prompt`), *Find Papers* (adapter
+  *Wonder*, *Experiment* and *Explain* (adapter `prompt`), *Find Papers* (adapter
   `asta-paper-finder`), *Theorize* (adapter `asta-theorizer`), *Search CIP Dataverse*
   (adapter `cip-dataverse`), *Run Python*, *Model* and *Predict* (adapter `code`),
   *Profile Data* (adapter `data-profile`), *Validate Data* (adapter `data-validate`),
@@ -126,7 +126,7 @@ parts SHALL NOT be offered, and an unknown part id SHALL draw nothing for its la
 - **THEN** no Held item is offered when picking a Mini-Me's avatar
 
 ### Requirement: Predefined Mini-Mes
-Mini-Me SHALL ship with twenty Mini-Mes:
+Mini-Me SHALL ship with twenty-one Mini-Mes:
 - **Scribe:** "Summarizes your messages and the files you reference"; one Step running
   *Summarize*.
 - **Assistant:** "Answers general questions and requests that no other Mini-Me specializes
@@ -147,6 +147,8 @@ Mini-Me SHALL ship with twenty Mini-Mes:
 - **Inquirer:** "Asks questions that open up a topic further"; one Step running *Wonder*.
 - **Experimenter:** "Designs experiments to test a hypothesis"; one Step running
   *Experiment*.
+- **Explainer:** "Explains unfamiliar terms in plain language, and goes deeper with examples
+  or step-by-step technical detail when you ask"; one Step running *Explain*.
 - **Profiler:** "Describes what is in a data table: its columns, types, missing values and
   duplicates"; one Step running *Profile Data*.
 - **Validator:** "Checks a data table against rules and reports which checks fail"; one
@@ -180,8 +182,9 @@ Their colours follow DESIGN.md's Mini-Me colour family, and no two share a colou
 #### Scenario: Mini-Mes available
 - **WHEN** the user types `@` in the composer
 - **THEN** Scribe, Assistant, Researcher, Theorist, Explorer, Skeptic, Planner, Inquirer,
-  Experimenter, Profiler, Validator, Curator, Linker, Plotter, CIP's Archivist, Investigator,
-  Exploratory Data Analysis, Diagnostic Analytics, Coder and Predictive Analytics are offered
+  Experimenter, Explainer, Profiler, Validator, Curator, Linker, Plotter, CIP's Archivist,
+  Investigator, Exploratory Data Analysis, Diagnostic Analytics, Coder and Predictive Analytics
+  are offered
 
 #### Scenario: General question
 - **WHEN** the user sends "@Assistant what is late blight?"
@@ -362,14 +365,18 @@ line typed with Shift+Enter SHALL be sent as a line break.
 
 ### Requirement: Predefined Mini-Mes have groups
 The predefined Mini-Mes SHALL have these groups: Thinking for Assistant, Scribe, Explorer,
-Skeptic, Planner, Inquirer, Experimenter and Investigator; Literature for Researcher and
-Theorist; Data for Profiler, Validator, Curator, Linker, Plotter, CIP's Archivist, Exploratory
+Skeptic, Planner, Inquirer, Experimenter, Explainer and Investigator; Literature for Researcher
+and Theorist; Data for Profiler, Validator, Curator, Linker, Plotter, CIP's Archivist, Exploratory
 Data Analysis, Diagnostic Analytics, Coder and Predictive Analytics.
 
 #### Scenario: Data Mini-Mes
 - **WHEN** the user types "@" alone
 - **THEN** Profiler, Validator, Curator, Linker, Plotter, CIP's Archivist, Exploratory Data
   Analysis, Diagnostic Analytics, Coder and Predictive Analytics are listed under Data
+
+#### Scenario: Explainer under Thinking
+- **WHEN** the user types "@Exp"
+- **THEN** Explorer, Experimenter and Explainer are listed under Thinking
 
 ### Requirement: Exploratory Data Analysis explores a table in Steps
 The Exploratory Data Analysis Mini-Me's Workflow SHALL run *Profile Data*, *Describe
