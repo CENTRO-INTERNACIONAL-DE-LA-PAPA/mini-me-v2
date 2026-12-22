@@ -12,17 +12,19 @@ import {
   TableRow,
 } from "@/components/ui/table";
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
-import { UploadIcon } from "lucide-react";
+import { LibraryIcon, UploadIcon } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useTakenNames } from "./TakenNames";
 import { DOTS_HOVER } from "../shell/ItemMenu";
 import { useOpenFile } from "../documents/openDocument";
 import { FileMenu } from "./FileMenu";
+import { LibrarySheet } from "./LibrarySheet";
 import { VersionsSheet } from "./VersionsSheet";
 import { api, errorMessage } from "../../api";
+import { useFeatureFlags } from "../../hooks/useFeatureFlags";
 import { useUserProfile } from "../../hooks/useUserProfile";
 import { initials } from "../../lib/names";
-import type { FileEntry, ProjectSummary, Uuid } from "../../protocol/types";
+import type { FileEntry, LibraryDocument, ProjectSummary, Uuid } from "../../protocol/types";
 import { fileIcon, fileKind, isDocument } from "./files";
 import { count, formatRelative, formatSize } from "../../lib/format";
 import { FileMark } from "./FileMark";
@@ -56,11 +58,16 @@ interface Props {
 
 /** The Project's files: every Asset, who added it, and the Conversations that use it. */
 export function FilesView({ project, onOpenConversation, onOpenDocument, onChanged }: Props) {
+  const { flags } = useFeatureFlags();
+  const pdfLibrarian = flags.some((flag) => flag.id === "pdf-librarian" && flag.on);
   const [entries, setEntries] = useState<FileEntry[]>([]);
   const [versionLimit, setVersionLimit] = useState<number | null>(null);
   const [tab, setTab] = useState<Tab>("all");
   const [query, setQuery] = useState("");
   const [versionsAssetId, setVersionsAssetId] = useState<Uuid | null>(null);
+  const [libraryOpen, setLibraryOpen] = useState(false);
+  const [libraryDocuments, setLibraryDocuments] = useState<LibraryDocument[] | null>(null);
+  const [libraryError, setLibraryError] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const open = useOpenFile(project.id, {
     openDocument: onOpenDocument,
@@ -79,7 +86,19 @@ export function FilesView({ project, onOpenConversation, onOpenDocument, onChang
     } catch (e) {
       setError(errorMessage(e));
     }
-  }, [project.id]);
+    if (pdfLibrarian) {
+      try {
+        const docs = await api.listLibraryDocuments(project.id);
+        setLibraryDocuments(docs);
+        setLibraryError(null);
+      } catch (e) {
+        setLibraryError(errorMessage(e));
+      }
+    } else {
+      setLibraryDocuments(null);
+      setLibraryError(null);
+    }
+  }, [project.id, pdfLibrarian]);
 
   useEffect(() => {
     void refresh();
@@ -130,6 +149,18 @@ export function FilesView({ project, onOpenConversation, onOpenDocument, onChang
     onChanged();
   };
 
+  const openVersions = (assetId: Uuid) => {
+    setLibraryOpen(false);
+    setVersionsAssetId(assetId);
+  };
+
+  const toggleLibrary = () => {
+    setLibraryOpen((open) => {
+      if (!open) setVersionsAssetId(null);
+      return !open;
+    });
+  };
+
   return (
     <>
       <MainSheet>
@@ -145,7 +176,7 @@ export function FilesView({ project, onOpenConversation, onOpenDocument, onChang
                     {count(dueFiles.length, "file")} {dueFiles.length === 1 ? "has" : "have"}{" "}
                     reached {count(versionLimit, "version")}
                   </span>
-                  <Button variant="link" onClick={() => setVersionsAssetId(dueFiles[0].id)}>
+                  <Button variant="link" onClick={() => openVersions(dueFiles[0].id)}>
                     Review
                   </Button>
                 </span>
@@ -153,6 +184,14 @@ export function FilesView({ project, onOpenConversation, onOpenDocument, onChang
             }
             actions={
               <>
+                {pdfLibrarian && (
+                  <Button variant="secondary" aria-pressed={libraryOpen} onClick={toggleLibrary}>
+                    <LibraryIcon />
+                    {libraryDocuments && libraryDocuments.length > 0
+                      ? `PDF library (${libraryDocuments.length})`
+                      : "PDF library"}
+                  </Button>
+                )}
                 <Button ref={uploadButton} onClick={upload}>
                   <UploadIcon />
                   Upload
@@ -195,7 +234,7 @@ export function FilesView({ project, onOpenConversation, onOpenDocument, onChang
                       projectId={project.id}
                       entry={entry}
                       onOpen={() => open(entry.id, isDocument(entry.name))}
-                      onVersions={() => setVersionsAssetId(entry.id)}
+                      onVersions={() => openVersions(entry.id)}
                       onChanged={handleFilesChanged}
                       onOpenConversation={onOpenConversation}
                     />
@@ -225,6 +264,14 @@ export function FilesView({ project, onOpenConversation, onOpenDocument, onChang
           assetId={versionsAssetId}
           onChanged={handleFilesChanged}
           onClose={() => setVersionsAssetId(null)}
+        />
+      )}
+      {pdfLibrarian && libraryOpen && (
+        <LibrarySheet
+          projectId={project.id}
+          documents={libraryDocuments}
+          error={libraryError}
+          onClose={() => setLibraryOpen(false)}
         />
       )}
     </>

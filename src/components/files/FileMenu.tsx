@@ -20,7 +20,7 @@ export function FileMenu({
   className,
 }: {
   projectId: string;
-  file: { id: string; name: string; version_count?: number };
+  file: { id: string; name: string; version_count?: number; indexed?: boolean };
   onOpen: () => void;
   onVersions: () => void;
   onChanged: () => void;
@@ -28,6 +28,12 @@ export function FileMenu({
 }) {
   const { stem, suffix } = splitName(file.name);
   const then = (work: Promise<unknown>) => work.then(onChanged);
+  const warnings = [
+    file.version_count && file.version_count > 1
+      ? `All ${file.version_count} versions will be deleted too.`
+      : null,
+    file.indexed ? "It will also be removed from the PDF library." : null,
+  ].filter(Boolean);
   return (
     <ItemMenu
       name={file.name}
@@ -45,10 +51,7 @@ export function FileMenu({
       }}
       remove={{
         question: `Delete ${file.name}? It is removed from the Project's folder. This can't be undone.`,
-        warning:
-          file.version_count && file.version_count > 1
-            ? `All ${file.version_count} versions will be deleted too.`
-            : undefined,
+        warning: warnings.length > 0 ? warnings.join(" ") : undefined,
         onDelete: () => then(api.deleteAsset(projectId, file.id)),
       }}
     />

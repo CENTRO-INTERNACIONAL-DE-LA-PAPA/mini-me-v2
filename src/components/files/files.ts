@@ -6,6 +6,7 @@ import {
   FileIcon,
   FileTextIcon,
   ImageIcon,
+  LibraryIcon,
   LightbulbIcon,
   Table2Icon,
   type LucideIcon,
@@ -49,6 +50,7 @@ const OUTPUT_ICONS: Record<string, LucideIcon> = {
   "paper-sources": BookOpenIcon,
   theories: LightbulbIcon,
   "dataset-results": DatabaseIcon,
+  "library-documents": LibraryIcon,
 };
 
 export const outputIcon = (kind: string) => OUTPUT_ICONS[kind] ?? FileIcon;

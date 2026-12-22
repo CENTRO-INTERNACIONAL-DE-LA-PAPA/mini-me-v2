@@ -5,6 +5,7 @@ pub mod assets;
 pub mod db;
 pub mod overview;
 pub mod paths;
+pub mod pdf_library;
 pub mod project_activity;
 pub mod store;
 #[cfg(test)]

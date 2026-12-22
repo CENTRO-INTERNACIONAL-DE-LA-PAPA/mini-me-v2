@@ -148,12 +148,79 @@
     },
     {
       "type": "core.response",
+      "request_id": "8c4f5e0b2d3a4f7e9b1c4d5e6f708192",
+      "result": {
+        "document": {
+          "id": "0199d0a0-0000-7000-8000-000000000801",
+          "asset_id": "0199d0a0-0000-7000-8000-000000000201",
+          "asset_name": "canete_trial.pdf",
+          "extracted_asset_id": "0199d0a0-0000-7000-8000-000000000202",
+          "title": "Drought tolerance in Andean potato trials",
+          "summary": "Field trials in Canete compared twelve potato clones under deficit irrigation.",
+          "tags": ["potato", "drought"],
+          "source_url": "https://arxiv.org/pdf/2005.14165.pdf",
+          "doi": "10.1234/example",
+          "page_count": 12,
+          "created_at": 1760000000000,
+          "updated_at": 1760000000000
+        },
+        "total_count": 1
+      }
+    },
+    {
+      "type": "core.response",
+      "request_id": "9d5a6f1c3e4b4a8f0c2d5e6f708192a3",
+      "result": {
+        "documents": [
+          {
+            "id": "0199d0a0-0000-7000-8000-000000000801",
+            "asset_id": "0199d0a0-0000-7000-8000-000000000201",
+            "asset_name": "canete_trial.pdf",
+            "extracted_asset_id": "0199d0a0-0000-7000-8000-000000000202",
+            "title": "Drought tolerance in Andean potato trials",
+            "summary": "Field trials in Canete compared twelve potato clones under deficit irrigation.",
+            "tags": ["potato", "drought"],
+            "source_url": "https://arxiv.org/pdf/2005.14165.pdf",
+            "doi": "10.1234/example",
+            "page_count": 12,
+            "created_at": 1760000000000,
+            "updated_at": 1760000000000
+          }
+        ],
+        "total_count": 1
+      }
+    },
+    {
+      "type": "core.response",
+      "request_id": "ae6b702d4f5c4b901d3e6f708192a3b4",
+      "result": {
+        "documents": [
+          {
+            "id": "0199d0a0-0000-7000-8000-000000000801",
+            "asset_id": "0199d0a0-0000-7000-8000-000000000201",
+            "asset_name": "canete_trial.pdf",
+            "extracted_asset_id": "0199d0a0-0000-7000-8000-000000000202",
+            "title": "Drought tolerance in Andean potato trials",
+            "summary": "Field trials in Canete compared twelve potato clones under deficit irrigation.",
+            "tags": ["potato", "drought"],
+            "source_url": "https://arxiv.org/pdf/2005.14165.pdf",
+            "doi": "10.1234/example",
+            "page_count": 12,
+            "created_at": 1760000000000,
+            "updated_at": 1760000000000
+          }
+        ],
+        "total_count": 1
+      }
+    },
+    {
+      "type": "core.response",
       "request_id": "6a2d3c8f0b1e4d5c9f7a2b3c4d5e6f70",
       "error": { "code": "secret_not_allowed", "message": "This Trait cannot use the openai secret." }
     }
   ],
   "sidecar_to_core": [
-    { "type": "hello", "protocol": 1, "sidecar_version": "0.1.0", "python_version": "3.14.0" },
+    { "type": "hello", "protocol": 27, "sidecar_version": "0.1.0", "python_version": "3.14.0" },
     {
       "type": "adapters",
       "adapters": [
@@ -267,6 +334,36 @@
       "call_id": "0199d0a0-0000-7000-8000-000000000311",
       "method": "code.run",
       "params": { "code": "print(1 + 1)", "inputs": ["0199d0a0-0000-7000-8000-000000000201"] }
+    },
+    {
+      "type": "core.request",
+      "request_id": "8c4f5e0b2d3a4f7e9b1c4d5e6f708192",
+      "call_id": "0199d0a0-0000-7000-8000-000000000311",
+      "method": "library.add",
+      "params": {
+        "asset_id": "0199d0a0-0000-7000-8000-000000000201",
+        "extracted_asset_id": "0199d0a0-0000-7000-8000-000000000202",
+        "title": "Drought tolerance in Andean potato trials",
+        "summary": "Field trials in Canete compared twelve potato clones under deficit irrigation.",
+        "tags": ["potato", "drought"],
+        "source_url": "https://arxiv.org/pdf/2005.14165.pdf",
+        "doi": "10.1234/example",
+        "page_count": 12
+      }
+    },
+    {
+      "type": "core.request",
+      "request_id": "9d5a6f1c3e4b4a8f0c2d5e6f708192a3",
+      "call_id": "0199d0a0-0000-7000-8000-000000000311",
+      "method": "library.search",
+      "params": { "query": "drought potato", "limit": 30 }
+    },
+    {
+      "type": "core.request",
+      "request_id": "ae6b702d4f5c4b901d3e6f708192a3b4",
+      "call_id": "0199d0a0-0000-7000-8000-000000000311",
+      "method": "library.list",
+      "params": { "limit": 40 }
     },
     {
       "type": "route.done",

@@ -374,6 +374,45 @@ class CallContext:
         `params` are `{ query, from_year, to_year, start }`."""
         return await self._requests.send(self.call_id, "dataverse.search", params)
 
+    async def library_add(
+        self,
+        asset_id: str,
+        title: str,
+        summary: str,
+        tags: Sequence[str],
+        *,
+        extracted_asset_id: str | None = None,
+        source_url: str | None = None,
+        doi: str | None = None,
+        page_count: int | None = None,
+    ) -> dict[str, Any]:
+        """Adds or updates a PDF in the Project library; returns `{ document, total_count }`."""
+        params: dict[str, Any] = {
+            "asset_id": asset_id,
+            "title": title,
+            "summary": summary,
+            "tags": list(tags),
+        }
+        if extracted_asset_id is not None:
+            params["extracted_asset_id"] = extracted_asset_id
+        if source_url is not None:
+            params["source_url"] = source_url
+        if doi is not None:
+            params["doi"] = doi
+        if page_count is not None:
+            params["page_count"] = page_count
+        return await self._requests.send(self.call_id, "library.add", params)
+
+    async def library_search(self, query: str, limit: int = 30) -> dict[str, Any]:
+        """Searches the Project library via FTS5; returns `{ documents, total_count }`."""
+        return await self._requests.send(
+            self.call_id, "library.search", {"query": query, "limit": limit}
+        )
+
+    async def library_list(self, limit: int = 50) -> dict[str, Any]:
+        """Lists the Project library newest first; returns `{ documents, total_count }`."""
+        return await self._requests.send(self.call_id, "library.list", {"limit": limit})
+
     async def secret(self, provider: str) -> Secret:
         """The secret for `provider`, which must be in the Trait's declared providers."""
         result = await self._requests.send(self.call_id, "secret.get", {"provider": provider})

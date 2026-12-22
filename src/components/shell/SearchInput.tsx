@@ -4,11 +4,13 @@ import { SearchIcon } from "lucide-react";
 
 export function SearchInput({
   label,
+  placeholder = "Search",
   value,
   onChange,
   className,
 }: {
   label: string;
+  placeholder?: string;
   value: string;
   onChange: (value: string) => void;
   className?: string;
@@ -22,7 +24,7 @@ export function SearchInput({
       <Input
         type="search"
         aria-label={label}
-        placeholder="Search"
+        placeholder={placeholder}
         className="pl-9"
         value={value}
         onChange={(e) => onChange(e.target.value)}

@@ -14,7 +14,7 @@ export function ResultCard({
 }: {
   title: string;
   url?: string | null;
-  byline?: string;
+  byline?: ReactNode;
   description?: string | null;
   children?: ReactNode;
 }) {
@@ -34,7 +34,7 @@ export function ResultCard({
       ) : (
         <span className={heading}>{title}</span>
       )}
-      {byline && <span className="text-meta text-muted-foreground">{byline}</span>}
+      {byline && <div className="text-meta text-muted-foreground">{byline}</div>}
       {description && <span className="line-clamp-3 text-meta text-ink-2">{description}</span>}
       {children}
     </ComponentCard>

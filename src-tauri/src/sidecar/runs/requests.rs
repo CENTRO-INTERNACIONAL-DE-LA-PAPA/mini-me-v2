@@ -21,6 +21,7 @@ use crate::documents::suggestions;
 use crate::error::{AppError, AppResult};
 use crate::library::Library;
 use crate::projects::assets;
+use crate::projects::pdf_library;
 use crate::projects::store::{Project, ProjectState};
 use crate::projects::versions;
 use crate::protocol::{Author, ErrorInfo};
@@ -73,6 +74,19 @@ struct AssetReadParams {
     asset_id: Uuid,
     offset: u64,
     length: u64,
+}
+
+#[derive(Deserialize)]
+struct LibrarySearchParams {
+    query: String,
+    #[serde(default)]
+    limit: Option<usize>,
+}
+
+#[derive(Deserialize)]
+struct LibraryListParams {
+    #[serde(default)]
+    limit: Option<usize>,
 }
 
 /// What answering a call's request needs, read under the lock.
@@ -140,6 +154,21 @@ fn search_dataverse(search: dataverse::Search) -> AppResult<Value> {
 
 fn read_component(place: &Place, p: ComponentReadParams) -> AppResult<Value> {
     components::read(&place.project.lock(), place.conversation_id, p.component_id)
+}
+
+fn add_library_document(place: &Place, p: pdf_library::AddLibraryDocument) -> AppResult<Value> {
+    let (document, total_count) = pdf_library::add(&place.project, p)?;
+    Ok(json!({ "document": document, "total_count": total_count }))
+}
+
+fn search_library_documents(place: &Place, p: LibrarySearchParams) -> AppResult<Value> {
+    let (documents, total_count) = pdf_library::search(&place.project, &p.query, p.limit)?;
+    Ok(json!({ "documents": documents, "total_count": total_count }))
+}
+
+fn list_library_documents(place: &Place, p: LibraryListParams) -> AppResult<Value> {
+    let (documents, total_count) = pdf_library::list(&place.project, p.limit)?;
+    Ok(json!({ "documents": documents, "total_count": total_count }))
 }
 
 /// Adds the document's `document` card to the reply, unless the reply already shows it.
@@ -289,6 +318,9 @@ impl Runs {
             "document.suggest" => self.suggest(&place, parse_params(params)?),
             "reply.hand_off" => self.accept_hand_off(call_id, &place, parse_params(params)?),
             "code.run" => self.run_code(call_id, &place, adapter, parse_params(params)?),
+            "library.add" => add_library_document(&place, parse_params(params)?),
+            "library.search" => search_library_documents(&place, parse_params(params)?),
+            "library.list" => list_library_documents(&place, parse_params(params)?),
             other => Err(AppError::new(
                 "unknown_method",
                 format!("The core has no request method called '{other}'."),

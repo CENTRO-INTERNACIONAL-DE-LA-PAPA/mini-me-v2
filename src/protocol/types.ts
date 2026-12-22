@@ -260,6 +260,24 @@ export interface FileEntry extends AssetRef {
   version_count: number;
   current_version: number;
   version_limit_due: boolean;
+  /** True when this Asset has an entry in the Project's PDF library. */
+  indexed?: boolean;
+}
+
+/** A PDF indexed in the Project's PDF library. */
+export interface LibraryDocument {
+  id: Uuid;
+  asset_id: Uuid;
+  asset_name: string;
+  extracted_asset_id: Uuid | null;
+  title: string;
+  summary: string;
+  tags: string[];
+  source_url: string | null;
+  doi: string | null;
+  page_count: number | null;
+  created_at: number;
+  updated_at: number;
 }
 
 type VersionReason = "added" | "saved" | "replaced" | "changed_outside" | "restored";
