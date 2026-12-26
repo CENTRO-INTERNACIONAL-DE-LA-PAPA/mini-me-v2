@@ -11,6 +11,7 @@
 
 - The Workflow editor lists Traits by name, A to Z, so "Trait 2" comes before "Trait 10".
 - In Settings › Models & keys, pick the AI model from the provider's list instead of typing its ID; for Custom, the server's models are suggested as you type.
+- Papers found by Researcher now show each paper's relevance and the search criteria it meets, with controls to sort by relevance, year or title and filter by relevance or criteria.
 
 ## Fixed
 

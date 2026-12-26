@@ -3,6 +3,7 @@ never Asta's own token storage or CLI."""
 
 import asyncio
 import json
+import math
 import re
 import sys
 from collections.abc import Awaitable, Callable
@@ -33,6 +34,15 @@ RETRY_DELAYS_S = (2.0, 5.0)
 
 # What the progress line says for a Theorizer task state that comes without status text.
 STATE_LABELS = {"submitted": "Queued at Ai2", "working": "Working"}
+
+# Paper Finder uses this single placeholder when no query-specific criteria were extracted.
+DEFAULT_CRITERION_NAME = "Relevance Criterion"
+RELEVANCE_LEVELS = {
+    "not relevant": 0,
+    "somewhat relevant": 1,
+    "highly relevant": 2,
+    "perfectly relevant": 3,
+}
 
 
 class FindPapers(Adapter):
@@ -81,7 +91,13 @@ class FindPapers(Adapter):
         await component_or_text(
             ctx,
             lambda: show_results(
-                ctx, "paper-sources", "papers.json", preview, preview, papers_reply(papers)
+                ctx,
+                "paper-sources",
+                "papers.json",
+                preview,
+                preview,
+                papers_reply(papers),
+                version=2,
             ),
             papers_reply(papers),
             "asta",
@@ -318,8 +334,67 @@ def _summary(narrative: str) -> str:
     return re.split(r"(?m)^\s*---+\s*$", narrative, maxsplit=1)[0].strip()
 
 
+def _judgement(paper: dict[str, Any]) -> dict[str, Any]:
+    raw = _get(paper, "relevance_judgement", "relevanceJudgement")
+    return raw if isinstance(raw, dict) else {}
+
+
+def _relevance_level(value: Any) -> int | None:
+    """A Paper Finder relevance level in 0..3, accepting integer grades or level labels."""
+    if isinstance(value, int) and not isinstance(value, bool) and 0 <= value <= 3:
+        return value
+    if isinstance(value, str):
+        return RELEVANCE_LEVELS.get(" ".join(value.lower().split()))
+    return None
+
+
+def _finite_number(value: Any) -> float | None:
+    if isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value):
+        return float(value)
+    return None
+
+
+def _relevance_score(paper: dict[str, Any], judgement: dict[str, Any]) -> float | None:
+    for source in (paper, judgement):
+        score = _finite_number(_get(source, "relevance_score", "relevanceScore"))
+        if score is not None:
+            return score
+    return None
+
+
+def _criterion_judgements(judgement: dict[str, Any]) -> list[dict[str, Any]]:
+    raw = _get(
+        judgement,
+        "relevance_criteria_judgements",
+        "relevanceCriteriaJudgements",
+        "criteria",
+    )
+    if not isinstance(raw, list):
+        return []
+    seen: set[str] = set()
+    criteria: list[dict[str, Any]] = []
+    for entry in raw:
+        if not isinstance(entry, dict):
+            continue
+        name = str(_get(entry, "name") or "").strip()
+        level = _relevance_level(_get(entry, "relevance"))
+        if not name or level is None or name in seen:
+            continue
+        seen.add(name)
+        criteria.append({"name": name, "relevance": level})
+    return criteria
+
+
+def _search_criteria(items: list[dict[str, Any]]) -> list[str]:
+    """Ordered criterion names across `items`, dropping Paper Finder's sole generic placeholder."""
+    names = list(dict.fromkeys(c["name"] for item in items for c in item["criteria"]))
+    if len(names) == 1 and names[0].lower() == DEFAULT_CRITERION_NAME.lower():
+        return []
+    return names
+
+
 def _paper(paper: dict[str, Any]) -> dict[str, Any]:
-    """One Paper Finder result in the fields of a `paper-sources` paper."""
+    """One Paper Finder result in the fields of a `paper-sources` v2 paper."""
     authors = [
         str(a.get("name") if isinstance(a, dict) else a) for a in (paper.get("authors") or [])
     ]
@@ -328,6 +403,7 @@ def _paper(paper: dict[str, Any]) -> dict[str, Any]:
     link = _get(paper, "url") or (
         f"https://www.semanticscholar.org/p/{corpus_id}" if corpus_id else None
     )
+    judgement = _judgement(paper)
     return {
         "title": str(_get(paper, "title") or "Untitled"),
         "authors": authors,
@@ -335,12 +411,20 @@ def _paper(paper: dict[str, Any]) -> dict[str, Any]:
         "venue": str(_get(paper, "venue") or "") or None,
         "url": str(link) if link else None,
         "reason": _relevance(paper) or None,
+        "relevance": _relevance_level(_get(judgement, "relevance")),
+        "relevance_score": _relevance_score(paper, judgement),
+        "criteria": _criterion_judgements(judgement),
     }
 
 
 def papers_data(papers: list[dict[str, Any]]) -> dict[str, Any]:
-    """The `paper-sources` version 1 data for Paper Finder's results, most relevant first."""
-    return {"papers": [_paper(paper) for paper in papers[:MAX_SOURCES]]}
+    """The `paper-sources` version 2 data for Paper Finder's results, most relevant first."""
+    items = [_paper(paper) for paper in papers[:MAX_SOURCES]]
+    criteria = _search_criteria(items)
+    if not criteria:
+        for item in items:
+            item["criteria"] = []
+    return {"criteria": criteria, "papers": items}
 
 
 def papers_reply(papers: list[dict[str, Any]]) -> str:
@@ -371,8 +455,8 @@ def _relevance(paper: dict[str, Any]) -> str:
     if text := str(first.get("text") or "").strip():
         section = first.get("section_title")
         return f"“{text}”" + (f" ({section})" if section else "")
-    judgement = _get(paper, "relevance_judgement", "relevanceJudgement") or {}
-    if summary := _get(judgement, "relevanceSummary", "relevance_summary"):
+    judgement = _judgement(paper)
+    if summary := _get(judgement, "relevanceSummary", "relevance_summary", "summary"):
         return str(summary)
     abstract = str(_get(paper, "abstract") or "").strip()
     return abstract.split(". ")[0].rstrip(".") + "." if abstract else ""
