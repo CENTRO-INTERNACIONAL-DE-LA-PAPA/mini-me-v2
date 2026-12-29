@@ -33,6 +33,14 @@ pub struct LibraryDocument {
     pub updated_at: i64,
 }
 
+#[derive(Debug, Clone, PartialEq)]
+pub struct AddedLibraryDocument {
+    pub document: LibraryDocument,
+    pub total_count: usize,
+    /// Previous `extracted_asset_id` replaced on update and no longer referenced by any entry.
+    pub replaced_extracted_asset_id: Option<Uuid>,
+}
+
 #[derive(Debug, Clone, Deserialize)]
 pub struct AddLibraryDocument {
     pub asset_id: Uuid,
@@ -184,9 +192,29 @@ fn list_rows(conn: &Connection, limit: Option<usize>) -> AppResult<(Vec<LibraryD
     Ok((documents, total))
 }
 
+fn unreferenced_extracted(
+    conn: &Connection,
+    extracted_id: Option<String>,
+    owner_asset_id: Uuid,
+) -> AppResult<Option<Uuid>> {
+    let Some(raw) = extracted_id else {
+        return Ok(None);
+    };
+    let parsed = parse_id(&raw, "extracted asset ID")?;
+    if parsed == owner_asset_id {
+        return Ok(None);
+    }
+    let refs: i64 = conn.query_row(
+        "SELECT COUNT(*) FROM library_documents WHERE extracted_asset_id = ?1",
+        params![raw],
+        |row| row.get(0),
+    )?;
+    Ok((refs == 0).then_some(parsed))
+}
+
 /// Inserts or updates a library document for `input.asset_id`, preserving its original `id` and
 /// `created_at` on update. Fails with `invalid_input` if any referenced Asset is not in `project`.
-pub fn add(project: &Project, input: AddLibraryDocument) -> AppResult<(LibraryDocument, usize)> {
+pub fn add(project: &Project, input: AddLibraryDocument) -> AppResult<AddedLibraryDocument> {
     let title = input.title.trim().to_string();
     if title.is_empty() {
         return Err(AppError::invalid_input("A library document needs a title."));
@@ -209,17 +237,17 @@ pub fn add(project: &Project, input: AddLibraryDocument) -> AppResult<(LibraryDo
         verify_project_asset(project, &tx, extracted_id)?;
     }
 
-    let existing: Option<(String, i64)> = tx
+    let existing: Option<(String, i64, Option<String>)> = tx
         .query_row(
-            "SELECT id, created_at FROM library_documents WHERE asset_id = ?1",
+            "SELECT id, created_at, extracted_asset_id FROM library_documents WHERE asset_id = ?1",
             params![asset_id_str],
-            |row| Ok((row.get(0)?, row.get(1)?)),
+            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
         )
         .optional()?;
 
     let now = now_ms();
-    let (id, created_at) = match existing {
-        Some((existing_id, created_at)) => {
+    let (id, created_at, previous_extracted) = match existing {
+        Some((existing_id, created_at, old_extracted)) => {
             tx.execute(
                 "UPDATE library_documents \
                  SET extracted_asset_id = ?1, title = ?2, summary = ?3, tags = ?4, \
@@ -237,7 +265,12 @@ pub fn add(project: &Project, input: AddLibraryDocument) -> AppResult<(LibraryDo
                     asset_id_str
                 ],
             )?;
-            (parse_id(&existing_id, "library document ID")?, created_at)
+            let changed = old_extracted != extracted_id_str;
+            (
+                parse_id(&existing_id, "library document ID")?,
+                created_at,
+                changed.then_some(old_extracted).flatten(),
+            )
         }
         None => {
             let id = new_id();
@@ -260,15 +293,17 @@ pub fn add(project: &Project, input: AddLibraryDocument) -> AppResult<(LibraryDo
                     now
                 ],
             )?;
-            (id, now)
+            (id, now, None)
         }
     };
 
-    let total = count_documents(&tx)?;
+    let replaced_extracted_asset_id =
+        unreferenced_extracted(&tx, previous_extracted, input.asset_id)?;
+    let total_count = count_documents(&tx)?;
     tx.commit()?;
 
-    Ok((
-        LibraryDocument {
+    Ok(AddedLibraryDocument {
+        document: LibraryDocument {
             id,
             asset_id: input.asset_id,
             asset_name,
@@ -282,8 +317,9 @@ pub fn add(project: &Project, input: AddLibraryDocument) -> AppResult<(LibraryDo
             created_at,
             updated_at: now,
         },
-        total,
-    ))
+        total_count,
+        replaced_extracted_asset_id,
+    })
 }
 
 /// Searches indexed documents with a sanitized FTS5 query, falling back to `list` when `query`
@@ -337,8 +373,17 @@ pub fn indexed_asset_ids(state: &ProjectState) -> AppResult<HashSet<Uuid>> {
 }
 
 /// Removes any library entry for `asset_id` and clears references to it as an extracted text Asset.
-pub fn delete_for_asset(conn: &Connection, asset_id: Uuid) -> AppResult<()> {
+/// Returns the removed entry's `extracted_asset_id` when no other library entry still points to it.
+pub fn delete_for_asset(conn: &Connection, asset_id: Uuid) -> AppResult<Option<Uuid>> {
     let id = asset_id.to_string();
+    let extracted: Option<String> = conn
+        .query_row(
+            "SELECT extracted_asset_id FROM library_documents WHERE asset_id = ?1",
+            params![id],
+            |row| row.get(0),
+        )
+        .optional()?
+        .flatten();
     conn.execute(
         "DELETE FROM library_documents WHERE asset_id = ?1",
         params![id],
@@ -347,7 +392,7 @@ pub fn delete_for_asset(conn: &Connection, asset_id: Uuid) -> AppResult<()> {
         "UPDATE library_documents SET extracted_asset_id = NULL WHERE extracted_asset_id = ?1",
         params![id],
     )?;
-    Ok(())
+    unreferenced_extracted(conn, extracted, asset_id)
 }
 
 #[cfg(test)]
@@ -390,7 +435,7 @@ mod tests {
         .unwrap()
         .id;
 
-        let (first, total) = add(
+        let first = add(
             &project,
             doc_input(
                 pdf1,
@@ -400,11 +445,12 @@ mod tests {
             ),
         )
         .unwrap();
-        assert_eq!(total, 1);
-        assert_eq!(first.asset_name, "canete_trial.pdf");
+        assert_eq!(first.total_count, 1);
+        assert_eq!(first.replaced_extracted_asset_id, None);
+        assert_eq!(first.document.asset_name, "canete_trial.pdf");
         assert!(indexed_asset_ids(&project.lock()).unwrap().contains(&pdf1));
 
-        let (updated, total) = add(
+        let updated = add(
             &project,
             AddLibraryDocument {
                 extracted_asset_id: Some(extracted),
@@ -419,20 +465,46 @@ mod tests {
             },
         )
         .unwrap();
-        assert_eq!(total, 1);
-        assert_eq!(updated.id, first.id);
-        assert_eq!(updated.created_at, first.created_at);
-        assert!(updated.updated_at >= first.updated_at);
-        assert_eq!(updated.extracted_asset_id, Some(extracted));
+        assert_eq!(updated.total_count, 1);
+        assert_eq!(updated.replaced_extracted_asset_id, None);
+        assert_eq!(updated.document.id, first.document.id);
+        assert_eq!(updated.document.created_at, first.document.created_at);
+        assert!(updated.document.updated_at >= first.document.updated_at);
+        assert_eq!(updated.document.extracted_asset_id, Some(extracted));
+
+        let extracted_v2 = assets::write_generated(
+            &project,
+            "canete_extracted_v2.md",
+            "text/markdown",
+            b"# Text v2",
+            &user(),
+            true,
+        )
+        .unwrap()
+        .id;
+        let reindexed = add(
+            &project,
+            AddLibraryDocument {
+                extracted_asset_id: Some(extracted_v2),
+                ..doc_input(
+                    pdf1,
+                    "Cañete trial (revised)",
+                    "Frost resistance study.",
+                    &["frost"],
+                )
+            },
+        )
+        .unwrap();
+        assert_eq!(reindexed.replaced_extracted_asset_id, Some(extracted));
 
         let (old_hits, _) = search(&project, "irrigation", None).unwrap();
         assert!(old_hits.is_empty());
         let (new_hits, _) = search(&project, "frost", None).unwrap();
         assert_eq!(new_hits.len(), 1);
-        assert_eq!(new_hits[0].id, first.id);
+        assert_eq!(new_hits[0].id, first.document.id);
 
         let pdf2 = add_pdf(&project, "huancayo_trial.pdf");
-        let (second, total) = add(
+        let second = add(
             &project,
             doc_input(
                 pdf2,
@@ -442,12 +514,12 @@ mod tests {
             ),
         )
         .unwrap();
-        assert_eq!(total, 2);
+        assert_eq!(second.total_count, 2);
 
         let (listed, total) = list(&project, None).unwrap();
         assert_eq!(total, 2);
         assert_eq!(listed.len(), 2);
-        assert_eq!(listed[0].id, second.id);
+        assert_eq!(listed[0].id, second.document.id);
     }
 
     #[test]
@@ -510,7 +582,7 @@ mod tests {
     }
 
     #[test]
-    fn deleting_an_asset_removes_it_from_the_library_and_fts_index() {
+    fn deleting_or_replacing_an_asset_cleans_up_the_library_and_hidden_extracted_file() {
         let (_dir, project) = temp_project();
         let pdf = add_pdf(&project, "old_report.pdf");
         let extracted = assets::write_generated(
@@ -523,6 +595,7 @@ mod tests {
         )
         .unwrap()
         .id;
+        let extracted_path = assets::file_path(&project, extracted).unwrap();
         add(
             &project,
             AddLibraryDocument {
@@ -535,10 +608,6 @@ mod tests {
         let files = assets::files::project_files(&project, 10).unwrap();
         assert!(files.iter().any(|f| f.asset.id == pdf && f.indexed));
 
-        assets::remove(&project, extracted).unwrap();
-        let (listed, _) = list(&project, None).unwrap();
-        assert_eq!(listed[0].extracted_asset_id, None);
-
         assets::delete(&project, pdf).unwrap();
         let (listed, total) = list(&project, None).unwrap();
         assert!(listed.is_empty());
@@ -546,5 +615,65 @@ mod tests {
         let (hits, _) = search(&project, "blight", None).unwrap();
         assert!(hits.is_empty());
         assert!(indexed_asset_ids(&project.lock()).unwrap().is_empty());
+        assert!(!extracted_path.exists());
+        assert!(assets::find(&project.lock(), extracted).is_err());
+
+        // Replacing an indexed PDF removes its stale entry and hidden Markdown Asset.
+        let replaced_pdf = add_pdf(&project, "trial.pdf");
+        let replaced_extracted = assets::write_generated(
+            &project,
+            "trial_extracted.md",
+            "text/markdown",
+            b"Old version",
+            &user(),
+            true,
+        )
+        .unwrap()
+        .id;
+        let replaced_extracted_path = assets::file_path(&project, replaced_extracted).unwrap();
+        add(
+            &project,
+            AddLibraryDocument {
+                extracted_asset_id: Some(replaced_extracted),
+                ..doc_input(replaced_pdf, "Trial v1", "Outdated findings.", &["trial"])
+            },
+        )
+        .unwrap();
+        assets::replace_or_write_generated(
+            &project,
+            "trial.pdf",
+            "application/pdf",
+            b"%PDF-1.7 new\n",
+            &user(),
+        )
+        .unwrap();
+        assert!(list(&project, None).unwrap().0.is_empty());
+        assert!(!replaced_extracted_path.exists());
+        assert!(assets::find(&project.lock(), replaced_extracted).is_err());
+
+        // Removing only the extracted Asset clears the link while keeping the PDF indexed.
+        let pdf2 = add_pdf(&project, "kept.pdf");
+        let kept_extracted = assets::write_generated(
+            &project,
+            "kept_extracted.md",
+            "text/markdown",
+            b"Kept",
+            &user(),
+            true,
+        )
+        .unwrap()
+        .id;
+        add(
+            &project,
+            AddLibraryDocument {
+                extracted_asset_id: Some(kept_extracted),
+                ..doc_input(pdf2, "Kept", "Still indexed.", &["kept"])
+            },
+        )
+        .unwrap();
+        assets::remove(&project, kept_extracted).unwrap();
+        let (listed, _) = list(&project, None).unwrap();
+        assert_eq!(listed.len(), 1);
+        assert_eq!(listed[0].extracted_asset_id, None);
     }
 }

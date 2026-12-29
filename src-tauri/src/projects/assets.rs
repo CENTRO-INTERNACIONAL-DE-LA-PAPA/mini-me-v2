@@ -190,11 +190,16 @@ fn refill(
         }
     }
     let mtime = versions::file_mtime(&destination);
-    let state = project.lock();
-    let tx = state.conn.unchecked_transaction()?;
-    let reason = refill_reason(source, versions::has_versions(&tx, asset.id)?);
-    versions::record_file(&tx, asset.id, &stored, mtime, Some(author), reason)?;
-    tx.commit()?;
+    let extracted = {
+        let state = project.lock();
+        let tx = state.conn.unchecked_transaction()?;
+        let extracted = pdf_library::delete_for_asset(&tx, asset.id)?;
+        let reason = refill_reason(source, versions::has_versions(&tx, asset.id)?);
+        versions::record_file(&tx, asset.id, &stored, mtime, Some(author), reason)?;
+        tx.commit()?;
+        extracted
+    };
+    remove_extracted(project, extracted)?;
     Ok(AssetRef {
         size_bytes: stored.size_bytes,
         ..asset
@@ -376,15 +381,20 @@ fn point_to(
     let stored = versions::keep_file(project, &path)?;
     let mtime = versions::file_mtime(&path);
     let media_type = media_type_of(&name);
-    let state = project.lock();
-    let tx = state.conn.unchecked_transaction()?;
-    tx.execute(
-        "UPDATE assets SET name = ?1, rel_path = ?2, media_type = ?3 WHERE id = ?4",
-        params![name, rel_path, media_type, id.to_string()],
-    )?;
-    let reason = refill_reason(AssetSource::Upload, versions::has_versions(&tx, id)?);
-    versions::record_file(&tx, id, &stored, mtime, Some(user), reason)?;
-    tx.commit()?;
+    let extracted = {
+        let state = project.lock();
+        let tx = state.conn.unchecked_transaction()?;
+        let extracted = pdf_library::delete_for_asset(&tx, id)?;
+        tx.execute(
+            "UPDATE assets SET name = ?1, rel_path = ?2, media_type = ?3 WHERE id = ?4",
+            params![name, rel_path, media_type, id.to_string()],
+        )?;
+        let reason = refill_reason(AssetSource::Upload, versions::has_versions(&tx, id)?);
+        versions::record_file(&tx, id, &stored, mtime, Some(user), reason)?;
+        tx.commit()?;
+        extracted
+    };
+    remove_extracted(project, extracted)?;
     Ok(AssetRef {
         id,
         name,
@@ -463,44 +473,57 @@ fn present_file_path(project: &Project, id: Uuid) -> AppResult<Option<PathBuf>> 
     }
 }
 
+fn remove_extracted(project: &Project, extracted: Option<Uuid>) -> AppResult<()> {
+    let Some(extracted_id) = extracted else {
+        return Ok(());
+    };
+    match remove(project, extracted_id) {
+        Ok(()) => Ok(()),
+        Err(error) if error.code == "not_found" => Ok(()),
+        Err(error) => Err(error),
+    }
+}
+
 /// Deletes the file and its versions, keeping its record so references show it as missing.
 pub fn delete(project: &Project, id: Uuid) -> AppResult<()> {
     let path = present_file_path(project, id)?;
     if let Some(path) = path {
         std::fs::remove_file(path)?;
     }
-    let orphaned = {
+    let (orphaned, extracted) = {
         let state = project.lock();
         let tx = state.conn.unchecked_transaction()?;
-        pdf_library::delete_for_asset(&tx, id)?;
+        let extracted = pdf_library::delete_for_asset(&tx, id)?;
         let orphaned = versions::delete_for_asset(&tx, id)?;
         tx.execute(
             "UPDATE assets SET checked_modified_at = NULL, versions_asked_at = NULL WHERE id = ?1",
             params![id.to_string()],
         )?;
         tx.commit()?;
-        orphaned
+        (orphaned, extracted)
     };
     versions::remove_unused_files(project, &orphaned)?;
+    remove_extracted(project, extracted)?;
     Ok(())
 }
 
 /// Removes a generated Asset that could not be attached to its reply, with its file and versions.
 pub fn remove(project: &Project, id: Uuid) -> AppResult<()> {
     let path = present_file_path(project, id)?;
-    let orphaned = {
+    let (orphaned, extracted) = {
         let state = project.lock();
         let tx = state.conn.unchecked_transaction()?;
-        pdf_library::delete_for_asset(&tx, id)?;
+        let extracted = pdf_library::delete_for_asset(&tx, id)?;
         let orphaned = versions::delete_for_asset(&tx, id)?;
         tx.execute("DELETE FROM assets WHERE id = ?1", params![id.to_string()])?;
         tx.commit()?;
-        orphaned
+        (orphaned, extracted)
     };
     versions::remove_unused_files(project, &orphaned)?;
     if let Some(path) = path {
         std::fs::remove_file(path)?;
     }
+    remove_extracted(project, extracted)?;
     Ok(())
 }
 

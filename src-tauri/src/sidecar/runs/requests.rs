@@ -157,8 +157,11 @@ fn read_component(place: &Place, p: ComponentReadParams) -> AppResult<Value> {
 }
 
 fn add_library_document(place: &Place, p: pdf_library::AddLibraryDocument) -> AppResult<Value> {
-    let (document, total_count) = pdf_library::add(&place.project, p)?;
-    Ok(json!({ "document": document, "total_count": total_count }))
+    let added = pdf_library::add(&place.project, p)?;
+    if let Some(old_extracted) = added.replaced_extracted_asset_id {
+        let _ = assets::remove(&place.project, old_extracted);
+    }
+    Ok(json!({ "document": added.document, "total_count": added.total_count }))
 }
 
 fn search_library_documents(place: &Place, p: LibrarySearchParams) -> AppResult<Value> {
