@@ -28,12 +28,21 @@ Adding a document for an `asset_id` that is already indexed in the Project SHALL
 - **WHEN** *Index Sources* indexes a PDF Asset that already has an entry in the Project library
 - **THEN** the existing entry is updated in place and the total indexed document count does not increase
 
-### Requirement: Removing library entries when their PDF Asset is deleted
-When a PDF Asset is deleted from the Project, the Rust core SHALL remove its corresponding entry from the Project library and its FTS5 index so searches never return deleted files. Before deleting an indexed PDF in Files, the Delete confirmation popover SHALL warn the user that the file will also be removed from the PDF library.
+### Requirement: Removing library entries when their PDF Asset is deleted or replaced
+When a PDF Asset is deleted, replaced or relinked in the Project, the Rust core SHALL remove its
+corresponding entry from the Project library and its FTS5 index, and remove any orphaned hidden
+`extracted_asset_id` Markdown Asset, so searches never return deleted or outdated files. Re-indexing
+an existing PDF with a new `extracted_asset_id` SHALL likewise remove the superseded hidden Markdown
+Asset. Before deleting an indexed PDF in Files or Overview, the Delete confirmation popover SHALL
+warn the user that the file will also be removed from the PDF library.
 
 #### Scenario: Deleting an indexed PDF from Files
 - **WHEN** the user opens Delete on an indexed `old_report.pdf` in Files and confirms
-- **THEN** the confirmation popover warns that it will also be removed from the PDF library, and after confirming `old_report.pdf` is no longer returned by library listings or searches
+- **THEN** the confirmation popover warns that it will also be removed from the PDF library, and after confirming `old_report.pdf` is no longer returned by library listings or searches and its hidden extracted Markdown Asset is removed
+
+#### Scenario: Replacing an indexed PDF in Files
+- **WHEN** the user replaces an indexed `trial.pdf` in Files with a newer file
+- **THEN** its outdated library entry and hidden extracted Markdown Asset are removed so searches do not cite stale text until the new file is indexed
 
 ### Requirement: Browsing the Project PDF library without an AI model
 When the `pdf-librarian` feature flag is on, Files SHALL offer a "PDF library" button that opens a Tool sheet listing the Project's indexed PDFs directly from the Rust core without calling any AI model. Each row SHALL show the document's title, summary, tags, and open its PDF Asset when clicked.

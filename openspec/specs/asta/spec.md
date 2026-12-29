@@ -39,17 +39,27 @@ The sidecar SHALL receive only a current access token, through `secret.get` with
 
 ### Requirement: Find Papers adapter
 The sidecar's `asta-paper-finder` adapter SHALL declare provider `ai2`. It SHALL send the
-call's input text to Asta's Paper Finder, write one line saying how many papers it found
-(or Paper Finder's own summary when there is one), save up to 50 papers in relevance order as
-the hidden file `papers.json`, and add a `paper-sources` component with that file as its source,
-holding those papers, each with title, authors, year, venue when known, a link, and why it is
-relevant. If the file can't be saved or the component is rejected, the reply SHALL list the
-papers as text instead: at most 20, saying how many more there were.
+call's input text to Asta's Paper Finder, write one line saying how many papers it found (or
+Paper Finder's summary), save up to 50 papers in relevance order as hidden `papers.json`, and
+add a `paper-sources` version 2 component with that file as its source, including relevance and
+per-criterion judgements when returned. On failure to save or add, it SHALL list up to 20 papers
+as text.
 
 #### Scenario: Search
 - **WHEN** the user sends "@Researcher late blight resistance genes in wild potato"
-- **THEN** Researcher replies with a line saying how many papers it found and source cards
-  below it, each with its title, authors, year, link and relevance, and no attachment
+- **THEN** Researcher replies with a line saying how many papers it found and a `paper-sources`
+  version 2 component below it, each paper with its title, authors, year, link, relevance and
+  reason, and no attachment
+
+#### Scenario: Search with relevance judgements and criteria
+- **WHEN** Paper Finder returns papers with relevance levels (`0`–`3`) and per-criterion judgements
+- **THEN** the `paper-sources` version 2 preview and hidden `papers.json` include the ordered
+  search criteria and each paper's relevance level, score and criterion judgements
+
+#### Scenario: Search without relevance judgements
+- **WHEN** Paper Finder returns papers with only `relevance_score` and no `relevance_judgement`
+- **THEN** the `paper-sources` version 2 preview carries `criteria: []` and each paper's
+  `relevance_score` without fabricated criterion judgements
 
 #### Scenario: Nothing found
 - **WHEN** Paper Finder returns no papers

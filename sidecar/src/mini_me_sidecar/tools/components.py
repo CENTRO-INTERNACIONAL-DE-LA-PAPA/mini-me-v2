@@ -18,13 +18,19 @@ async def show_chart(
 
 
 async def show_results(
-    ctx: CallContext, kind: str, file_name: str, results: Any, preview: Any, text: str
+    ctx: CallContext,
+    kind: str,
+    file_name: str,
+    results: Any,
+    preview: Any,
+    text: str,
+    version: int = 1,
 ) -> str:
     """Saves a provider's `results` as the hidden JSON file `file_name`, then shows them as a
     `kind` component whose source is that file; returns the component's ID."""
     data = json.dumps(results, ensure_ascii=False).encode()
     saved = await save_file(ctx, file_name, "application/json", data, hidden=True)
-    return await add_component(ctx, kind, preview, text, saved["asset_id"])
+    return await add_component(ctx, kind, preview, text, saved["asset_id"], version=version)
 
 
 async def read_component(ctx: CallContext, component_id: str) -> dict[str, Any]:

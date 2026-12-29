@@ -92,12 +92,11 @@ No new Rust crates, Python packages, or npm packages are added.
   2. Routing's picked file (`ctx.file`) if it is a PDF;
   3. Conversation PDFs or `paper-sources` components referenced in the message (via `ctx.results()` / `ctx.read_component()`), or explicit DOI/arXiv/title references extracted from the message.
 
-### 4. Reusable Traits (`Index Sources` + `Search Library`) & single-Step `Manage Library` in PDF Librarian
-- **Decision (user-confirmed — Option A1):**
-  - *Index Sources* keeps its placeholder UUID `5f0c8a2e-6d1b-4b7e-9a43-2c8e1f0d7a17`, uses `adapter: "pdf-index"`, sets `feature_flag: "pdf-librarian"`, declares providers `(*AI_PROVIDERS, "ai2")`, and reports each indexed document's title, page count, summary, and tags in the reply alongside the `library-documents` component.
+### 4. Two single-task Traits (`Index Sources` + `Search Library`) and a condition Workflow in PDF Librarian
+- **Decision (user-confirmed — Option A):**
+  - *Index Sources* keeps its placeholder UUID `5f0c8a2e-6d1b-4b7e-9a43-2c8e1f0d7a17`, uses `adapter: "pdf-index"`, sets `feature_flag: "pdf-librarian"`, and declares providers `(*AI_PROVIDERS, "ai2")`.
   - *Search Library* (`5f0c8a2e-6d1b-4b7e-9a43-2c8e1f0d7a31`), `adapter: "pdf-search"`, icon `search`, `feature_flag: "pdf-librarian"`, declares `AI_PROVIDERS` and reads full extracted Markdown (`extracted_asset_id`) for top matched papers.
-  - *Manage Library* (`5f0c8a2e-6d1b-4b7e-9a43-2c8e1f0d7a32`), `adapter: "pdf-library"`, icon `library`, `feature_flag: "pdf-librarian"`, declares `(*AI_PROVIDERS, "ai2")` and routes each request internally to index, search/list, or index-then-search using the shared `pdf-index` / `pdf-search` helpers.
-  - **PDF Librarian** (`5f0c8a2e-6d1b-4b7e-9a43-2c8e1f0d7b22`), group `literature`, `feature_flag: "pdf-librarian"`, runs a **single-Step Workflow** pointing to *Manage Library*, so replies stream directly without a multi-step `"Which task?"` wrapper or robotic step summary, and `library-documents` cards appear immediately below the reply text.
+  - **PDF Librarian** (`5f0c8a2e-6d1b-4b7e-9a43-2c8e1f0d7b22`), group `literature`, `feature_flag: "pdf-librarian"`, runs a 3-branch `condition` Workflow (`"index"` → *Index Sources*, `"search"` → *Search Library*, `"both"` → *Index Sources* then *Search Library*), following the `Predictive Analytics` pattern. Both Traits are also composable independently in user-made Workflows while the flag is on.
   - Distinct Mini-Me colour family (unused warm teal/slate hue conforming to `DESIGN.md` OKLCH contrast guidelines) and distinct avatar (`base: "tumbay"`, `eyes: "normal"`, `mouth: "smile"`, `accessory: "rectangle-glasses"`).
 
 ### 5. Browsing the library without an LLM & Delete warning in Files
@@ -134,8 +133,8 @@ No new Rust crates, Python packages, or npm packages are added.
   → *Mitigation:* Page through PDFs in 50-page chunks with `ctx.progress(...)` updates and `ctx.cancelled` checks between chunks; cap total extracted pages per call (e.g., 200 pages) and note clearly if truncated.
 - **Semantic Scholar rate limits (HTTP 429) during open-access PDF lookup:** Unauthenticated Semantic Scholar lookups can be rate-limited.
   → *Mitigation:* Handle arXiv IDs directly without calling Semantic Scholar, retry transient 429s once with short backoff, and report clearly when lookup is rate-limited so the user can upload the PDF directly.
-- **Stale extracted Markdown after a PDF Asset is replaced:** If a user replaces an existing PDF file in Files, its old summary may be out of date until re-indexed.
-  → *Mitigation:* Re-indexing the same `asset_id` upserts cleanly in place; tracking automatic re-index triggers is out of scope for now.
+- **Stale extracted Markdown after a PDF Asset is replaced:** If a user replaces or relinks an existing PDF file in Files, its old summary and extracted Markdown would become stale.
+  → *Mitigation:* Replacing or relinking an indexed PDF removes its outdated `library_documents` entry and hidden extracted Markdown Asset; deleting or re-indexing likewise cleans up orphaned hidden Markdown Assets.
 
 ## Migration Plan
 

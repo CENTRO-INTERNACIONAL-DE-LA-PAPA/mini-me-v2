@@ -24,19 +24,19 @@ offered every tool, and an adapter that runs fixed code uses the tools its code 
 The library holds built-in Traits, which are read-only, and user-made Traits, which the user
 creates, edits and deletes as the Library editors describe. The built-in Traits are
 *Summarize*, *Assist*, *Find Papers*, *Theorize*, *Scout*, *Refute*, *Plan*, *Wonder*,
-*Experiment*, *Search CIP Dataverse*, *Run Python*, *Model*, *Predict*, *Index Sources*,
-*Search Library*, *Manage Library*, *Profile Data*, *Validate Data*, *Clean Data*, *Join Data*, *Plot*,
+*Experiment*, *Explain*, *Search CIP Dataverse*, *Run Python*, *Model*, *Predict*, *Index Sources*,
+*Search Library*, *Profile Data*, *Validate Data*, *Clean Data*, *Join Data*, *Plot*,
 *Describe Variables*, *Find Correlations*, *Detect Outliers*, *Find Clusters*, *Compare Groups*,
 *Find Drivers*, *Check Confounders* and *Analyze Trends*, and the placeholder Trait *Collect Data*.
 
 #### Scenario: Built-in Traits
 - **WHEN** the app starts
 - **THEN** the library contains *Summarize*, *Assist*, *Scout*, *Refute*, *Plan*,
-  *Wonder* and *Experiment* (adapter `prompt`), *Find Papers* (adapter
+  *Wonder*, *Experiment* and *Explain* (adapter `prompt`), *Find Papers* (adapter
   `asta-paper-finder`), *Theorize* (adapter `asta-theorizer`), *Search CIP Dataverse*
   (adapter `cip-dataverse`), *Run Python*, *Model* and *Predict* (adapter `code`),
   *Index Sources* (adapter `pdf-index`, ID `5f0c8a2e-6d1b-4b7e-9a43-2c8e1f0d7a17`),
-  *Search Library* (adapter `pdf-search`), *Manage Library* (adapter `pdf-library`), *Profile Data* (adapter `data-profile`),
+  *Search Library* (adapter `pdf-search`), *Profile Data* (adapter `data-profile`),
   *Validate Data* (adapter `data-validate`), *Clean Data* (adapter `data-clean`),
   *Join Data* (adapter `data-join`), *Plot* (adapter `data-plot`), *Describe Variables*
   (adapter `data-describe-variables`), *Find Correlations* (adapter `data-correlations`),
@@ -128,7 +128,7 @@ parts SHALL NOT be offered, and an unknown part id SHALL draw nothing for its la
 - **THEN** no Held item is offered when picking a Mini-Me's avatar
 
 ### Requirement: Predefined Mini-Mes
-Mini-Me SHALL ship with twenty-one Mini-Mes:
+Mini-Me SHALL ship with twenty-two Mini-Mes:
 - **Scribe:** "Summarizes your messages and the files you reference"; one Step running
   *Summarize*.
 - **Assistant:** "Answers general questions and requests that no other Mini-Me specializes
@@ -152,6 +152,8 @@ Mini-Me SHALL ship with twenty-one Mini-Mes:
 - **Inquirer:** "Asks questions that open up a topic further"; one Step running *Wonder*.
 - **Experimenter:** "Designs experiments to test a hypothesis"; one Step running
   *Experiment*.
+- **Explainer:** "Explains unfamiliar terms in plain language, and goes deeper with examples
+  or step-by-step technical detail when you ask"; one Step running *Explain*.
 - **Profiler:** "Describes what is in a data table: its columns, types, missing values and
   duplicates"; one Step running *Profile Data*.
 - **Validator:** "Checks a data table against rules and reports which checks fail"; one
@@ -178,7 +180,7 @@ Mini-Me SHALL ship with twenty-one Mini-Mes:
   validation and uses saved models to predict new rows with uncertainty intervals"; the
   Workflow described by the Predictive Analytics requirement below.
 
-Only **PDF Librarian**, *Index Sources*, *Search Library*, and *Manage Library* are gated behind the `pdf-librarian`
+Only **PDF Librarian**, *Index Sources* and *Search Library* are gated behind the `pdf-librarian`
 feature flag; no other predefined Mini-Me or built-in Trait is gated behind a feature flag.
 
 Their colours follow DESIGN.md's Mini-Me colour family, and no two share a colour.
@@ -186,9 +188,9 @@ Their colours follow DESIGN.md's Mini-Me colour family, and no two share a colou
 #### Scenario: Mini-Mes available
 - **WHEN** the `pdf-librarian` feature flag is off and the user types `@` in the composer
 - **THEN** Scribe, Assistant, Researcher, Theorist, Explorer, Skeptic, Planner, Inquirer,
-  Experimenter, Profiler, Validator, Curator, Linker, Plotter, CIP's Archivist, Investigator,
-  Exploratory Data Analysis, Diagnostic Analytics, Coder and Predictive Analytics are offered,
-  and PDF Librarian is hidden
+  Experimenter, Explainer, Profiler, Validator, Curator, Linker, Plotter, CIP's Archivist,
+  Investigator, Exploratory Data Analysis, Diagnostic Analytics, Coder and Predictive Analytics
+  are offered, and PDF Librarian is hidden
 
 #### Scenario: PDF Librarian available when flag is on
 - **WHEN** the `pdf-librarian` feature flag is on and the user types `@` in the composer
@@ -373,8 +375,8 @@ line typed with Shift+Enter SHALL be sent as a line break.
 
 ### Requirement: Predefined Mini-Mes have groups
 The predefined Mini-Mes SHALL have these groups: Thinking for Assistant, Scribe, Explorer,
-Skeptic, Planner, Inquirer, Experimenter and Investigator; Literature for Researcher, Theorist
-and PDF Librarian; Data for Profiler, Validator, Curator, Linker, Plotter, CIP's Archivist,
+Skeptic, Planner, Inquirer, Experimenter, Explainer and Investigator; Literature for Researcher,
+Theorist and PDF Librarian; Data for Profiler, Validator, Curator, Linker, Plotter, CIP's Archivist,
 Exploratory Data Analysis, Diagnostic Analytics, Coder and Predictive Analytics.
 
 #### Scenario: Data Mini-Mes
@@ -385,6 +387,10 @@ Exploratory Data Analysis, Diagnostic Analytics, Coder and Predictive Analytics.
 #### Scenario: Literature Mini-Mes
 - **WHEN** the `pdf-librarian` flag is on and the user types `@` alone
 - **THEN** Researcher, Theorist and PDF Librarian are listed under Literature
+
+#### Scenario: Explainer under Thinking
+- **WHEN** the user types "@Exp"
+- **THEN** Explorer, Experimenter and Explainer are listed under Thinking
 
 ### Requirement: Exploratory Data Analysis explores a table in Steps
 The Exploratory Data Analysis Mini-Me's Workflow SHALL run *Profile Data*, *Describe
@@ -487,20 +493,23 @@ SHALL return when the flag is on.
   on lists and offers it again
 
 ### Requirement: PDF Librarian indexes or searches the Project library
-The PDF Librarian Mini-Me's Workflow SHALL be a single Trait Step running *Manage Library*
-(adapter `pdf-library`), so replies stream directly and show `library-documents` components
-immediately below the reply text. *Manage Library* SHALL route each request internally to index
-PDFs, search or list the library with full-text details from extracted Markdown, or index and then
-search in one turn.
+The PDF Librarian Mini-Me's Workflow SHALL run a condition Step with branches `"index"`
+(*Index Sources*), `"search"` (*Search Library*), and `"both"` (*Index Sources*, then
+*Search Library*). Both *Index Sources* and *Search Library* SHALL also be available in the Trait
+library (while the `pdf-librarian` flag is on) for users to compose in custom Mini-Mes.
 
 #### Scenario: Indexing request
 - **WHEN** the user sends `@PDF Librarian index #canete_trial.pdf`
-- **THEN** *Manage Library* extracts and indexes `canete_trial.pdf`, replies with its title and summary, and shows the `library-documents` card directly below the reply
+- **THEN** the condition picks `"index"` and *Index Sources* extracts and indexes
+  `canete_trial.pdf`, recording a `library-documents` card in the Step
 
 #### Scenario: Search request
 - **WHEN** the user sends `@PDF Librarian what do my papers say about late blight resistance?`
-- **THEN** *Manage Library* searches the library, reads relevant sections of the matched extracted Markdown, streams a detailed answer in the user's language, and shows the `library-documents` card directly below the reply
+- **THEN** the condition picks `"search"` and *Search Library* searches the library, reads
+  relevant sections of the matched extracted Markdown, writes a detailed answer in the user's
+  language and records a `library-documents` card in the Step
 
 #### Scenario: Index and search in one request
 - **WHEN** the user sends `@PDF Librarian index #canete_trial.pdf and tell me what my library says about irrigation`
-- **THEN** *Manage Library* indexes `canete_trial.pdf` first and then searches the library and answers from the extracted text in one reply
+- **THEN** the condition picks `"both"`, *Index Sources* indexes `canete_trial.pdf` first and
+  *Search Library* searches the library and answers from the extracted text next
