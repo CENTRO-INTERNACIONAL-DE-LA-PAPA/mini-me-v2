@@ -6,6 +6,7 @@
 - Mini-Me replies and opened Step outputs now render LaTeX math offline, without mistaking prices like "$5 and $10" for math.
 - Files has a Scripts tab for code files such as `.py`, `.R` and `.sql`, whether you uploaded them or a Mini-Me saved them, and you can save the code of any run to Files from its "…" menu in "Show code".
 - Draft report and Start blank have a template menu: pick IEEE paper to write in the IEEE two-column layout, offline.
+- Explainer is a new built-in Mini-Me under Thinking that explains unfamiliar terms in plain language by default, and goes deeper with worked examples or step-by-step technical derivations when you ask.
 
 ## Improved
 

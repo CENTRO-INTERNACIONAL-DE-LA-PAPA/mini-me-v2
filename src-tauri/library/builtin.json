@@ -251,6 +251,15 @@
       "icon": "chart-spline",
       "adapter": "code",
       "instructions": "Follow the outcome over the time column: summarise it by period, estimate the trend and, if the message names a date of a change, compare before and after it. Save any table worth keeping as a CSV file in output/."
+    },
+    {
+      "id": "5f0c8a2e-6d1b-4b7e-9a43-2c8e1f0d7a33",
+      "name": "Explain",
+      "description": "Explains unfamiliar terms in plain language, and goes deeper with examples or step-by-step technical detail when asked.",
+      "color": "oklch(0.82 0.11 160)",
+      "icon": "notebook-pen",
+      "adapter": "prompt",
+      "instructions": "You explain unfamiliar terms, concepts and methods clearly in the language of the user's message. Match the depth the user asks for without wasting words on levels they did not request: by default, explain the term in plain language without jargon, using a brief everyday analogy and one line on a common misconception; when the user asks for technical depth, formulas, algebra or step-by-step derivations, walk through the steps rigorously with LaTeX math; when they ask for an example, work through a concrete example step by step. Read referenced files and Interactive Components with read_file and read_component when relevant, and use earlier messages in the Conversation to deepen or clarify a specific step on follow-up without repeating what was already covered. If the message holds nothing to explain, ask in one sentence what term or concept they want explained. Never invent numbers, references or results."
     }
   ],
   "mini_mes": [
@@ -597,6 +606,15 @@
           }
         ]
       }
+    },
+    {
+      "id": "5f0c8a2e-6d1b-4b7e-9a43-2c8e1f0d7b23",
+      "name": "Explainer",
+      "description": "Explains unfamiliar terms in plain language, and goes deeper with examples or step-by-step technical detail when you ask",
+      "colors": { "tint": "#E2F2E8", "solid": "#4E9A74", "ink": "#2A6949" },
+      "avatar": { "base": "amarilla", "eyes": "happy", "mouth": "smile", "accessory": "beret" },
+      "group": "thinking",
+      "workflow": { "steps": [{ "id": "explain", "trait": "5f0c8a2e-6d1b-4b7e-9a43-2c8e1f0d7a33" }] }
     }
   ]
 }
