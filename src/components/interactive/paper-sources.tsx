@@ -82,7 +82,7 @@ function CriterionMark({ criterion }: { criterion: CriterionJudgement }) {
   }
   return (
     <Hint label="Does not meet criterion">
-      <span className="inline-flex items-center gap-1 text-muted-foreground opacity-60">
+      <span className="inline-flex items-center gap-1 text-muted-foreground">
         <XIcon aria-hidden className="size-3.5 shrink-0" />
         <span>{criterion.name}</span>
       </span>
@@ -105,9 +105,9 @@ function PaperRow({
     <span
       className={
         relevance.level === 3
-          ? "font-medium text-mm-ink"
+          ? "font-medium text-mm-ink tabular-nums"
           : relevance.level === 2
-            ? "font-medium text-ink-2"
+            ? "font-medium text-ink-2 tabular-nums"
             : "tabular-nums"
       }
     >
@@ -176,7 +176,7 @@ function PaperControls({
           <SelectTrigger size="sm" aria-label="Sort papers">
             <SelectValue>{(value: SortKey) => SORT_LABELS[value]}</SelectValue>
           </SelectTrigger>
-          <SelectContent align="start" className="w-auto min-w-(--anchor-width)">
+          <SelectContent align="start">
             {SORT_OPTIONS.map((key) => (
               <SelectItem key={key} value={key}>
                 {SORT_LABELS[key]}
@@ -192,7 +192,7 @@ function PaperControls({
             <SelectTrigger size="sm" aria-label="Filter by relevance">
               <SelectValue>{(value: MinRelevance) => MIN_RELEVANCE_LABELS[value]}</SelectValue>
             </SelectTrigger>
-            <SelectContent align="start" className="w-auto min-w-(--anchor-width)">
+            <SelectContent align="start">
               {MIN_RELEVANCE_OPTIONS.map((key) => (
                 <SelectItem key={key} value={key}>
                   {MIN_RELEVANCE_LABELS[key]}
