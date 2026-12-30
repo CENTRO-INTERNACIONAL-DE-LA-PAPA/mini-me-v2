@@ -267,32 +267,36 @@ function OutputsSection({
         </Empty>
       ) : (
         <ul className="grid gap-0.5">
-          {shown.map((output) => (
-            <li key={`${output.kind}-${output.id}`} className="group/output relative">
-              <OutputRow
-                output={output}
-                miniMe={miniMeOf(output.author.id)}
-                onOpen={() => onOpenConversation(output.conversation_id, output.message_id)}
-              />
-              {output.kind === "file" && (
-                <FileMenu
-                  projectId={projectId}
-                  file={{
-                    id: output.id,
-                    name: output.title,
-                    version_count: files.find((f) => f.id === output.id)?.version_count,
-                  }}
-                  className={cn(
-                    "absolute top-1/2 right-1.5 -translate-y-1/2 opacity-0 group-focus-within/output:opacity-100 group-hover/output:opacity-100 aria-expanded:opacity-100",
-                    DOTS_HOVER,
-                  )}
-                  onOpen={() => onOpenFile(output.id, output.title)}
-                  onVersions={() => onVersions(output.id)}
-                  onChanged={onChanged}
+          {shown.map((output) => {
+            const file = output.kind === "file" ? files.find((f) => f.id === output.id) : undefined;
+            return (
+              <li key={`${output.kind}-${output.id}`} className="group/output relative">
+                <OutputRow
+                  output={output}
+                  miniMe={miniMeOf(output.author.id)}
+                  onOpen={() => onOpenConversation(output.conversation_id, output.message_id)}
                 />
-              )}
-            </li>
-          ))}
+                {output.kind === "file" && (
+                  <FileMenu
+                    projectId={projectId}
+                    file={{
+                      id: output.id,
+                      name: output.title,
+                      version_count: file?.version_count,
+                      indexed: file?.indexed,
+                    }}
+                    className={cn(
+                      "absolute top-1/2 right-1.5 -translate-y-1/2 opacity-0 group-focus-within/output:opacity-100 group-hover/output:opacity-100 aria-expanded:opacity-100",
+                      DOTS_HOVER,
+                    )}
+                    onOpen={() => onOpenFile(output.id, output.title)}
+                    onVersions={() => onVersions(output.id)}
+                    onChanged={onChanged}
+                  />
+                )}
+              </li>
+            );
+          })}
         </ul>
       )}
       {!all && outputs.length > shown.length && (

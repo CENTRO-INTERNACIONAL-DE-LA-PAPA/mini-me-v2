@@ -1,14 +1,17 @@
 """Open-access PDF lookup and download from arXiv, Semantic Scholar and direct PDF URLs."""
 
 import asyncio
+import ipaddress
 import re
+import socket
 import sys
 from dataclasses import dataclass
 from typing import Any, Literal
-from urllib.parse import quote, urlparse
+from urllib.parse import quote, urljoin, urlparse
 
 import httpx
 
+from mini_me_sidecar.adapters.base import cancelled_within, until_cancelled
 from mini_me_sidecar.tools.files import MAX_FILE_BYTES
 
 S2_PAPER_URL = "https://api.semanticscholar.org/graph/v1/paper/{paper_id}"
@@ -17,6 +20,8 @@ S2_FIELDS = "title,externalIds,openAccessPdf,url"
 
 FETCH_TIMEOUT_S = 30.0
 RETRY_DELAYS_S = (1.0, 2.5)
+MAX_REDIRECTS = 5
+REDIRECT_STATUSES = frozenset({301, 302, 303, 307, 308})
 MAX_FILENAME_STEM = 72
 PDF_MAGIC = b"%PDF-"
 USER_AGENT = "Mini-Me/2.0 (open-access PDF lookup)"
@@ -63,6 +68,20 @@ class FetchResult:
 class _DownloadOutcome:
     data: bytes | None
     status: Literal["downloaded", "no_oa", "fetch_failed"]
+    detail: str = ""
+
+
+@dataclass(frozen=True)
+class _HopResult:
+    outcome: _DownloadOutcome | None = None
+    redirect_to: str | None = None
+    retry_status: int | None = None
+
+
+@dataclass(frozen=True)
+class _JsonOutcome:
+    data: dict[str, Any] | None
+    status: Literal["ok", "unresolved", "fetch_failed"]
     detail: str = ""
 
 
@@ -196,7 +215,7 @@ async def fetch_open_access_pdf(
     ref: PaperRef,
     client: httpx.AsyncClient,
     *,
-    cancelled: asyncio.Event | None = None,
+    cancelled: asyncio.Event,
 ) -> FetchResult:
     """Resolves `ref` to an open-access PDF and validates its bytes and size cap."""
     if ref.kind == "arxiv":
@@ -210,7 +229,7 @@ async def fetch_open_access_pdf(
 
 
 async def _fetch_arxiv(
-    ref: PaperRef, client: httpx.AsyncClient, cancelled: asyncio.Event | None
+    ref: PaperRef, client: httpx.AsyncClient, cancelled: asyncio.Event
 ) -> FetchResult:
     arxiv_id = ref.value.removesuffix(".pdf")
     source_url = ref.source_url or f"https://arxiv.org/abs/{arxiv_id}"
@@ -229,10 +248,8 @@ async def _fetch_arxiv(
 
 
 async def _fetch_direct_url(
-    ref: PaperRef, client: httpx.AsyncClient, cancelled: asyncio.Event | None
+    ref: PaperRef, client: httpx.AsyncClient, cancelled: asyncio.Event
 ) -> FetchResult:
-    if not is_http_url(ref.value):
-        return _failed(ref, "fetch_failed", "Only http and https PDF URLs can be downloaded.")
     source_url = ref.source_url or ref.value
     outcome = await _download_pdf(ref.value, client, cancelled)
     if outcome.data is None:
@@ -253,23 +270,23 @@ async def _fetch_s2_by_id(
     ref: PaperRef,
     paper_id: str,
     client: httpx.AsyncClient,
-    cancelled: asyncio.Event | None,
+    cancelled: asyncio.Event,
 ) -> FetchResult:
     url = S2_PAPER_URL.format(paper_id=quote(paper_id, safe=":"))
-    payload, error_status, detail = await _get_json(url, {"fields": S2_FIELDS}, client, cancelled)
-    if payload is None:
-        return _failed(ref, error_status, detail)
-    return await _download_from_s2_paper(ref, payload, client, cancelled)
+    outcome = await _get_json(url, {"fields": S2_FIELDS}, client, cancelled)
+    if outcome.status != "ok" or outcome.data is None:
+        return _failed(ref, outcome.status, outcome.detail)
+    return await _download_from_s2_paper(ref, outcome.data, client, cancelled)
 
 
 async def _fetch_s2_by_title(
-    ref: PaperRef, client: httpx.AsyncClient, cancelled: asyncio.Event | None
+    ref: PaperRef, client: httpx.AsyncClient, cancelled: asyncio.Event
 ) -> FetchResult:
     params = {"query": ref.value, "limit": 3, "fields": S2_FIELDS}
-    payload, error_status, detail = await _get_json(S2_SEARCH_URL, params, client, cancelled)
-    if payload is None:
-        return _failed(ref, error_status, detail)
-    results = payload.get("data")
+    outcome = await _get_json(S2_SEARCH_URL, params, client, cancelled)
+    if outcome.status != "ok" or outcome.data is None:
+        return _failed(ref, outcome.status, outcome.detail)
+    results = outcome.data.get("data")
     first = (
         next((item for item in results if isinstance(item, dict)), None)
         if isinstance(results, list)
@@ -284,7 +301,7 @@ async def _download_from_s2_paper(
     ref: PaperRef,
     paper: dict[str, Any],
     client: httpx.AsyncClient,
-    cancelled: asyncio.Event | None,
+    cancelled: asyncio.Event,
 ) -> FetchResult:
     title = str(paper.get("title") or "").strip() or ref.title
     external_ids = paper.get("externalIds") if isinstance(paper.get("externalIds"), dict) else {}
@@ -343,50 +360,169 @@ def _s2_pdf_urls(paper: dict[str, Any], arxiv_id: str) -> list[str]:
     return candidates
 
 
+def _is_non_public_ip(ip: ipaddress.IPv4Address | ipaddress.IPv6Address) -> bool:
+    if isinstance(ip, ipaddress.IPv6Address) and ip.ipv4_mapped is not None:
+        ip = ip.ipv4_mapped
+    return (
+        ip.is_private
+        or ip.is_loopback
+        or ip.is_link_local
+        or ip.is_multicast
+        or ip.is_reserved
+        or ip.is_unspecified
+        or not ip.is_global
+    )
+
+
+async def _validate_public_url(url: str) -> str | None:
+    """Returns an error message if `url` is not a public http(s) endpoint, or None when allowed."""
+    parsed = urlparse(url)
+    scheme = parsed.scheme.lower()
+    if scheme not in {"http", "https"}:
+        return "Only http and https PDF URLs can be downloaded."
+    if parsed.username is not None or parsed.password is not None:
+        return "PDF URLs with embedded credentials are not allowed."
+    host = (parsed.hostname or "").strip().rstrip(".").lower()
+    if not host:
+        return "The PDF URL is missing a host name."
+    try:
+        port = parsed.port or (443 if scheme == "https" else 80)
+    except ValueError:
+        return "The PDF URL has an invalid port."
+    if host == "localhost" or host.endswith((".localhost", ".local")):
+        return "Local and private network PDF URLs are not allowed."
+    try:
+        literal_ip = ipaddress.ip_address(host.split("%", 1)[0])
+    except ValueError:
+        return await _check_resolved_host(host, port)
+    if _is_non_public_ip(literal_ip):
+        return "Local and private network PDF URLs are not allowed."
+    return None
+
+
+async def _check_resolved_host(host: str, port: int) -> str | None:
+    try:
+        infos = await asyncio.to_thread(socket.getaddrinfo, host, port, type=socket.SOCK_STREAM)
+    except OSError:
+        return "Could not resolve the PDF server host name."
+    if not infos:
+        return "Could not resolve the PDF server host name."
+    for info in infos:
+        sockaddr = info[4]
+        if not sockaddr:
+            return "Could not verify the PDF server address."
+        raw_ip = str(sockaddr[0]).split("%", 1)[0]
+        try:
+            resolved = ipaddress.ip_address(raw_ip)
+        except ValueError:
+            return "Could not verify the PDF server address."
+        if _is_non_public_ip(resolved):
+            return "Local and private network PDF URLs are not allowed."
+    return None
+
+
 async def _download_pdf(
-    url: str, client: httpx.AsyncClient, cancelled: asyncio.Event | None
+    url: str, client: httpx.AsyncClient, cancelled: asyncio.Event
 ) -> _DownloadOutcome:
     headers = {"User-Agent": USER_AGENT, "Accept": "application/pdf,*/*;q=0.8"}
-    for delay in (*RETRY_DELAYS_S, None):
-        if cancelled is not None and cancelled.is_set():
+    current_url = url
+    redirects = 0
+
+    while True:
+        rejected = await until_cancelled(cancelled, _validate_public_url(current_url))
+        if cancelled.is_set():
             return _DownloadOutcome(None, "fetch_failed", "Cancelled.")
+        if rejected is not None:
+            return _DownloadOutcome(None, "fetch_failed", rejected)
+
+        hop = await _fetch_hop_with_retries(current_url, headers, client, cancelled)
+        if hop.outcome is not None:
+            return hop.outcome
+        if hop.redirect_to is None:
+            return _DownloadOutcome(None, "fetch_failed", "Could not download the PDF.")
+        if redirects >= MAX_REDIRECTS:
+            return _DownloadOutcome(
+                None, "fetch_failed", "Too many redirects while downloading PDF."
+            )
+        current_url = urljoin(current_url, hop.redirect_to)
+        redirects += 1
+
+
+async def _fetch_hop_with_retries(
+    url: str,
+    headers: dict[str, str],
+    client: httpx.AsyncClient,
+    cancelled: asyncio.Event,
+) -> _HopResult:
+    for delay in (*RETRY_DELAYS_S, None):
+        if cancelled.is_set():
+            return _HopResult(outcome=_DownloadOutcome(None, "fetch_failed", "Cancelled."))
         try:
-            async with client.stream(
-                "GET", url, headers=headers, timeout=FETCH_TIMEOUT_S, follow_redirects=True
-            ) as response:
-                status = response.status_code
-                if status == 429 or status >= 500:
-                    if delay is not None and not await _wait_retry(cancelled, delay):
-                        continue
-                    return _DownloadOutcome(
-                        None, "fetch_failed", f"The PDF server returned HTTP {status}."
-                    )
-                if status in (401, 403, 404):
-                    return _DownloadOutcome(
-                        None, "no_oa", f"No open-access PDF was downloadable (HTTP {status})."
-                    )
-                if not response.is_success:
-                    return _DownloadOutcome(
-                        None, "fetch_failed", f"Could not download PDF (HTTP {status})."
-                    )
-                return await _read_bounded_pdf(response, cancelled)
+            hop = await until_cancelled(cancelled, _stream_once(url, headers, client, cancelled))
         except httpx.HTTPError as error:
             print(
                 f"[pdf-library] PDF download failed ({type(error).__name__})",
                 file=sys.stderr,
                 flush=True,
             )
-            if delay is not None and not await _wait_retry(cancelled, delay):
+            if delay is not None and not await cancelled_within(cancelled, delay):
                 continue
-            return _DownloadOutcome(
-                None, "fetch_failed", "The PDF download timed out or failed to connect."
+            return _HopResult(
+                outcome=_DownloadOutcome(
+                    None, "fetch_failed", "The PDF download timed out or failed to connect."
+                )
             )
-    return _DownloadOutcome(None, "fetch_failed", "Could not download the PDF.")
+        if hop is None:
+            return _HopResult(outcome=_DownloadOutcome(None, "fetch_failed", "Cancelled."))
+        if hop.retry_status is not None:
+            if delay is not None and not await cancelled_within(cancelled, delay):
+                continue
+            return _HopResult(
+                outcome=_DownloadOutcome(
+                    None, "fetch_failed", f"The PDF server returned HTTP {hop.retry_status}."
+                )
+            )
+        return hop
+    return _HopResult(outcome=_DownloadOutcome(None, "fetch_failed", "Could not download the PDF."))
 
 
-async def _read_bounded_pdf(
-    response: httpx.Response, cancelled: asyncio.Event | None
-) -> _DownloadOutcome:
+async def _stream_once(
+    url: str,
+    headers: dict[str, str],
+    client: httpx.AsyncClient,
+    cancelled: asyncio.Event,
+) -> _HopResult:
+    async with client.stream(
+        "GET", url, headers=headers, timeout=FETCH_TIMEOUT_S, follow_redirects=False
+    ) as response:
+        status = response.status_code
+        if status in REDIRECT_STATUSES:
+            location = (response.headers.get("location") or "").strip()
+            if not location:
+                return _HopResult(
+                    outcome=_DownloadOutcome(
+                        None, "fetch_failed", f"PDF redirect missing target (HTTP {status})."
+                    )
+                )
+            return _HopResult(redirect_to=location)
+        if status == 429 or status >= 500:
+            return _HopResult(retry_status=status)
+        if status in (401, 403, 404):
+            return _HopResult(
+                outcome=_DownloadOutcome(
+                    None, "no_oa", f"No open-access PDF was downloadable (HTTP {status})."
+                )
+            )
+        if not response.is_success:
+            return _HopResult(
+                outcome=_DownloadOutcome(
+                    None, "fetch_failed", f"Could not download PDF (HTTP {status})."
+                )
+            )
+        return _HopResult(outcome=await _read_bounded_pdf(response, cancelled))
+
+
+async def _read_bounded_pdf(response: httpx.Response, cancelled: asyncio.Event) -> _DownloadOutcome:
     raw_length = response.headers.get("content-length")
     if raw_length and raw_length.isdigit() and int(raw_length) > MAX_FILE_BYTES:
         return _DownloadOutcome(None, "fetch_failed", "The PDF is larger than 32 MiB.")
@@ -394,7 +530,7 @@ async def _read_bounded_pdf(
     chunks: list[bytes] = []
     total = 0
     async for chunk in response.aiter_bytes():
-        if cancelled is not None and cancelled.is_set():
+        if cancelled.is_set():
             return _DownloadOutcome(None, "fetch_failed", "Cancelled.")
         total += len(chunk)
         if total > MAX_FILE_BYTES:
@@ -414,15 +550,22 @@ async def _get_json(
     url: str,
     params: dict[str, Any],
     client: httpx.AsyncClient,
-    cancelled: asyncio.Event | None,
-) -> tuple[dict[str, Any] | None, Literal["unresolved", "fetch_failed"], str]:
+    cancelled: asyncio.Event,
+) -> _JsonOutcome:
     headers = {"User-Agent": USER_AGENT, "Accept": "application/json"}
     for delay in (*RETRY_DELAYS_S, None):
-        if cancelled is not None and cancelled.is_set():
-            return None, "fetch_failed", "Cancelled."
+        if cancelled.is_set():
+            return _JsonOutcome(None, "fetch_failed", "Cancelled.")
         try:
-            response = await client.get(
-                url, params=params, headers=headers, timeout=FETCH_TIMEOUT_S, follow_redirects=True
+            response = await until_cancelled(
+                cancelled,
+                client.get(
+                    url,
+                    params=params,
+                    headers=headers,
+                    timeout=FETCH_TIMEOUT_S,
+                    follow_redirects=True,
+                ),
             )
         except httpx.HTTPError as error:
             print(
@@ -430,41 +573,43 @@ async def _get_json(
                 file=sys.stderr,
                 flush=True,
             )
-            if delay is not None and not await _wait_retry(cancelled, delay):
+            if delay is not None and not await cancelled_within(cancelled, delay):
                 continue
-            return None, "fetch_failed", "Could not reach Semantic Scholar to look up the paper."
+            return _JsonOutcome(
+                None, "fetch_failed", "Could not reach Semantic Scholar to look up the paper."
+            )
 
+        if response is None:
+            return _JsonOutcome(None, "fetch_failed", "Cancelled.")
         status = response.status_code
         if status == 404:
-            return None, "unresolved", "Paper was not found on Semantic Scholar."
+            return _JsonOutcome(None, "unresolved", "Paper was not found on Semantic Scholar.")
         if status == 429 or status >= 500:
-            if delay is not None and not await _wait_retry(cancelled, delay):
+            if delay is not None and not await cancelled_within(cancelled, delay):
                 continue
             reason = (
                 "Semantic Scholar rate-limited the lookup. Try again shortly or upload the PDF."
                 if status == 429
                 else f"Semantic Scholar returned HTTP {status}."
             )
-            return None, "fetch_failed", reason
+            return _JsonOutcome(None, "fetch_failed", reason)
         if not response.is_success:
-            return None, "fetch_failed", f"Semantic Scholar lookup failed (HTTP {status})."
-        try:
-            data = response.json()
-        except ValueError:
-            return None, "fetch_failed", "Semantic Scholar returned an unreadable response."
-        if not isinstance(data, dict):
-            return None, "fetch_failed", "Semantic Scholar returned an unexpected response."
-        return data, "fetch_failed", ""
-    return None, "fetch_failed", "Could not reach Semantic Scholar."
+            return _JsonOutcome(
+                None, "fetch_failed", f"Semantic Scholar lookup failed (HTTP {status})."
+            )
+        return _parse_s2_json(response)
+    return _JsonOutcome(None, "fetch_failed", "Could not reach Semantic Scholar.")
 
 
-async def _wait_retry(cancelled: asyncio.Event | None, seconds: float) -> bool:
-    """Sleeps `seconds`; returns True if `cancelled` fired during the wait."""
-    if cancelled is None:
-        await asyncio.sleep(seconds)
-        return False
+def _parse_s2_json(response: httpx.Response) -> _JsonOutcome:
     try:
-        await asyncio.wait_for(cancelled.wait(), seconds)
-        return True
-    except TimeoutError:
-        return False
+        data = response.json()
+    except ValueError:
+        return _JsonOutcome(
+            None, "fetch_failed", "Semantic Scholar returned an unreadable response."
+        )
+    if not isinstance(data, dict):
+        return _JsonOutcome(
+            None, "fetch_failed", "Semantic Scholar returned an unexpected response."
+        )
+    return _JsonOutcome(data, "ok")

@@ -261,7 +261,7 @@ export interface FileEntry extends AssetRef {
   current_version: number;
   version_limit_due: boolean;
   /** True when this Asset has an entry in the Project's PDF library. */
-  indexed?: boolean;
+  indexed: boolean;
 }
 
 /** A PDF indexed in the Project's PDF library. */

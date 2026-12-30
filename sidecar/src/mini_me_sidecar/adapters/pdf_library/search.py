@@ -8,13 +8,12 @@ from typing import Any
 from langchain_core.messages import HumanMessage, SystemMessage
 from pydantic import BaseModel, Field
 
-from mini_me_sidecar.adapters.base import Adapter, AdapterInfo, require_model
+from mini_me_sidecar.adapters.base import Adapter, AdapterInfo, require_model, short_query
 from mini_me_sidecar.adapters.pdf_library.replies import (
     component_doc,
     empty_library_reply,
     listed,
     plural,
-    short_query,
     show_library_component,
 )
 from mini_me_sidecar.adapters.pdf_library.sections import (
@@ -32,7 +31,6 @@ from mini_me_sidecar.adapters.providers import (
 )
 from mini_me_sidecar.context import CallContext, TraitError
 
-FTS_LIMIT = 30
 RECENT_LIMIT = 40
 LIST_LIMIT = 50
 MAX_CANDIDATES = 50
@@ -127,18 +125,15 @@ async def run_list(ctx: CallContext) -> None:
     await show_library_component(ctx, "list", total_count, preview_docs)
 
 
-async def run_search(
-    ctx: CallContext, query: str, *, fallback_docs: Sequence[dict[str, Any]] = ()
-) -> None:
+async def run_search(ctx: CallContext, query: str) -> None:
     """Runs hybrid FTS5 + semantic ranking, reads extracted full text, streams a grounded answer,
     and shows the `library-documents` v1 card."""
     ctx.progress("Searching Project PDF library…")
-    fts = await ctx.library_search(query, limit=FTS_LIMIT)
+    fts = await ctx.library_search(query)
     recent = await ctx.library_list(limit=RECENT_LIMIT)
     fts_docs = fts.get("documents") or []
-    candidates = _merge_candidates(
-        fts_docs, [*fallback_docs, *(recent.get("documents") or [])], MAX_CANDIDATES
-    )
+    recent_docs = recent.get("documents") or []
+    candidates = _merge_candidates(fts_docs=fts_docs, recent_docs=recent_docs, limit=MAX_CANDIDATES)
     total_count = int(recent.get("total_count") or fts.get("total_count") or len(candidates))
 
     shown_query = short_query(query)
@@ -148,8 +143,9 @@ async def run_search(
         return
 
     ctx.progress("Ranking matching PDFs…")
-    fallback_pool = fts_docs or list(fallback_docs)
-    matched_docs, ranking_answer = await _rank_candidates(ctx, query, candidates, fallback_pool)
+    matched_docs, ranking_answer = await _rank_candidates(
+        ctx, query, candidates=candidates, fallback_docs=fts_docs
+    )
     if ctx.cancelled.is_set():
         return
 
@@ -182,11 +178,14 @@ async def run_search(
 
 
 def _merge_candidates(
-    fts_docs: Sequence[dict[str, Any]], list_docs: Sequence[dict[str, Any]], limit: int
+    *,
+    fts_docs: Sequence[dict[str, Any]],
+    recent_docs: Sequence[dict[str, Any]],
+    limit: int,
 ) -> list[dict[str, Any]]:
     merged: list[dict[str, Any]] = []
     seen: set[str] = set()
-    for doc in (*fts_docs, *list_docs):
+    for doc in (*fts_docs, *recent_docs):
         doc_id = str(doc.get("id") or "")
         if doc_id and doc_id not in seen:
             seen.add(doc_id)
@@ -199,6 +198,7 @@ def _merge_candidates(
 async def _rank_candidates(
     ctx: CallContext,
     query: str,
+    *,
     candidates: list[dict[str, Any]],
     fallback_docs: list[dict[str, Any]],
 ) -> tuple[list[dict[str, Any]], str]:

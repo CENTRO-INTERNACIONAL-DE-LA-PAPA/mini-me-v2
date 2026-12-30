@@ -1,28 +1,37 @@
 """Ai2 remote OCR client for extracting Markdown from PDF bytes in bounded page chunks."""
 
-import asyncio
 import base64
+import re
 import sys
 from dataclasses import dataclass
 from typing import Any
 
 import httpx
 
-from mini_me_sidecar.context import CallContext, CoreRequestError, TraitError
+from mini_me_sidecar.adapters.asta import AI2
+from mini_me_sidecar.adapters.asta import ai2_token as _fetch_ai2_token
+from mini_me_sidecar.adapters.base import cancelled_within, until_cancelled
+from mini_me_sidecar.context import CallContext, TraitError
 
-AI2 = "ai2"
 OCR_MODEL = "mistral-ocr-latest"
 OCR_CHUNK_PAGES = 50
 MAX_OCR_PAGES = 200
 OCR_TIMEOUT_S = 120.0
 RETRY_DELAYS_S = (2.0, 5.0)
+OCR_MISSING_AI2_MESSAGE = (
+    "I need you to sign in to your Ai2 account in Settings before I can extract text from PDFs."
+)
+PAGE_RANGE_ERROR_RE = re.compile(
+    r"(?:^|[^a-z])(?:pages?|range|out[\s_-]+of[\s_-]+(?:bounds|range))(?=$|[^a-z])",
+    re.IGNORECASE,
+)
 
 
 @dataclass(frozen=True)
 class OcrResult:
     markdown: str
     page_count: int
-    truncated: bool
+    hit_page_limit: bool
 
 
 def _ocr_config() -> tuple[str, dict[str, str]]:
@@ -35,22 +44,14 @@ def _ocr_config() -> tuple[str, dict[str, str]]:
 
 
 async def ai2_token(ctx: CallContext) -> str:
-    """Fetches the Ai2 token via `ctx.secret`, mapping missing sign-in to a Mini-Me error."""
-    try:
-        return (await ctx.secret(AI2)).reveal()
-    except CoreRequestError as error:
-        if error.code == "secret_unavailable":
-            raise TraitError(
-                "secret_unavailable",
-                "I need you to sign in to your Ai2 account in Settings before I can extract text "
-                "from PDFs.",
-            ) from None
-        raise
+    """Fetches the Ai2 token for PDF extraction, mapping missing sign-in to a Mini-Me error."""
+    return await _fetch_ai2_token(ctx, missing_message=OCR_MISSING_AI2_MESSAGE)
 
 
 async def extract_pdf_markdown(
     ctx: CallContext,
     pdf_bytes: bytes,
+    *,
     filename: str,
     token: str,
     client: httpx.AsyncClient,
@@ -67,7 +68,7 @@ async def extract_pdf_markdown(
 
     markdown_parts: list[str] = []
     total_pages = 0
-    truncated = False
+    hit_page_limit = False
 
     for start_page in range(0, MAX_OCR_PAGES, OCR_CHUNK_PAGES):
         if ctx.cancelled.is_set():
@@ -94,12 +95,12 @@ async def extract_pdf_markdown(
         if len(pages) < chunk_size:
             break
         if end_page >= MAX_OCR_PAGES:
-            truncated = True
+            hit_page_limit = True
 
     return OcrResult(
         markdown="\n\n".join(markdown_parts),
         page_count=total_pages,
-        truncated=truncated,
+        hit_page_limit=hit_page_limit,
     )
 
 
@@ -118,8 +119,8 @@ async def _post_chunk(
         if ctx.cancelled.is_set():
             return None
         try:
-            response = await _until_cancelled(
-                ctx,
+            response = await until_cancelled(
+                ctx.cancelled,
                 client.post(
                     endpoint,
                     headers=headers,
@@ -141,7 +142,7 @@ async def _post_chunk(
                 file=sys.stderr,
                 flush=True,
             )
-            if delay is not None and not await _cancelled_within(ctx, delay):
+            if delay is not None and not await cancelled_within(ctx.cancelled, delay):
                 continue
             raise _unavailable_error() from None
 
@@ -169,14 +170,21 @@ async def _handle_response(
             "Ai2 did not accept your sign-in. Sign in to your Ai2 account again in Settings.",
         )
     if allow_empty and status in (400, 422):
-        return []
+        if PAGE_RANGE_ERROR_RE.search(response.text):
+            return []
+        print(
+            f"[pdf-library] remote OCR client error (HTTP {status})",
+            file=sys.stderr,
+            flush=True,
+        )
+        raise _unavailable_error()
     if status == 429 or status >= 500:
         print(
             f"[pdf-library] remote OCR transient failure (HTTP {status})",
             file=sys.stderr,
             flush=True,
         )
-        if delay is not None and not await _cancelled_within(ctx, delay):
+        if delay is not None and not await cancelled_within(ctx.cancelled, delay):
             raise _RetryChunk
         raise _unavailable_error()
     if not response.is_success:
@@ -205,21 +213,4 @@ def _unavailable_error() -> TraitError:
     )
 
 
-async def _cancelled_within(ctx: CallContext, seconds: float) -> bool:
-    try:
-        await asyncio.wait_for(ctx.cancelled.wait(), seconds)
-        return True
-    except TimeoutError:
-        return False
-
-
-async def _until_cancelled[T](ctx: CallContext, coroutine: Any) -> T | None:
-    job = asyncio.ensure_future(coroutine)
-    stop = asyncio.ensure_future(ctx.cancelled.wait())
-    done, _ = await asyncio.wait({job, stop}, return_when=asyncio.FIRST_COMPLETED)
-    if job in done:
-        stop.cancel()
-        return job.result()
-    job.cancel()
-    job.add_done_callback(lambda finished: None if finished.cancelled() else finished.exception())
-    return None
+__all__ = ["AI2", "MAX_OCR_PAGES", "OcrResult", "ai2_token", "extract_pdf_markdown"]

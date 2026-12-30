@@ -1,7 +1,8 @@
+import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { MetaParts } from "@/components/ui/meta-parts";
 import { cn } from "@/lib/utils";
-import { ChevronDownIcon, ChevronUpIcon, FileTextIcon } from "lucide-react";
+import { ChevronDownIcon, ChevronRightIcon, FileTextIcon } from "lucide-react";
 import { useState } from "react";
 import { count } from "../../lib/format";
 import { ReferenceChip } from "../chat/ReferenceChip";
@@ -59,9 +60,9 @@ export function LibraryDocumentMeta({
         </span>
       )}
       {tagList.map((tag) => (
-        <span key={tag} className="rounded-full bg-muted px-2 py-0.5 text-meta text-ink-2">
+        <Badge key={tag} variant="secondary">
           {tag}
-        </span>
+        </Badge>
       ))}
     </div>
   );
@@ -98,7 +99,7 @@ function LibraryDocumentCard({
     doc.page_count || doc.doi || (doc.tags && doc.tags.length > 0) ? (
       <LibraryDocumentMeta pageCount={doc.page_count} doi={doc.doi} tags={doc.tags} />
     ) : undefined;
-  const Chevron = summaryOpen ? ChevronUpIcon : ChevronDownIcon;
+  const Chevron = summaryOpen ? ChevronDownIcon : ChevronRightIcon;
 
   return (
     <ResultCard title={doc.title} url={url} byline={byline} description={reason}>

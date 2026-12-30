@@ -24,7 +24,7 @@ class SkippedItem:
 class IndexOutcome:
     indexed: list[dict[str, Any]]
     total_count: int
-    truncated_note: str
+    limit_note: str
     skipped: list[SkippedItem]
 
 
@@ -96,32 +96,13 @@ def index_reply(outcome: IndexOutcome) -> str:
         f"Indexed {plural(len(outcome.indexed), 'PDF')} "
         f"({outcome.total_count:,} in the Project library)."
     )
-    parts = [header, *(_format_indexed_doc(doc) for doc in outcome.indexed)]
-    if outcome.truncated_note:
-        parts.append(outcome.truncated_note)
+    bullets = "\n".join(_format_indexed_bullet(doc) for doc in outcome.indexed)
+    parts = [header, bullets]
+    if outcome.limit_note:
+        parts.append(outcome.limit_note)
     if outcome.skipped:
         parts.append(skipped_notes(outcome.skipped))
     return "\n\n".join(parts)
-
-
-def brief_index_note(outcome: IndexOutcome) -> str:
-    if len(outcome.indexed) == 1:
-        doc = outcome.indexed[0]
-        details = _doc_details(doc)
-        line = f"Indexed **{doc.get('title') or 'Untitled'}**" + (
-            f" ({details})." if details else "."
-        )
-    else:
-        line = (
-            f"Indexed {plural(len(outcome.indexed), 'PDF')} "
-            f"({outcome.total_count:,} in the Project library)."
-        )
-    notes = [line]
-    if outcome.truncated_note:
-        notes.append(outcome.truncated_note)
-    if outcome.skipped:
-        notes.append(skipped_notes(outcome.skipped))
-    return "\n\n".join(notes)
 
 
 def _doc_details(doc: dict[str, Any]) -> str:
@@ -132,16 +113,10 @@ def _doc_details(doc: dict[str, Any]) -> str:
     return ", ".join(item for item in meta if item)
 
 
-def _format_indexed_doc(doc: dict[str, Any]) -> str:
+def _format_indexed_bullet(doc: dict[str, Any]) -> str:
     title = str(doc.get("title") or "Untitled")
     details = _doc_details(doc)
-    lines = [f"**{title}**" + (f" ({details})" if details else "")]
-    if summary := str(doc.get("summary") or "").strip():
-        lines.append(summary)
-    tags = [str(tag) for tag in (doc.get("tags") or []) if tag]
-    if tags:
-        lines.append(f"Tags: {', '.join(tags)}")
-    return "\n".join(lines)
+    return f"- **{title}**" + (f" ({details})" if details else "")
 
 
 def no_targets_reply() -> str:
@@ -183,13 +158,6 @@ def parse_json_object(raw: str) -> dict[str, Any] | None:
     except ValueError:
         return None
     return parsed if isinstance(parsed, dict) else None
-
-
-def short_query(query: str, limit: int = 200) -> str:
-    collapsed = " ".join(query.split())
-    if len(collapsed) <= limit:
-        return collapsed
-    return collapsed[: limit - 1].rstrip() + "…"
 
 
 def plural(count: int, singular: str) -> str:

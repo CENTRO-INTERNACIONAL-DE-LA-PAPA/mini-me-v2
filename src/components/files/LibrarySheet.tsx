@@ -47,7 +47,6 @@ export function LibrarySheet({ projectId, documents, error, onClose }: Props) {
     <ToolSheet title="PDF library" meta={meta} onClose={onClose}>
       <SearchInput
         label="Filter PDF library"
-        placeholder="Filter by title, summary or tag"
         value={query}
         onChange={setQuery}
         className="mb-4 w-full"
@@ -66,14 +65,11 @@ export function LibrarySheet({ projectId, documents, error, onClose }: Props) {
         </Empty>
       )}
       {shown.length > 0 && (
-        <ul className="flex flex-col">
+        <ul className="divide-y divide-border">
           {shown.map((doc) => {
             const url = webUrl(doc.source_url) ?? doiUrl(doc.doi);
             return (
-              <li
-                key={doc.id}
-                className="flex flex-col gap-1 border-t border-border py-3 first:border-t-0 first:pt-0"
-              >
+              <li key={doc.id} className="flex flex-col gap-1 py-3 first:pt-0">
                 {url ? (
                   <Hint label={url}>
                     <button

@@ -90,7 +90,7 @@ class DocumentMetadata(BaseModel):
     )
 
 
-@dataclass
+@dataclass(frozen=True)
 class _PendingPdf:
     asset_id: str
     asset_name: str
@@ -100,23 +100,44 @@ class _PendingPdf:
     fallback_title: str | None = None
 
 
+@dataclass(frozen=True)
+class _PendingBatch:
+    pending: list[_PendingPdf]
+    skipped: list[SkippedItem]
+
+
+@dataclass(frozen=True)
+class _ExtractionBatch:
+    indexed: list[dict[str, Any]]
+    total_count: int
+    page_limited_names: list[str]
+    skipped: list[SkippedItem]
+
+
+@dataclass(frozen=True)
+class _SummaryInput:
+    asset_name: str
+    fallback_title: str | None
+    excerpt: str
+
+
 class IndexSources(Adapter):
     info = AdapterInfo(id="pdf-index", providers=(*PROVIDER_NAMES, AI2))
 
     async def run(self, ctx: CallContext, input: dict[str, Any]) -> None:
         text = str(input.get("text", "")).strip()
-        asset_targets, paper_refs = await discover_targets(ctx, text)
+        asset_targets, paper_refs = await _discover_targets(ctx, text)
         if not asset_targets and not paper_refs:
             ctx.write(no_targets_reply())
             return
-        await run_index(ctx, asset_targets, paper_refs)
+        await _run_index(ctx, asset_targets, paper_refs)
 
 
-async def run_index(
+async def _run_index(
     ctx: CallContext, asset_targets: list[dict[str, Any]], paper_refs: list[PaperRef]
 ) -> None:
-    """Indexes targets, writes each document's title/pages/tags/summary, and shows the card."""
-    outcome = await execute_index(ctx, asset_targets, paper_refs)
+    """Indexes targets, writes a concise summary of what was indexed, and shows the card."""
+    outcome = await _execute_index(ctx, asset_targets, paper_refs)
     if outcome is None or ctx.cancelled.is_set():
         return
     if not outcome.indexed:
@@ -127,49 +148,54 @@ async def run_index(
     await show_library_component(ctx, "index", outcome.total_count, docs)
 
 
-async def execute_index(
+async def _execute_index(
     ctx: CallContext, asset_targets: list[dict[str, Any]], paper_refs: list[PaperRef]
 ) -> IndexOutcome | None:
     """Downloads OA PDFs, runs Ai2 remote OCR, summarizes, and persists records to the library."""
+    require_model(ctx)
+    token = await ai2_token(ctx)
     pending: list[_PendingPdf] = []
     skipped: list[SkippedItem] = []
 
     async with httpx.AsyncClient() as client:
         if paper_refs:
-            await _download_paper_refs(ctx, paper_refs, client, pending, skipped)
+            downloaded = await _download_paper_refs(ctx, paper_refs, client)
             if ctx.cancelled.is_set():
                 return None
+            pending.extend(downloaded.pending)
+            skipped.extend(downloaded.skipped)
         if asset_targets:
-            await _load_asset_pdfs(ctx, asset_targets, pending, skipped)
+            loaded = await _load_asset_pdfs(
+                ctx, asset_targets, seen_ids={item.asset_id for item in pending}
+            )
             if ctx.cancelled.is_set():
                 return None
+            pending.extend(loaded.pending)
+            skipped.extend(loaded.skipped)
         if not pending:
             return IndexOutcome([], 0, "", skipped)
 
-        require_model(ctx)
-        token = await ai2_token(ctx)
-        indexed, total_count, truncated_names = await _extract_and_index(
-            ctx, pending, token, client, skipped
-        )
+        extracted = await _extract_and_index(ctx, pending, token, client)
         if ctx.cancelled.is_set():
             return None
 
-    truncated_note = (
-        f"Note: only the first {MAX_OCR_PAGES} pages were extracted from "
-        f"{', '.join(truncated_names)}."
-        if truncated_names
+    skipped.extend(extracted.skipped)
+    limit_note = (
+        f"Note: extracted up to the {MAX_OCR_PAGES}-page limit for "
+        f"{', '.join(extracted.page_limited_names)}."
+        if extracted.page_limited_names
         else ""
     )
-    return IndexOutcome(indexed, total_count, truncated_note, skipped)
+    return IndexOutcome(extracted.indexed, extracted.total_count, limit_note, skipped)
 
 
-def is_pdf_asset(asset: dict[str, Any]) -> bool:
+def _is_pdf_asset(asset: dict[str, Any]) -> bool:
     media = str(asset.get("media_type") or "").lower()
     name = str(asset.get("name") or "").lower()
     return media == "application/pdf" or name.endswith(".pdf")
 
 
-async def discover_targets(
+async def _discover_targets(
     ctx: CallContext, text: str
 ) -> tuple[list[dict[str, Any]], list[PaperRef]]:
     """Finds PDF Assets and open-access paper references in priority order."""
@@ -189,14 +215,14 @@ async def discover_targets(
     return asset_targets, paper_refs
 
 
-def attached_pdf_assets(
+def _attached_pdf_assets(
     ctx: CallContext, assets: list[dict[str, Any]], by_id: dict[str, dict[str, Any]]
 ) -> list[dict[str, Any]]:
     found: list[dict[str, Any]] = []
     seen: set[str] = set()
 
     def add(asset: dict[str, Any] | None) -> None:
-        if asset is None or not is_pdf_asset(asset):
+        if asset is None or not _is_pdf_asset(asset):
             return
         aid = str(asset.get("id") or "")
         if aid and aid not in seen:
@@ -218,7 +244,7 @@ def attached_pdf_assets(
     return found
 
 
-def referenced_pdf_assets(
+def _referenced_pdf_assets(
     ctx: CallContext, by_id: dict[str, dict[str, Any]], *, exclude: set[str]
 ) -> list[dict[str, Any]]:
     found: list[dict[str, Any]] = []
@@ -227,7 +253,7 @@ def referenced_pdf_assets(
         if not isinstance(item, dict) or item.get("kind") != "asset":
             continue
         asset = by_id.get(str(item.get("id") or ""))
-        if asset is None or not is_pdf_asset(asset):
+        if asset is None or not _is_pdf_asset(asset):
             continue
         aid = str(asset.get("id") or "")
         if aid and aid not in seen:
@@ -239,13 +265,13 @@ def referenced_pdf_assets(
 def _message_pdf_assets(
     ctx: CallContext, assets: list[dict[str, Any]], by_id: dict[str, dict[str, Any]]
 ) -> list[dict[str, Any]]:
-    attached = attached_pdf_assets(ctx, assets, by_id)
+    attached = _attached_pdf_assets(ctx, assets, by_id)
     seen = {str(a["id"]) for a in attached}
-    found = [*attached, *referenced_pdf_assets(ctx, by_id, exclude=seen)]
+    found = [*attached, *_referenced_pdf_assets(ctx, by_id, exclude=seen)]
     seen.update(str(a["id"]) for a in found)
     if ctx.file:
         picked = by_id.get(str(ctx.file.get("asset_id") or ""))
-        if picked is not None and is_pdf_asset(picked) and str(picked["id"]) not in seen:
+        if picked is not None and _is_pdf_asset(picked) and str(picked["id"]) not in seen:
             found.append(picked)
     return found
 
@@ -294,7 +320,7 @@ def _select_component_papers(papers: list[Any], text: str) -> list[dict[str, Any
 
 
 def _conversation_pdf_assets(assets: list[dict[str, Any]], text: str) -> list[dict[str, Any]]:
-    visible = [a for a in assets if not a.get("hidden") and is_pdf_asset(a)]
+    visible = [a for a in assets if not a.get("hidden") and _is_pdf_asset(a)]
     if not visible:
         return []
     lowered = text.lower()
@@ -319,21 +345,21 @@ async def _download_paper_refs(
     ctx: CallContext,
     refs: list[PaperRef],
     client: httpx.AsyncClient,
-    pending: list[_PendingPdf],
-    skipped: list[SkippedItem],
-) -> None:
+) -> _PendingBatch:
+    pending: list[_PendingPdf] = []
+    skipped: list[SkippedItem] = []
     for ref in refs:
         if ctx.cancelled.is_set():
-            return
+            break
         ctx.progress(f"Looking up {ref.label}…")
         result = await fetch_open_access_pdf(ref, client, cancelled=ctx.cancelled)
         if ctx.cancelled.is_set():
-            return
+            break
         if result.status != "downloaded" or result.data is None or not result.filename:
             skipped.append(SkippedItem(result.query, result.status, result.detail))
             continue
         try:
-            saved = await save_file(ctx, result.filename, "application/pdf", result.data, False)
+            saved = await save_file(ctx, result.filename, "application/pdf", result.data)
         except ToolError as error:
             skipped.append(SkippedItem(result.query, "fetch_failed", str(error)))
             continue
@@ -348,23 +374,26 @@ async def _download_paper_refs(
                 fallback_title=result.title,
             )
         )
+    return _PendingBatch(pending=pending, skipped=skipped)
 
 
 async def _load_asset_pdfs(
     ctx: CallContext,
     assets: list[dict[str, Any]],
-    pending: list[_PendingPdf],
-    skipped: list[SkippedItem],
-) -> None:
-    seen_ids = {item.asset_id for item in pending}
+    *,
+    seen_ids: set[str],
+) -> _PendingBatch:
+    pending: list[_PendingPdf] = []
+    skipped: list[SkippedItem] = []
+    seen = set(seen_ids)
     for asset in assets:
         if ctx.cancelled.is_set():
-            return
+            break
         asset_id = str(asset.get("id") or "")
         asset_name = str(asset.get("name") or "document.pdf")
-        if not asset_id or asset_id in seen_ids:
+        if not asset_id or asset_id in seen:
             continue
-        seen_ids.add(asset_id)
+        seen.add(asset_id)
         ctx.progress(f"Reading {asset_name}…")
         data = await ctx.read_asset(asset_id)
         if not is_pdf_bytes(data):
@@ -373,6 +402,7 @@ async def _load_asset_pdfs(
             )
             continue
         pending.append(_PendingPdf(asset_id=asset_id, asset_name=asset_name, data=data))
+    return _PendingBatch(pending=pending, skipped=skipped)
 
 
 async def _extract_and_index(
@@ -380,23 +410,25 @@ async def _extract_and_index(
     pending: list[_PendingPdf],
     token: str,
     client: httpx.AsyncClient,
-    skipped: list[SkippedItem],
-) -> tuple[list[dict[str, Any]], int, list[str]]:
+) -> _ExtractionBatch:
     indexed: list[dict[str, Any]] = []
-    truncated_names: list[str] = []
+    page_limited_names: list[str] = []
+    skipped: list[SkippedItem] = []
     total_count = 0
 
     for item in pending:
         if ctx.cancelled.is_set():
-            return indexed, total_count, truncated_names
-        ocr = await extract_pdf_markdown(ctx, item.data, item.asset_name, token, client)
+            break
+        ocr = await extract_pdf_markdown(
+            ctx, item.data, filename=item.asset_name, token=token, client=client
+        )
         if ocr is None or ctx.cancelled.is_set():
-            return indexed, total_count, truncated_names
+            break
         ctx.logic(
             "action", f"Extracted text from {item.asset_name} ({plural(ocr.page_count, 'page')})"
         )
-        if ocr.truncated:
-            truncated_names.append(item.asset_name)
+        if ocr.hit_page_limit:
+            page_limited_names.append(item.asset_name)
         if not ocr.markdown.strip():
             skipped.append(
                 SkippedItem(
@@ -405,17 +437,24 @@ async def _extract_and_index(
             )
             continue
 
-        extracted_asset_id = await _save_extracted_markdown(ctx, item.asset_name, ocr.markdown)
+        extracted_asset_id = await _save_extracted_markdown(
+            ctx, asset_name=item.asset_name, markdown=ocr.markdown
+        )
         ctx.progress(f"Summarizing {item.asset_name}…")
-        meta = await _summarize_document(ctx, item.asset_name, ocr.markdown, item.fallback_title)
+        source = _SummaryInput(
+            asset_name=item.asset_name,
+            fallback_title=item.fallback_title,
+            excerpt=_excerpt_for_summary(ocr.markdown),
+        )
+        meta = await _summarize_document(ctx, source)
         if ctx.cancelled.is_set():
-            return indexed, total_count, truncated_names
+            break
 
         added = await ctx.library_add(
-            item.asset_id,
-            meta.title,
-            meta.summary,
-            meta.tags,
+            asset_id=item.asset_id,
+            title=meta.title,
+            summary=meta.summary,
+            tags=meta.tags,
             extracted_asset_id=extracted_asset_id,
             source_url=item.source_url,
             doi=item.doi,
@@ -426,10 +465,17 @@ async def _extract_and_index(
         ctx.logic("action", f'Indexed "{doc.get("title") or meta.title}" ({item.asset_name})')
         indexed.append(doc)
 
-    return indexed, total_count, truncated_names
+    return _ExtractionBatch(
+        indexed=indexed,
+        total_count=total_count,
+        page_limited_names=page_limited_names,
+        skipped=skipped,
+    )
 
 
-async def _save_extracted_markdown(ctx: CallContext, asset_name: str, markdown: str) -> str | None:
+async def _save_extracted_markdown(
+    ctx: CallContext, *, asset_name: str, markdown: str
+) -> str | None:
     name = f"{PurePosixPath(asset_name).stem or 'document'}_extracted.md"
     try:
         saved = await save_file(ctx, name, "text/markdown", markdown.encode("utf-8"), hidden=True)
@@ -451,19 +497,16 @@ def _excerpt_for_summary(markdown: str) -> str:
     return f"{head}\n\n[... middle section omitted for length ...]\n\n{tail}"
 
 
-async def _summarize_document(
-    ctx: CallContext, asset_name: str, markdown: str, fallback_title: str | None
-) -> DocumentMetadata:
-    excerpt = _excerpt_for_summary(markdown)
+async def _summarize_document(ctx: CallContext, source: _SummaryInput) -> DocumentMetadata:
     system = (
         "You summarize PDF documents for a scientist's searchable Project library. "
         "Base the title, summary, and tags strictly on the extracted text; never invent findings "
         "or details not present in the text."
     )
     human = (
-        f"File name: {asset_name}\n"
-        + (f"Known paper title: {fallback_title}\n" if fallback_title else "")
-        + f"\nExtracted text:\n{excerpt}"
+        f"File name: {source.asset_name}\n"
+        + (f"Known paper title: {source.fallback_title}\n" if source.fallback_title else "")
+        + f"\nExtracted text:\n{source.excerpt}"
     )
     turns = [("system", system), ("human", human)]
     try:
@@ -471,18 +514,16 @@ async def _summarize_document(
     except TraitError as error:
         if error.code != "tools_unsupported":
             raise
-        answer = await _plain_summary_fallback(ctx, turns, asset_name, fallback_title, excerpt)
+        answer = await _plain_summary_fallback(ctx, turns, source)
     if isinstance(answer, DocumentMetadata):
-        return _clean_metadata(answer, asset_name, fallback_title, excerpt)
-    return _fallback_metadata(asset_name, fallback_title, excerpt)
+        return _clean_metadata(answer, source)
+    return _fallback_metadata(source)
 
 
 async def _plain_summary_fallback(
     ctx: CallContext,
     turns: list[tuple[str, str]],
-    asset_name: str,
-    fallback_title: str | None,
-    excerpt: str,
+    source: _SummaryInput,
 ) -> DocumentMetadata | None:
     model = require_model(ctx)
     key = await ctx.secret(model.provider)
@@ -513,25 +554,27 @@ async def _plain_summary_fallback(
         )
     if raw:
         return DocumentMetadata(
-            title=fallback_title or _title_from_filename(asset_name), summary=raw[:1500], tags=[]
+            title=source.fallback_title or _title_from_filename(source.asset_name),
+            summary=raw[:1500],
+            tags=[],
         )
-    return _fallback_metadata(asset_name, fallback_title, excerpt)
+    return _fallback_metadata(source)
 
 
-def _clean_metadata(
-    meta: DocumentMetadata, asset_name: str, fallback_title: str | None, excerpt: str
-) -> DocumentMetadata:
-    title = " ".join(meta.title.split()) or fallback_title or _title_from_filename(asset_name)
-    summary = " ".join(meta.summary.split()) or _excerpt_summary(excerpt)
+def _clean_metadata(meta: DocumentMetadata, source: _SummaryInput) -> DocumentMetadata:
+    title = (
+        " ".join(meta.title.split())
+        or source.fallback_title
+        or _title_from_filename(source.asset_name)
+    )
+    summary = " ".join(meta.summary.split()) or _excerpt_summary(source.excerpt)
     return DocumentMetadata(title=title, summary=summary, tags=_normalize_tags(meta.tags))
 
 
-def _fallback_metadata(
-    asset_name: str, fallback_title: str | None, excerpt: str
-) -> DocumentMetadata:
+def _fallback_metadata(source: _SummaryInput) -> DocumentMetadata:
     return DocumentMetadata(
-        title=fallback_title or _title_from_filename(asset_name),
-        summary=_excerpt_summary(excerpt),
+        title=source.fallback_title or _title_from_filename(source.asset_name),
+        summary=_excerpt_summary(source.excerpt),
         tags=[],
     )
 

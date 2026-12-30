@@ -1,5 +1,7 @@
 """The adapter interface; a Trait's definition comes from the core with each call."""
 
+import asyncio
+import inspect
 import sys
 from abc import ABC, abstractmethod
 from collections.abc import Awaitable, Callable
@@ -55,3 +57,49 @@ async def component_or_text(
             raise
         print(f"[{label}] component refused: {error}", file=sys.stderr, flush=True)
         ctx.write("\n\n" + text)
+
+
+async def cancelled_within(cancelled: asyncio.Event, seconds: float) -> bool:
+    """Waits up to `seconds`; True when `cancelled` fires meanwhile."""
+    try:
+        await asyncio.wait_for(cancelled.wait(), seconds)
+        return True
+    except TimeoutError:
+        return False
+
+
+async def until_cancelled[T](cancelled: asyncio.Event, work: Awaitable[T]) -> T | None:
+    """`work`'s result, or None as soon as `cancelled` is set."""
+    if cancelled.is_set():
+        if inspect.iscoroutine(work):
+            work.close()
+        return None
+    job = asyncio.ensure_future(work)
+    stop = asyncio.ensure_future(cancelled.wait())
+    try:
+        done, _ = await asyncio.wait({job, stop}, return_when=asyncio.FIRST_COMPLETED)
+    except BaseException:
+        job.cancel()
+        stop.cancel()
+        job.add_done_callback(_consume_task_result)
+        stop.add_done_callback(_consume_task_result)
+        raise
+    if job in done:
+        stop.cancel()
+        stop.add_done_callback(_consume_task_result)
+        return job.result()
+    job.cancel()
+    job.add_done_callback(_consume_task_result)
+    return None
+
+
+def short_query(query: str, limit: int = 200) -> str:
+    collapsed = " ".join(query.split())
+    if len(collapsed) <= limit:
+        return collapsed
+    return collapsed[: limit - 1].rstrip() + "…"
+
+
+def _consume_task_result(task: asyncio.Task[Any]) -> None:
+    if not task.cancelled():
+        task.exception()
