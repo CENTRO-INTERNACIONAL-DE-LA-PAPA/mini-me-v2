@@ -21,6 +21,11 @@ pub const FEATURES: &[Feature] = &[
         name: "Harness files",
         description: "Identity and soul texts before every data Trait's instructions.",
     },
+    Feature {
+        id: "pdf-librarian",
+        name: "PDF Librarian",
+        description: "Index PDFs into a per-Project library and search it by meaning.",
+    },
 ];
 
 /// A listed flag as the UI shows it.

@@ -58,8 +58,8 @@ fn author(kind: &str, id: String) -> AppResult<Author> {
     Ok(Author { kind, id })
 }
 
-/// The title an output card shows: a chart's or table's own title, a count of papers, theories
-/// or matching datasets, or the first line of the component's text for other kinds.
+/// The title an output card shows: a chart's or table's own title, a count of papers, theories,
+/// matching datasets or indexed PDFs, or the first line of the component's text for other kinds.
 fn component_title(kind: &str, title: Option<String>, count: Option<i64>, text: &str) -> String {
     match (kind, title, count) {
         ("chart" | "table", Some(title), _) if !title.trim().is_empty() => title,
@@ -71,6 +71,8 @@ fn component_title(kind: &str, title: Option<String>, count: Option<i64>, text: 
         ("theories", _, Some(n)) => format!("{n} theories"),
         ("dataset-results", _, Some(1)) => "1 dataset".into(),
         ("dataset-results", _, Some(n)) => format!("{n} datasets"),
+        ("library-documents", _, Some(1)) => "1 indexed PDF".into(),
+        ("library-documents", _, Some(n)) => format!("{n} indexed PDFs"),
         _ => text.lines().next().unwrap_or(kind).to_string(),
     }
 }
@@ -182,7 +184,7 @@ struct ComponentOutputRow {
     kind: String,
     id: String,
     title: Option<String>,
-    /// The length of its papers or theories, or its total of matching datasets.
+    /// The length of its papers, theories or documents, or its total of matching datasets.
     count: Option<i64>,
     text: String,
     author_kind: String,
@@ -200,7 +202,8 @@ fn component_outputs(conn: &Connection) -> AppResult<Vec<Output>> {
     let mut stmt = conn.prepare(&format!(
         "SELECT c.kind, c.id, json_extract(c.preview, '$.title'), \
          COALESCE(json_array_length(c.preview, '$.papers'), \
-         json_array_length(c.preview, '$.theories'), json_extract(c.preview, '$.total')), \
+         json_array_length(c.preview, '$.theories'), \
+         json_array_length(c.preview, '$.documents'), json_extract(c.preview, '$.total')), \
          c.text, m.author_kind, m.author_id, m.conversation_id, v.title, m.id, c.created_at \
          FROM components c JOIN messages m ON m.id = c.message_id \
          JOIN conversations v ON v.id = m.conversation_id \

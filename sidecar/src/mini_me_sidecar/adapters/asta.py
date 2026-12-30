@@ -6,15 +6,22 @@ import json
 import math
 import re
 import sys
-from collections.abc import Awaitable, Callable
-from functools import partial
+from collections.abc import Callable
 from typing import Any
 
-from mini_me_sidecar.adapters.base import Adapter, AdapterInfo, component_or_text
+from mini_me_sidecar.adapters.base import (
+    Adapter,
+    AdapterInfo,
+    cancelled_within,
+    component_or_text,
+    short_query,
+    until_cancelled,
+)
 from mini_me_sidecar.context import CallContext, CoreRequestError, TraitError
 from mini_me_sidecar.tools.components import show_results
 
 AI2 = "ai2"
+ASTA_MISSING_AI2_MESSAGE = "Sign in to your Ai2 account in Settings to use Researcher and Theorist."
 
 MAX_PAPERS = 20
 # The most papers a `paper-sources` component holds, which keeps its data small.
@@ -56,15 +63,15 @@ class FindPapers(Adapter):
         from asta.literature.client import AstaPaperFinder
         from asta.utils.config import get_api_config
 
-        token = await _token(ctx)
+        token = await ai2_token(ctx, missing_message=ASTA_MISSING_AI2_MESSAGE)
         query = str(input.get("text", "")).strip()
         finder = AstaPaperFinder(
             base_url=get_api_config("paper_finder")["base_url"], access_token=token
         )
         ctx.progress("Searching papers…")
-        result = await _until_cancelled(
-            ctx,
-            lambda: _call(
+        result = await until_cancelled(
+            ctx.cancelled,
+            _call(
                 ctx,
                 finder.find_papers,
                 query,
@@ -78,7 +85,7 @@ class FindPapers(Adapter):
         papers = widget.get("results") or []
         narrative = _summary(str(widget.get("response_text") or ""))
         count = len(papers)
-        shown = _short_query(query)
+        shown = short_query(query)
         prefix = (
             f'Searched Ai2 Paper Finder for "{shown}"' if shown else "Searched Ai2 Paper Finder"
         )
@@ -115,7 +122,7 @@ class Theorize(Adapter):
         from asta.utils.config import get_api_config
         from asta_agent.a2a.client import A2AClient
 
-        token = await _token(ctx)
+        token = await ai2_token(ctx, missing_message=ASTA_MISSING_AI2_MESSAGE)
         client = A2AClient(get_api_config("theorizer")["base_url"], api_key=token)
         ctx.progress("Starting the Theorizer (this can take 20 minutes or more)…")
 
@@ -126,8 +133,8 @@ class Theorize(Adapter):
             "data": {"theory_query": str(input.get("text", ""))},
         }
         # Sending is never repeated: a retry after a lost answer would start a second task.
-        task = await _until_cancelled(
-            ctx, lambda: _call(ctx, client.send_message, json.dumps(envelope), retry=False)
+        task = await until_cancelled(
+            ctx.cancelled, _call(ctx, client.send_message, json.dumps(envelope), retry=False)
         )
         if task is None:
             return
@@ -149,14 +156,11 @@ async def _poll_theorizer(
     while not _finished(task):
         if loop.time() > deadline:
             raise TraitError("asta_unavailable", "The Theorizer took too long. Try again later.")
-        try:
-            await asyncio.wait_for(ctx.cancelled.wait(), THEORIZER_POLL_S)
+        if await cancelled_within(ctx.cancelled, THEORIZER_POLL_S):
             return None
-        except TimeoutError:
-            pass
         previous = task
         task_id = task.get("id") or ""
-        polled = await _until_cancelled(ctx, partial(_call, ctx, client.get_task, task_id))
+        polled = await until_cancelled(ctx.cancelled, _call(ctx, client.get_task, task_id))
         if polled is None:
             return None
         task = polled
@@ -187,7 +191,7 @@ async def _finish_theorizer(ctx: CallContext, task: dict[str, Any], query: str =
     data = theories_data(store)
     theory_count = len(data["theories"]) if data else 0
     cited_count = len(data["references"]) if data else 0
-    shown = _short_query(query)
+    shown = short_query(query)
     prefix = f'Queried Ai2 Theorizer for "{shown}"' if shown else "Queried Ai2 Theorizer"
     t_word = "theory" if theory_count == 1 else "theories"
     p_word = "paper" if cited_count == 1 else "papers"
@@ -205,22 +209,13 @@ async def _finish_theorizer(ctx: CallContext, task: dict[str, Any], query: str =
         )
 
 
-def _short_query(query: str, limit: int = 200) -> str:
-    collapsed = " ".join(query.split())
-    if len(collapsed) <= limit:
-        return collapsed
-    return collapsed[: limit - 1].rstrip() + "…"
-
-
-async def _token(ctx: CallContext) -> str:
+async def ai2_token(ctx: CallContext, *, missing_message: str) -> str:
+    """Fetches the Ai2 token via `ctx.secret`, mapping missing sign-in to a `TraitError`."""
     try:
         return (await ctx.secret(AI2)).reveal()
     except CoreRequestError as error:
         if error.code == "secret_unavailable":
-            raise TraitError(
-                "secret_unavailable",
-                "Sign in to your Ai2 account in Settings to use Researcher and Theorist.",
-            ) from None
+            raise TraitError("secret_unavailable", missing_message) from None
         raise
 
 
@@ -240,18 +235,9 @@ async def _call[T](
             detail = f"{type(error).__name__}: {str(error)[:300]}"
             note = f"; trying again in {delay:g} s" if again else ""
             print(f"[asta] request failed: {detail}{note}", file=sys.stderr, flush=True)
-            if not again or await _cancelled_within(ctx, delay):
+            if not again or await cancelled_within(ctx.cancelled, delay):
                 raise _asta_error(error) from None
     raise AssertionError("unreachable")
-
-
-async def _cancelled_within(ctx: CallContext, seconds: float) -> bool:
-    """Waits up to `seconds`; True when the call is cancelled meanwhile."""
-    try:
-        await asyncio.wait_for(ctx.cancelled.wait(), seconds)
-        return True
-    except TimeoutError:
-        return False
 
 
 def _status(error: BaseException) -> int | None:
@@ -276,19 +262,6 @@ def _timed_out(error: BaseException) -> bool:
     """Whether `error`, the error it wraps, or urllib's `reason` for it is a timeout."""
     causes = (error, error.__cause__, getattr(error, "reason", None))
     return any(isinstance(cause, TimeoutError) for cause in causes)
-
-
-async def _until_cancelled[T](ctx: CallContext, work: Callable[[], Awaitable[T]]) -> T | None:
-    """`work`'s result, or None as soon as the call is cancelled. A blocking request already
-    sent finishes in its thread and its result is dropped."""
-    job = asyncio.ensure_future(work())
-    stop = asyncio.ensure_future(ctx.cancelled.wait())
-    done, _ = await asyncio.wait({job, stop}, return_when=asyncio.FIRST_COMPLETED)
-    if job in done:
-        stop.cancel()
-        return job.result()
-    job.add_done_callback(lambda finished: finished.exception())
-    return None
 
 
 def _asta_error(error: Exception) -> TraitError:

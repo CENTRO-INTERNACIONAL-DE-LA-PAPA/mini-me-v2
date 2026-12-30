@@ -6,7 +6,7 @@ use rusqlite::{Connection, OpenFlags};
 
 use crate::error::{AppError, AppResult};
 
-pub const SCHEMA_VERSION: i32 = 19;
+pub const SCHEMA_VERSION: i32 = 20;
 
 /// Ordered migrations; entry `i` upgrades the schema from version `i` to `i + 1`.
 const MIGRATIONS: &[&str] = &[
@@ -371,6 +371,49 @@ CREATE INDEX message_file_versions_by_version ON message_file_versions(version_i
 ALTER TABLE assets ADD COLUMN checked_modified_at INTEGER;
 ALTER TABLE assets ADD COLUMN versions_asked_at INTEGER;
 "#,
+    r#"
+-- Per-Project PDF library entries and their FTS5 full-text index. `tags` is stored as a JSON
+-- array of strings and indexed in FTS5 as text; triggers keep the FTS5 table in sync.
+CREATE TABLE library_documents (
+    id                 TEXT PRIMARY KEY,
+    asset_id           TEXT NOT NULL UNIQUE REFERENCES assets(id),
+    extracted_asset_id TEXT REFERENCES assets(id),
+    title              TEXT NOT NULL,
+    summary            TEXT NOT NULL,
+    tags               TEXT NOT NULL,
+    source_url         TEXT,
+    doi                TEXT,
+    page_count         INTEGER,
+    created_at         INTEGER NOT NULL,
+    updated_at         INTEGER NOT NULL
+);
+
+CREATE VIRTUAL TABLE library_documents_fts USING fts5(
+    title,
+    summary,
+    tags,
+    content='library_documents',
+    content_rowid='rowid',
+    tokenize='unicode61 remove_diacritics 2'
+);
+
+CREATE TRIGGER library_documents_ai AFTER INSERT ON library_documents BEGIN
+    INSERT INTO library_documents_fts(rowid, title, summary, tags)
+    VALUES (new.rowid, new.title, new.summary, new.tags);
+END;
+
+CREATE TRIGGER library_documents_ad AFTER DELETE ON library_documents BEGIN
+    INSERT INTO library_documents_fts(library_documents_fts, rowid, title, summary, tags)
+    VALUES ('delete', old.rowid, old.title, old.summary, old.tags);
+END;
+
+CREATE TRIGGER library_documents_au AFTER UPDATE ON library_documents BEGIN
+    INSERT INTO library_documents_fts(library_documents_fts, rowid, title, summary, tags)
+    VALUES ('delete', old.rowid, old.title, old.summary, old.tags);
+    INSERT INTO library_documents_fts(rowid, title, summary, tags)
+    VALUES (new.rowid, new.title, new.summary, new.tags);
+END;
+"#,
 ];
 
 /// A SQL condition that holds when the Conversation ID in `column` is not a comment thread's.
@@ -694,6 +737,60 @@ mod tests {
         assert!(
             conn.execute("DELETE FROM assets WHERE id = 'a'", [])
                 .is_err()
+        );
+    }
+
+    #[test]
+    fn a_version_19_database_upgrades_and_indexes_library_documents() {
+        let (_dir, path) = at_version(
+            19,
+            "INSERT INTO assets (id, name, media_type, size_bytes, source, rel_path, created_at) \
+             VALUES ('a', 'canete_trial.pdf', 'application/pdf', 100, 'upload', \
+             'assets/canete_trial.pdf', 1);",
+        );
+        let conn = open(&path).unwrap();
+        assert_eq!(user_version(&conn).unwrap(), SCHEMA_VERSION);
+
+        conn.execute(
+            "INSERT INTO library_documents \
+             (id, asset_id, title, summary, tags, created_at, updated_at) \
+             VALUES ('d1', 'a', 'Cañete potato trial', 'Deficit irrigation study.', \
+             '[\"drought\",\"potato\"]', 10, 10)",
+            [],
+        )
+        .unwrap();
+
+        let matches = |q: &str| -> i64 {
+            conn.query_row(
+                "SELECT COUNT(*) FROM library_documents_fts WHERE library_documents_fts MATCH ?1",
+                [q],
+                |row| row.get(0),
+            )
+            .unwrap()
+        };
+        assert_eq!(matches("\"canete\"*"), 1);
+        assert_eq!(matches("\"drought\"*"), 1);
+
+        conn.execute(
+            "UPDATE library_documents SET summary = 'Frost tolerance study.' WHERE id = 'd1'",
+            [],
+        )
+        .unwrap();
+        assert_eq!(matches("\"irrigation\"*"), 0);
+        assert_eq!(matches("\"frost\"*"), 1);
+
+        conn.execute("DELETE FROM library_documents WHERE id = 'd1'", [])
+            .unwrap();
+        assert_eq!(matches("\"frost\"*"), 0);
+
+        assert!(
+            conn.execute(
+                "INSERT INTO library_documents \
+                 (id, asset_id, title, summary, tags, created_at, updated_at) \
+                 VALUES ('d2', 'missing', 'Orphan', 'None', '[]', 10, 10)",
+                [],
+            )
+            .is_err()
         );
     }
 

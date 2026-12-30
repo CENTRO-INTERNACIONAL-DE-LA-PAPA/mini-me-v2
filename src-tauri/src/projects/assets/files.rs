@@ -4,9 +4,9 @@ use serde::Serialize;
 use uuid::Uuid;
 
 use crate::error::AppResult;
-use crate::projects::db;
 use crate::projects::store::{Project, ProjectState, parse_id, unreadable};
 use crate::projects::versions;
+use crate::projects::{db, pdf_library};
 use crate::protocol::{AssetRef, Author, TextComponent, TextComponentKind};
 
 use super::{AssetOrigin, AssetSource, author};
@@ -32,6 +32,8 @@ pub struct FileEntry {
     pub current_version: i64,
     /// True when undeleted versions reached the configured limit since the last Keep-all answer.
     pub version_limit_due: bool,
+    /// True when this Asset has an entry in the Project's PDF library.
+    pub indexed: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -47,8 +49,10 @@ pub fn project_files(project: &Project, version_limit: u32) -> AppResult<Vec<Fil
     let mut entries = file_entries(project, rows)?;
     let state = project.lock();
     add_used_in(&state, &mut entries)?;
+    let indexed = pdf_library::indexed_asset_ids(&state)?;
     let summaries = versions::summaries(&state, version_limit)?;
     for entry in &mut entries {
+        entry.indexed = indexed.contains(&entry.asset.id);
         if let Some(summary) = summaries.get(&entry.asset.id) {
             entry.version_count = summary.count;
             entry.current_version = summary.current_number;
@@ -127,6 +131,7 @@ fn file_entries(project: &Project, rows: Vec<AssetRow>) -> AppResult<Vec<FileEnt
             version_count: 0,
             current_version: 0,
             version_limit_due: false,
+            indexed: false,
         });
     }
     Ok(entries)

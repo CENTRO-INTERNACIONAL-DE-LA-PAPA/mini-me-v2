@@ -132,7 +132,18 @@ class Run:
             self._close(ctx)
 
     def _message(self) -> str:
-        return str(self.input.get("text", ""))
+        raw = str(self.input.get("text", ""))
+        attachments = (self.context.get("message") or {}).get("attachments") or []
+        names = [
+            str(item["name"]).strip()
+            for item in attachments
+            if isinstance(item, dict) and str(item.get("name") or "").strip()
+        ]
+        if not names:
+            return raw
+        attached = f"Attached files: {', '.join(names)}"
+        text = raw.strip()
+        return f"{text}\n\n{attached}" if text else attached
 
     def started(self, step: Step) -> None:
         self._start(step, None)
